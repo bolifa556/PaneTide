@@ -1,0 +1,113 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaneTide · 直连测试</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;min-height:100vh;background:radial-gradient(ellipse at top right,#38304d,transparent 65%),#11121d;color:#faf9ff;font:15px/1.65 system-ui,sans-serif}
+main{width:min(92vw,465px);padding:32px}header{display:flex;align-items:center;gap:10px;font-weight:630;font-size:19px}img{width:27px}
+h1{font-size:28px;letter-spacing:-.5px;margin:38px 0 8px}p,small{color:#b6b5c8}p{margin:0 0 25px}small{display:block;margin-top:26px;font-size:12px}
+button,input{font:inherit;height:44px;border-radius:11px;padding:0 17px;border:0}button{background:#baa4fc;color:#1a1429;font-weight:600;cursor:pointer}button:hover{filter:brightness(1.09)}form{display:flex;gap:10px}input{background:#ffffff09;color:inherit;border:1px solid #ffffff28;min-width:0;flex:1;letter-spacing:2px}#start{width:100%}hr{border:0;border-top:1px solid #ffffff19;margin:22px 0}output{display:block;font:600 31px/2 ui-monospace,monospace;letter-spacing:3px;color:#cbb9ff}#status{margin-top:18px}#status[data-ok]{color:#80e0bb}
+#reset{margin-top:16px} dl{font-size:13px;display:grid;grid-template-columns:auto 1fr;gap:8px 18px;color:#b6b5c8}dd{margin:0;text-align:right;color:#ece8ff}dl[hidden]{display:none}
+</style>
+<main><header><img alt="" src="data:image/svg+xml;base64,{{ICON}}">PaneTide</header>
+<h1>设备直连测试 <small style="display:inline;font-weight:400">v2</small></h1><p>在一台电脑上生成测试码，在另一台电脑上输入。两边都保持页面打开。</p>
+<section id="options"><button id="start">生成测试码</button><hr>
+<form><input required autocomplete="off" maxlength="14" placeholder="输入测试码" aria-label="测试码"><button>连接</button></form></section>
+<output></output><div role="status" id="status"></div><dl hidden><dt>信令服务</dt><dd id="signal">连接中</dd><dt>交换连接信息</dt><dd id="offer">等待对方</dd><dt>本机地址</dt><dd id="ice">等待收集</dd><dt>网络直连</dt><dd id="path">等待</dd><dt>数据通道</dt><dd id="frames">未打开</dd></dl><button id="reset" hidden>重新测试</button>
+<small>仅测试 WebRTC 直连，不会配对设备或读取文件。点击后使用 PeerJS 公共信令及 Cloudflare、Google STUN，双方可能获知对方网络地址。测试码 5 分钟内有效，请只发给自己的设备。</small></main>
+<!-- {{PEER_LICENSE}} -->
+<script>{{PEER_JS}}</script>
+<script>
+const $=s=>document.querySelector(s)
+let peer, timer, ended=false, busy=false
+function monitor(c){
+ const pc=c.peerConnection
+ if(!pc)return
+ const candidates=new Set()
+ function report(){
+  if(ended)return
+  const ok=pc.localDescription && pc.remoteDescription
+  $('#offer').textContent=ok?'已交换':pc.localDescription?'已发送，等待回应':'正在协商'
+  for(const line of pc.localDescription?.sdp?.split('\n')||[]){
+   const type=line.match(/^a=candidate:.* typ (host|srflx|prflx|relay)/)?.[1]
+   if(type)candidates.add(type)
+  }
+  const host=candidates.has('host'),external=candidates.has('srflx')
+  $('#ice').textContent=external?(host?'本地 + 公网映射':'公网映射'):host?'仅本地':pc.iceGatheringState==='complete'?'没有可用地址':'收集中'
+  $('#path').textContent=({checking:'尝试中',connected:'已连接',completed:'已连接',failed:'失败',disconnected:'断开',closed:'关闭'})[pc.iceConnectionState]||'等待'
+ }
+ pc.addEventListener('icecandidate',e=>{if(e.candidate)candidates.add(e.candidate.type);report()})
+ for(const event of ['icegatheringstatechange','iceconnectionstatechange','signalingstatechange'])pc.addEventListener(event,report)
+ report()
+}
+function diagnose(){
+ if($('#offer').textContent!=='已交换')return '对端协商未完成，请检查另一端是否还在线。'
+ if($('#path').textContent==='已连接')return '已建立直连，数据传输未完成。'
+ if($('#ice').textContent==='仅本地')return '只有本地地址，未能直连。请优先使用共同服务器。'
+ return '直连路径不可达。可使用共同服务器或网络增强。'
+}
+function finish(msg,ok=false){
+ if(ended)return
+ ended=true;clearTimeout(timer)
+ $('#status').textContent=msg
+ if(ok)$('#status').dataset.ok=''
+ $('output').textContent=''
+ $('#reset').hidden=false
+ setTimeout(()=>peer?.destroy(),450)
+}
+function start(code){
+ const client=!!code
+ if(client&&!/^[0-9A-F]{12}$/.test(code)){$('#status').textContent='请输入完整的 12 位测试码';return}
+ if(busy)return
+ busy=true; $('dl').hidden=false
+ if(!code)code=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(16).padStart(2,'0')).join('').toUpperCase()
+ const mailbox='pt-check-'+code
+ $('#options').hidden=true
+ $('#status').textContent='正在连接信令服务…'
+ timer=setTimeout(()=>finish('信令服务未响应，请检查网络。'),16000)
+ let linked=false
+ function bind(c){
+  if(linked||ended||c.label!=='ptd1'||c.serialization!=='raw'){c.close();return}
+  linked=true;clearTimeout(timer);monitor(c)
+  timer=setTimeout(()=>finish(diagnose()),25000)
+  $('#status').textContent='正在建立直连…'
+  let startAt=0, sent, samples=[]
+  function ping(){
+   sent=crypto.getRandomValues(new Uint8Array(16384))
+   startAt=performance.now();c.send(sent.buffer)
+  }
+  c.on('open',()=>{$('#frames').textContent='已打开';if(client)ping()})
+  c.on('data',raw=>{
+   if(ended)return
+   if(!(raw instanceof ArrayBuffer)||raw.byteLength!==16384)return finish('收到异常数据，测试已结束。')
+   if(client){
+    if(!sent||!new Uint8Array(raw).every((v,i)=>v===sent[i]))return finish('数据校验失败。')
+    samples.push(performance.now()-startAt);sent=null
+   }else{c.send(raw);samples.push(0)}
+   $('#frames').textContent=samples.length+' / 8'
+   if(samples.length===8){
+    const ms=Math.round(samples.sort((a,b)=>a-b)[4])
+    finish('直连成功 · 8/8 组数据'+(client?' · 往返约 '+ms+' ms':''),true)
+   }else if(client)setTimeout(ping,80)
+  })
+  c.on('close',()=>finish('连接已断开。'))
+  c.on('error',()=>finish('数据通道不可用。'))
+ }
+ peer=new Peer(client?'pt-test-'+crypto.randomUUID():mailbox,{host:'0.peerjs.com',port:443,secure:true,path:'/',config:{iceServers:[{urls:'stun:stun.cloudflare.com:3478'},{urls:'stun:stun.l.google.com:19302'}]},debug:0})
+ peer.on('connection',c=>client?c.close():bind(c))
+ peer.on('error',e=>finish(e.type==='peer-unavailable'?'未找到对方，请检查测试码。':'连接失败 · '+e.type))
+ peer.on('open',()=>{
+  $('#signal').textContent='已连接'
+  if(ended)return
+  if(client)bind(peer.connect(mailbox,{label:'ptd1',serialization:'raw',reliable:true}))
+  else if(!linked){
+   clearTimeout(timer);timer=setTimeout(()=>finish('测试码已过期。'),300000)
+   $('output').textContent=code.match(/.{4}/g).join('-')
+   $('#status').textContent='等待另一台电脑…'
+  }
+ })
+}
+$('#start').onclick=()=>start('')
+$('form').onsubmit=e=>{e.preventDefault();start($('input').value.toUpperCase().replace(/[- ]/g,''))}
+$('#reset').onclick=()=>location.reload()
+window.addEventListener('pagehide',()=>peer?.destroy())
+</script></html>

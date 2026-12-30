@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>NSLocalNetworkUsageDescription</key>
+<string>在局域网发现并连接你已关联或正在配对的个人设备。</string>
+<key>NSBonjourServices</key><array><string>_panetide._tcp</string></array>
+<key>NSAppleEventsUsageDescription</key>
+<string>仅在你启用桌面控制并确认具体操作后，PaneTide 才会通过系统事件点击指定应用的按钮。</string>
+</dict></plist>

@@ -1,0 +1,168 @@
+.pt-toolbar .pt-add-trigger[aria-expanded='true'] {
+  background: var(--hover);
+  border-radius: 50%;
+  color: var(--fg);
+}
+.menu.pt-add-menu {
+  z-index: 310;
+  width: var(--radix-popover-trigger-width);
+  min-width: 0;
+  max-width: var(--radix-popover-content-available-width);
+  max-height: min(340px, var(--radix-popover-content-available-height));
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--pt-menu-radius);
+  background: var(--panel);
+  box-shadow: var(--pt-menu-shadow);
+  container-type: inline-size;
+}
+.pt-add-menu[data-more='true']::after {
+  content: '';
+  display: block;
+  position: sticky;
+  bottom: -6px;
+  height: 22px;
+  margin: -22px -6px 0;
+  background: linear-gradient(transparent, var(--panel));
+  pointer-events: none;
+}
+.pt-add-menu > button,
+.pt-add-label {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 30px;
+  gap: 8px;
+  font-size: 13px;
+  border-radius: 12px;
+  padding: 5px 9px;
+  color: var(--sub);
+}
+.pt-add-label {
+  color: var(--muted);
+  font-weight: 500;
+  padding-left: 9px;
+}
+.pt-add-menu button + .pt-add-label {
+  padding-top: 9px;
+}
+.pt-add-menu > button:is(:hover, :focus-visible) {
+  color: var(--fg);
+  background: var(--hover);
+}
+.pt-add-menu > button svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.pt-add-menu > button span,
+.pt-add-menu > button small,
+.pt-refs span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pt-add-menu > button span {
+  flex: 0 0 auto;
+  max-width: calc(100% - 58px);
+}
+.pt-add-menu > button small {
+  color: var(--muted);
+  font-size: 12.5px;
+  margin-left: 0;
+}
+.pt-add-menu > button kbd,
+.pt-add-menu .pt-add-tail {
+  flex: none;
+  margin-left: auto;
+}
+.pt-add-menu kbd {
+  font: inherit;
+  font-size: 12px;
+  background: var(--hover);
+  padding: 1px 6px;
+  border-radius: 9px;
+}
+.pt-add-sketch svg {
+  color: #07b49e;
+}
+.pt-objective {
+  padding: 7px 8px;
+}
+.pt-objective label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-weight: 500;
+}
+.pt-objective textarea {
+  resize: vertical;
+  line-height: 1.6;
+  max-height: 110px;
+  font-weight: 400;
+}
+.pt-objective > div {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.pt-objective button:not(.primary) {
+  height: 30px;
+  border-radius: 8px;
+  padding: 0 9px;
+}
+.pt-objective button:not(.primary):hover {
+  background: var(--hover);
+}
+.pt-refs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 112px;
+  overflow: auto;
+}
+.pt-refs button,
+.pt-ref-preview {
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  background: var(--hover);
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.pt-refs button:hover {
+  color: var(--fg);
+}
+.pt-refs svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.pt-refs svg:first-child {
+  color: var(--accent);
+}
+@container (max-width:280px) {
+  .pt-add-menu > button small {
+    display: none;
+  }
+  .pt-add-menu > button {
+    padding-inline: 6px;
+  }
+}
+/* Keep the menu and its hit targets exactly on the editor edges while opening. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion='true'] .menu:is(.pt-add-menu, .pt-agent-options)[data-state='open'] {
+    animation: pt-menu-fade 0.14s ease-out;
+  }
+}
+@keyframes pt-menu-fade {
+  from {
+    opacity: 0.88;
+  }
+}

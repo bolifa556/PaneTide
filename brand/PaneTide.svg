@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 650" width="680" height="650"><title>PaneTide</title>
+  <g transform="translate(170 32)">
+  <defs>
+    <linearGradient id="crest" x1="0" y1="122" x2="174" y2="-91" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1377ff"/><stop offset=".56" stop-color="#04baff"/><stop offset="1" stop-color="#00f1f6"/>
+    </linearGradient>
+    <linearGradient id="tide" x1="0" y1="431" x2="245" y2="124" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7622fc"/><stop offset=".34" stop-color="#4b48fc"/><stop offset=".72" stop-color="#1d74fd"/><stop offset="1" stop-color="#00b5ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#crest)" d="M0 0H225C307 0 365 61 365 138C365 161 359 186 350 205C281 244 217 180 162 145C101 105 52 96 0 120Z"/>
+  <path fill="url(#tide)" d="M0 158C64 137 116 184 164 219C221 261 273 274 323 250C292 282 259 300 216 300H140V373L82 431H0Z"/>
+  </g>
+  <g transform="translate(32 523)" fill="#fff" fill-rule="evenodd">
+  <path d="M0 2H51C74 2 86 15 86 33S73 65 51 65H20V92H0ZM20 19V48H50C61 48 66 43 66 33S60 19 50 19Z"/>
+  <path d="M93 44C96 31 107 24 128 24C150 24 161 33 161 51V92H144V83C139 90 130 94 117 94C99 94 89 86 89 73C89 60 99 54 118 53L143 52V50C143 42 138 38 127 38C118 38 112 41 110 47ZM143 63L122 64C112 65 108 67 108 73C108 78 113 81 122 81C135 81 143 74 143 66Z"/>
+  <path d="M174 26H192V36C197 28 206 24 218 24C238 24 248 35 248 54V92H229V57C229 45 224 40 212 40C200 40 193 47 193 59V92H174Z"/>
+  <path id="e" d="M334 64H276C278 74 285 80 297 80C306 80 312 77 315 72L332 76C327 88 315 94 296 94C272 94 257 80 257 59C257 38 273 24 296 24C321 24 336 41 334 64ZM276 52H315C313 43 306 38 296 38S278 43 276 52Z"/>
+  <path d="M329 2H415V19H382V92H362V19H329Z M420 8Q420 0 431 0T441 8Q441 17 431 17T420 8ZM421 26H440V92H421Z"/>
+  <path d="M509 2H528V92H510V83C505 90 496 94 484 94C464 94 450 80 450 59C450 38 464 24 484 24C495 24 504 28 509 35ZM489 40C477 40 469 47 469 59C469 71 477 79 489 79C501 79 510 71 510 59C510 47 501 40 489 40Z"/>
+  <use href="#e" x="282"/>
+  </g>
+</svg>

@@ -1,0 +1,312 @@
+/* Composited page transitions follow the display's presentation cadence. */
+:root {
+  view-transition-name: none;
+  --pt-hover-time: 110ms;
+  --pt-menu-time: 150ms;
+  --pt-status-time: 150ms;
+  --pt-fold-time: 180ms;
+  --pt-panel-time: 220ms;
+  --pt-frame-time: 300ms;
+  --glide: cubic-bezier(0.18, 0.76, 0.27, 1);
+  --settle: cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+.nav-scroll,
+.settings,
+.results,
+.model-options,
+.compose-input {
+  overscroll-behavior: contain;
+}
+.nav-scroll {
+  contain: layout paint;
+  overflow-anchor: none;
+}
+.nav-fold-content {
+  overflow: clip;
+}
+.nav-fold-content[hidden] {
+  display: none;
+}
+.group [aria-expanded='false'] .group-chevron {
+  transform: rotate(-90deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion='true'] {
+    .nav-fold-content[data-state='open'] {
+      animation: fold-in var(--pt-panel-time) var(--settle);
+    }
+    .nav-fold-content[data-state='closed'] {
+      animation: fold-out 0.18s var(--glide);
+    }
+    .group-chevron {
+      transition:
+        transform 0.16s var(--glide),
+        opacity var(--pt-hover-time) ease-out;
+    }
+    .group button,
+    .plugin,
+    .nav-actions > button,
+    .nav-line,
+    .icon,
+    .surface-tabs button,
+    .composer-choices button {
+      transition:
+        background-color var(--pt-hover-time) ease-out,
+        color var(--pt-hover-time) ease-out;
+    }
+    .settings .pref {
+      animation: content-in var(--pt-panel-time) var(--glide);
+    }
+    .pane {
+      transition:
+        opacity 0.14s 0.085s var(--glide),
+        visibility 0s;
+    }
+    .pane[data-parked] {
+      transition:
+        opacity 0.125s ease-out,
+        visibility 0s 0.125s;
+    }
+    .agent-picker {
+      view-transition-name: entry-card;
+    }
+    .entry-fields form {
+      animation: form-in 0.21s var(--glide);
+    }
+    .empty .brand-mark {
+      view-transition-name: brand-mark;
+    }
+    .login-page > .login-box {
+      animation: entrance 0.32s var(--glide);
+    }
+    .empty .brand-mark {
+      animation: mark-in 0.48s var(--settle) both;
+    }
+    .empty h1 {
+      animation: entrance 0.44s 0.065s var(--glide) both;
+    }
+    .rail-slot {
+      transition: width 0.245s var(--settle);
+    }
+    body.resizing .rail-slot,
+    body:is(.resizing, .window-sizing) .pane * {
+      transition: none;
+    }
+    .rail {
+      animation: sidebar-in 0.28s var(--glide);
+    }
+
+    .model-anchor[data-state='open'] {
+      transform-origin: var(--radix-popover-content-transform-origin);
+      animation: layer-in var(--pt-menu-time) var(--settle);
+    }
+    .model-anchor[data-state='closed'] {
+      pointer-events: none;
+      animation: hide-controls 0.11s ease-in forwards;
+    }
+    .model-flyout {
+      transition: height 0.17s var(--glide);
+    }
+    .picker-page {
+      animation: picker-in 0.18s var(--glide);
+    }
+    .composer-choices,
+    .menu[data-state='open'],
+    .project-info,
+    .ssh-dialog {
+      animation: show-controls var(--pt-menu-time) var(--settle);
+    }
+    .composer-choices {
+      transform-origin: bottom left;
+    }
+    .menu {
+      transform-origin: var(--radix-popper-transform-origin);
+    }
+    .scrim,
+    .dialog:not(.ssh-dialog),
+    .toast,
+    .composer-file {
+      animation: layer-in var(--pt-menu-time) ease-out;
+    }
+    /* The indicated drop area must match immediately, even on a fast release. */
+    .drop-shadow:not([hidden]) {
+      animation: show-drop 90ms ease-out;
+    }
+    .switch i {
+      transition:
+        transform 0.18s var(--settle),
+        background-color var(--pt-hover-time) ease;
+    }
+    /* Send and stop swap icons immediately. Keep their fill on the same frame. */
+    button:enabled:not(:where(.thread-send, .compose-send)),
+    [role^='menuitem']:not([data-disabled]) {
+      transition:
+        color var(--pt-hover-time) ease,
+        background-color var(--pt-hover-time) ease,
+        border-color var(--pt-hover-time) ease,
+        box-shadow var(--pt-hover-time) ease;
+    }
+  }
+}
+@keyframes fold-in {
+  from {
+    height: 0;
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fold-out {
+  from {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+  to {
+    height: 0;
+    opacity: 0;
+  }
+}
+@keyframes content-in {
+  from {
+    transform: translate3d(0, 7px, 0);
+    opacity: 0.32;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes sidebar-in {
+  from {
+    transform: translateX(-10px);
+    opacity: 0.3;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes layer-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes show-controls {
+  from {
+    opacity: 0;
+    scale: 0.98;
+    translate: 0 3px;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes entrance {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 9px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes mark-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.91);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+::view-transition-group(brand-mark) {
+  animation-duration: 0.42s;
+  animation-timing-function: cubic-bezier(0.24, 0.75, 0.23, 1);
+}
+::view-transition-old(brand-mark) {
+  animation: none;
+  opacity: 0;
+}
+::view-transition-new(brand-mark) {
+  animation: none;
+  opacity: 1;
+}
+::view-transition-old(entry-card) {
+  animation: agent-out 0.19s ease-out both;
+}
+::view-transition {
+  pointer-events: none;
+}
+html[data-motion='true'] .empty[data-matched] img {
+  animation: none;
+}
+html[data-motion='true'] .empty[data-matched] h1 {
+  animation-delay: 0.09s;
+  animation-duration: 0.34s;
+}
+@keyframes form-in {
+  from {
+    opacity: 0.28;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes agent-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98) translateY(4px);
+  }
+}
+@keyframes picker-in {
+  from {
+    opacity: 0.24;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes hide-controls {
+  to {
+    opacity: 0;
+    translate: 0 3px;
+  }
+}
+
+/* Keep the entire hit target fixed. Only composer controls and the large
+   rows in device/plugin settings need a temporary pressed tint. */
+:is(.thread-editor, .compose-card, .model-flyout, .pt-agent-options, .pt-add-menu, .composer-choices)
+  button:enabled:active,
+:is(.station-row, .server-row):is(button):enabled:active {
+  box-shadow: inset 0 0 0 120px color-mix(in srgb, var(--fg) 9%, transparent);
+  transition-duration: 0s;
+}
+.plugin:has(.plugin-name:enabled:active) {
+  background-color: color-mix(in srgb, var(--fg) 9%, transparent);
+  transition-duration: 0s;
+}
+
+@keyframes show-drop {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}

@@ -1,0 +1,52 @@
+# PaneTide 工作台
+
+[首页](README.md) · [设备与连接](CONNECTION.md) · [本版验收清单](docs/0.36/CHECKS.md)
+
+以下图片来自 0.36.0 的 WebKit 界面，使用示例项目、模拟 Agent 事件和示例版本数据。图中的账号、额度、网页画面与可用更新仅用于演示。
+
+## 在一条对话内分工
+
+主聊天保留发布检查结果，右边的侧聊单独处理验证命令。每边都有自己的输入框和草稿。侧聊只属于它所在的对话。
+
+![主聊天与侧边聊天并列，右边等待确认](docs/0.36/review/workspace-light.png)
+
+## 布局与外观
+
+| 主题 | 主聊与侧聊 | 个人设置 | 更新确认 |
+| --- | --- | --- | --- |
+| 浅色 | [工作台](docs/0.36/review/workspace-light.png) | [检查更新](docs/0.36/review/update-row-light.png) | [确认窗口](docs/0.36/review/update-light.png) |
+| 深色 | [工作台](docs/0.36/review/workspace-dark.png) | [检查更新](docs/0.36/review/update-row-dark.png) | [确认窗口](docs/0.36/review/update-dark.png) |
+| 晨雾 | [工作台](docs/0.36/review/workspace-mist.png) | [检查更新](docs/0.36/review/update-row-mist.png) | [确认窗口](docs/0.36/review/update-mist.png) |
+| 星云 | [工作台](docs/0.36/review/workspace-nebula.png) | [检查更新](docs/0.36/review/update-row-nebula.png) | [确认窗口](docs/0.36/review/update-nebula.png) |
+| 潮汐 | [工作台](docs/0.36/review/workspace-ocean.png) | [检查更新](docs/0.36/review/update-row-ocean.png) | [确认窗口](docs/0.36/review/update-ocean.png) |
+
+[从侧栏改变布局](docs/0.36/review/layout.png) · [查看窄面板里的模型与思考强度](docs/0.36/review/model.png)
+
+![星云主题的工作台和待确认命令](docs/0.36/review/workspace-nebula.png)
+
+## 输入与阅读
+
+| 操作 | 界面示例 |
+| --- | --- |
+| 写长消息 | [展开输入框，保留已选文字](docs/0.36/review/editor-expanded.png) |
+| 指出截图中的位置 | [画框、编号和添加说明](docs/0.36/review/annotations.png) |
+| 查找命令或代码 | [在聊天内按类型筛选](docs/0.36/review/find-scope.png) |
+| 快速切换或复制 | [打开命令面板，输入 `>`](docs/0.36/review/command-palette.png) |
+| 核对工具结果 | [按文件汇总本轮差异](docs/0.36/review/changes.png) |
+| 处理连接问题 | [在回复位置查看阶段、原因及重试入口](docs/0.36/review/recovery-detail.png) |
+
+## 观察插件操作
+
+预览显示最近一次获准的操作。画面可放大，也可以暂停预览或停止任务。只有能确认操作位置时才会显示光标。
+
+| 浏览器控制 | 电脑控制 |
+| --- | --- |
+| ![浏览器预览](docs/0.36/review/browser-card.png) | ![授权窗口预览](docs/0.36/review/desktop-card.png) |
+
+[操作结束后的收纳效果](docs/0.36/review/browser-finished.png)
+
+## 检查更新
+
+在个人设置中手动检查。前台确认更新后会校验签名，存在未完成任务时再次提示。切到后台下载后需要手动重启。
+
+[下载进度](docs/0.36/review/update-progress.png) · [仍有任务](docs/0.36/review/update-busy.png) · [已经是最新版](docs/0.36/review/update-current.png) · [网络不可用](docs/0.36/review/update-offline.png) · [更新被拒绝](docs/0.36/review/update-rejected.png)

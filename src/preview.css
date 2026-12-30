@@ -1,0 +1,227 @@
+.composer-file.image img {
+  cursor: zoom-in;
+}
+.composer-file.image button {
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.composer-file.image:is(:hover, :focus-within) button {
+  opacity: 1;
+}
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: var(--bg);
+  color: var(--fg);
+  outline: none;
+  user-select: none;
+}
+.image-viewer:focus-visible {
+  outline: none;
+}
+.image-stage {
+  position: absolute;
+  inset: 60px 4vw 74px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.image-stage img {
+  visibility: hidden;
+  flex: none;
+  max-width: none;
+  max-height: none;
+  cursor: grab;
+  touch-action: none;
+}
+.image-stage img:active {
+  cursor: grabbing;
+}
+.image-viewer :is(header, footer),
+.image-viewer > button {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: opacity 0.2s;
+}
+.image-viewer header {
+  top: 12px;
+  left: 0;
+  right: 0;
+  padding: 0 16px 0 84px; /* macOS window controls */
+}
+.image-viewer h2 {
+  max-width: calc(50% - 80px);
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+}
+.image-viewer header span {
+  position: absolute;
+  left: 50%;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  translate: -50%;
+  font-size: 13px;
+}
+.image-viewer button {
+  color: var(--fg);
+  min-width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  padding: 6px;
+}
+.image-viewer button:enabled:hover {
+  background: var(--hover);
+}
+.image-viewer footer,
+.image-viewer > button {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 10px #00000012;
+  border-radius: 22px;
+  padding: 4px;
+}
+.image-viewer footer,
+.image-viewer p {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  font-variant-numeric: tabular-nums;
+  translate: -50%;
+  font-size: 13px;
+}
+.image-viewer footer button:nth-child(2) {
+  min-width: 56px;
+}
+.image-viewer p {
+  bottom: 70px;
+}
+.image-viewer > button {
+  top: 50%;
+  translate: 0 -50%;
+  justify-content: center;
+}
+.image-viewer .prev {
+  left: 16px;
+}
+.image-viewer .next {
+  right: 16px;
+}
+.image-viewer[data-idle] :is(header, footer):not(:hover, :has(:focus-visible)),
+.image-viewer[data-idle] > button:not(:hover, :focus-visible) {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion='true'] .image-stage img {
+    animation: open-image 0.145s ease-out;
+  }
+}
+@keyframes open-image {
+  from {
+    opacity: 0;
+  }
+}
+
+.pt-image-sheet {
+  position: relative;
+  flex: none;
+  line-height: 0;
+}
+.pt-image-sheet img {
+  display: block;
+}
+.pt-annotations {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  touch-action: none;
+}
+.pt-annotations[data-active] {
+  cursor: crosshair;
+  pointer-events: auto;
+}
+.pt-mark-decisions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pt-mark-decisions button {
+  padding-inline: 14px;
+  font-size: 13px;
+  border-radius: 18px;
+}
+.image-viewer .pt-mark-decisions button:last-child {
+  color: var(--panel);
+  background: var(--fg);
+}
+.image-viewer .pt-mark-decisions button:last-child:hover {
+  opacity: 0.85;
+}
+.image-viewer .pt-mark-tools {
+  font-size: 13px;
+  gap: 5px;
+  max-width: calc(100% - 26px);
+  width: max-content;
+}
+.image-viewer .pt-mark-tools span {
+  padding-inline: 9px;
+  color: var(--sub);
+}
+.image-viewer .pt-mark-tools button {
+  min-width: 32px;
+  display: grid;
+  place-items: center;
+}
+.image-viewer .pt-mark-tools button:disabled {
+  opacity: 0.36;
+}
+.pt-mark-tools b,
+.pt-mark-count {
+  display: grid;
+  place-items: center;
+  background: #ce304b;
+  color: #fff;
+  border-radius: 11px;
+}
+.pt-mark-tools b {
+  min-width: 20px;
+  height: 20px;
+  font-weight: 600;
+  font-size: 12px;
+}
+.pt-mark-count {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  font-size: 11px;
+  padding: 2px 7px;
+  pointer-events: none;
+}
+.pt-mark-tools input {
+  min-width: 0;
+  width: clamp(142px, 30vw, 380px);
+  background: none;
+  outline: none;
+  border: none;
+  font: inherit;
+  padding: 4px 3px;
+  color: var(--fg);
+}
+@media (max-width: 640px) {
+  .image-viewer header > span {
+    display: none;
+  }
+  .image-viewer h2 {
+    min-width: 0;
+    flex: 1;
+  }
+}

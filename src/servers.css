@@ -1,0 +1,222 @@
+.server-picker {
+  gap: 9px;
+  font-size: 13px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  color: var(--sub);
+  justify-content: flex-start;
+  min-width: 0;
+}
+.rail > .server-picker {
+  margin: -8px 0 6px;
+  flex: none;
+}
+.server-picker:hover,
+.server-picker[data-state='open'] {
+  background: var(--hover);
+  color: var(--fg);
+}
+.server-picker span,
+.origin span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.server-picker svg,
+.server-heading svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+.server-picker svg:last-child {
+  width: 13px;
+  margin-left: auto;
+}
+.dialog .server-picker {
+  width: 100%;
+  background: var(--hover);
+  margin-bottom: 12px;
+}
+.menu.server-options {
+  min-width: 225px;
+  max-width: min(330px, 90vw);
+}
+.server-options small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.server-options span {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.server-heading {
+  display: flex;
+  align-items: center;
+}
+.server-heading {
+  justify-content: space-between;
+  margin: 22px 0 10px;
+}
+.server-heading h3 {
+  margin: 0;
+}
+.server-list {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0 14px;
+  margin-bottom: 22px;
+}
+.online::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--good);
+}
+.server-alias {
+  width: min(220px, 100%);
+  background: var(--hover);
+  color: var(--fg);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+.settings.server-entry {
+  overflow: auto;
+}
+.project-info .origin {
+  padding-bottom: 4px;
+}
+.origin small {
+  font-size: 12px;
+  margin-left: auto;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.project-info .origin-path {
+  padding-top: 4px;
+  padding-bottom: 11px;
+  color: var(--sub);
+  align-items: flex-start;
+}
+.origin-path svg {
+  margin-top: 2px;
+}
+.project-info svg {
+  flex-shrink: 0;
+}
+.project-info strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.project-info > .rule:last-child {
+  padding-bottom: 7px;
+}
+.project-info {
+  max-width: calc(100vw - 20px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-motion='true'] .project-info[data-state='open'] {
+    animation: server-pop 0.14s ease-out;
+  }
+}
+@keyframes server-pop {
+  from {
+    opacity: 0;
+    transform: translateX(-3px);
+  }
+}
+.settings.server-entry .login-page {
+  display: block;
+  padding: 0;
+  height: auto;
+  overflow: visible;
+  background: transparent;
+}
+.settings.server-entry .login-box {
+  width: 100%;
+  padding: 0;
+  margin: 0;
+}
+.server-entry .login-box .submit {
+  width: auto;
+  min-width: 104px;
+  align-self: flex-end;
+  margin: 4px 0 0 auto;
+  height: 36px;
+  border-radius: 10px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+.server-entry .agent-title h3 {
+  margin: 0;
+}
+.server-entry .agent-picker {
+  padding-top: 0;
+}
+.server-entry .server-line {
+  min-height: 40px;
+}
+.server-entry .agent-list {
+  max-height: none;
+}
+@container (width >= 550px) {
+  .server-entry .credentials :is(.login-group, label) {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 60px;
+    font-size: 14px;
+    color: var(--fg);
+  }
+  .server-entry .credentials .field {
+    width: min(70%, 410px);
+  }
+  .server-entry .credentials label {
+    border-top: 1px solid var(--line);
+  }
+  .server-entry .credentials fieldset {
+    gap: 0;
+  }
+  .server-entry .credentials .submit {
+    margin-top: 16px;
+  }
+}
+.empty .welcome-add {
+  pointer-events: auto;
+  margin-top: 16px;
+  gap: 6px;
+  border: 1px solid var(--line);
+  padding: 9px 17px;
+  border-radius: 20px;
+}
+.pane.offline-pane {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.offline-pane > span {
+  max-width: 80%;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.offline-pane > .chat-agent {
+  position: absolute;
+  top: 40px;
+  right: 0;
+}
+.offline-pane > .pane-bar {
+  position: absolute;
+  inset: 0 0 auto;
+}
+.server-list > .quiet {
+  padding: 18px 4px;
+}

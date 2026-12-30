@@ -1,0 +1,836 @@
+.screen {
+  container-type: size;
+}
+.termhost:not(:has(~ .compose-shell)) {
+  margin-bottom: var(--native-bottom, 10px);
+}
+.termhost:has(~ .compose-shell) {
+  --footer-space: min(var(--overlap, 0px), clamp(82px, 214px - 40cqh, 154px));
+  margin-bottom: calc(-1 * var(--footer-space));
+}
+.termhost .xterm:has(> .last-rows) .xterm-screen .xterm-rows {
+  visibility: hidden;
+}
+.termhost .last-rows {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+.termhost:has(~ .compose-shell) > .xterm {
+  /* Keep the newest visible row above the editor while the viewport shrinks.
+     Short conversations remain aligned to the top, without scaling glyphs. */
+  --fit-top: min(0px, 100% - var(--footer-space) - var(--transcript-height, 0px));
+  top: var(--split-top, var(--fit-top));
+  height: var(--transcript-height, 100%);
+  width: max-content;
+  overflow: clip;
+}
+/* Do not re-rasterize a changing soft shadow in every split. */
+.plane.split .compose-card {
+  box-shadow: none;
+}
+.compose-shell {
+  position: relative;
+  /* Respond continuously to both axes, including the compact split sizes.
+     The card stays centered in a large desktop pane. */
+  --gutter: clamp(7px, min(4cqw - 5px, 12cqh - 15px), 17px);
+  --control: clamp(25px, min(6cqw + 10px, 6cqh + 16px), 31px);
+  width: min(824px, 100% - var(--gutter) * 2);
+  margin: 0 auto min(15px, var(--gutter));
+  z-index: 1;
+  flex: none;
+  --card-fill: var(--panel);
+}
+/* Let the board supply the hue. A single translucent fill per pane avoids
+   repeated backdrop filters and keeps the actual terminal text untouched. */
+:root[data-surface='wallpaper'] .compose-shell {
+  --card-fill:
+    linear-gradient(160deg, var(--card-light), transparent 58%),
+    linear-gradient(var(--card-glaze), var(--card-glaze)), color-mix(in srgb, var(--bg) 27%, transparent);
+}
+:root:is([data-surface='image'], [data-surface='glass']) .compose-shell {
+  --card-fill:
+    linear-gradient(160deg, var(--card-light), transparent 60%),
+    color-mix(in srgb, var(--panel) 82%, transparent);
+}
+/* In a split one tint keeps the cards legible without repainting a
+   full gradient for every pane on each frame of a divider gesture. */
+:root[data-surface='wallpaper'] .plane.split .compose-shell {
+  --card-fill: color-mix(in srgb, var(--card-glaze) 78%, var(--bg) 22%);
+}
+.compose-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--card-rim);
+  border-radius: clamp(14px, var(--gutter) + 8px, 22px);
+  padding: clamp(5px, var(--gutter) - 2px, 13px) min(10px, var(--gutter)) min(9px, var(--gutter));
+  background: var(--card-fill);
+  box-shadow:
+    inset 0 1px 0 var(--card-light),
+    0 4px 16px #0000000a,
+    0 1px 2px #00000009;
+  transition:
+    box-shadow 0.16s,
+    border-color 0.16s;
+}
+.compose-card:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 11%, var(--card-rim));
+}
+:root[data-theme^='gpt-'] .compose-card {
+  background: var(--panel);
+  border-color: var(--line);
+}
+:root[data-theme^='gpt-'] .compose-send:enabled[aria-label='发送'] {
+  color: #fff;
+  background: #2e64c8;
+}
+:root[data-theme='gpt-dark'] .compose-send:enabled[aria-label='发送'] {
+  background: #4785ed;
+}
+.compose-shell.dropping .compose-card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--soft);
+}
+.compose-input {
+  width: 100%;
+  min-height: clamp(21px, var(--gutter) + 15px, 30px);
+  max-height: min(146px, 32cqh);
+  padding: 1px 6px;
+  resize: none;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.48;
+  border-radius: 0;
+  caret-color: var(--accent);
+  background: transparent;
+}
+.compose-input:focus-visible {
+  outline: none;
+}
+.compose-input::placeholder {
+  color: color-mix(in srgb, var(--muted) 88%, var(--fg));
+  opacity: 1;
+}
+.compose-bar {
+  display: flex;
+  align-items: center;
+  gap: clamp(0px, 1.8cqw - 5px, 4px);
+  margin-top: clamp(1px, var(--gutter) - 5px, 8px);
+  min-width: 0;
+}
+.compose-bar button:not(.compose-send),
+.model-flyout button {
+  transition:
+    background-color 0.14s,
+    color 0.14s;
+}
+.compose-bar .compose-action,
+.compose-send,
+.model-flyout .persistent {
+  width: var(--control, 31px);
+  height: var(--control, 31px);
+  border-radius: 50%;
+  flex: none;
+}
+.compose-action svg {
+  width: 19px;
+  height: 19px;
+}
+.compose-action.warning {
+  color: var(--muted);
+  width: 26px;
+}
+.compose-action.warning svg {
+  width: 14px;
+  height: 14px;
+}
+.compose-bar .compose-send {
+  margin-left: clamp(1px, 1.5cqw - 4px, 4px);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.compose-send:disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+.compose-send svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2;
+}
+.compose-send svg.lucide-square {
+  width: 12px;
+  height: 12px;
+}
+.model-trigger,
+.permission-button {
+  border-radius: 18px;
+  height: min(30px, var(--control));
+  color: var(--sub);
+  gap: 5px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+.model-trigger span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.permission-button {
+  flex: none;
+}
+.compose-bar .permission-button svg:last-child {
+  width: clamp(0px, 12cqw - 31px, 12px);
+  height: 12px;
+}
+:root {
+  --persistent: #b9a0ff;
+}
+:root[data-theme='ocean'] {
+  --persistent: #a2dedc;
+}
+:root[data-theme='dawn'] {
+  --persistent: #935025;
+}
+:root[data-theme='gpt-light'] {
+  --persistent: #562ba5;
+}
+:root[data-theme='gpt-dark'] {
+  --persistent: #bda3ff;
+}
+.model-trigger em[data-persistent],
+:root[data-theme] .model-flyout .model-strength[data-persistent] {
+  color: var(--persistent);
+}
+.model-trigger em {
+  color: var(--muted);
+  font-style: normal;
+  white-space: nowrap;
+}
+.model-trigger .pt-model-icon {
+  display: none;
+}
+.model-trigger svg {
+  width: 14px;
+  height: 14px;
+}
+.compose-bar button:not(.compose-send):enabled:is(:hover, [aria-expanded='true']),
+.model-flyout .model-option:enabled:is(:hover, :focus-visible) {
+  color: var(--fg);
+  background: var(--hover);
+}
+.compose-files {
+  display: flex;
+  gap: 9px;
+  overflow-x: auto;
+  align-items: flex-start;
+  padding: 4px 5px 10px;
+}
+.composer-file {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--hover);
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 12px;
+}
+.composer-file span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 170px;
+}
+.composer-file.image {
+  padding: 0;
+}
+.composer-file img {
+  display: block;
+  width: clamp(48px, 14cqh, 108px);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12px;
+}
+.composer-file button,
+.compose-error button {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--fg);
+  background: var(--panel);
+  box-shadow: 0 1px 5px #0003;
+}
+.composer-file.image button {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+}
+.composer-file button svg,
+.compose-error button svg {
+  width: 13px;
+  height: 13px;
+}
+.compose-error {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--danger);
+  padding: 5px 10px;
+}
+.model-flyout,
+.composer-choices {
+  border-radius: 17px;
+  background:
+    linear-gradient(155deg, var(--card-light), transparent 52%),
+    color-mix(in srgb, var(--panel) 97%, transparent);
+  color: var(--fg);
+  border: 1px solid var(--card-rim);
+  box-shadow:
+    0 10px 30px #0002,
+    0 2px 5px #00000008;
+  padding: 7px;
+  z-index: 40;
+  font-size: 13px;
+}
+.model-anchor {
+  position: relative;
+  height: var(--picker-height);
+  width: min(256px, calc(100vw - 20px), var(--radix-popover-content-available-width, 256px));
+  outline: none;
+  z-index: 320;
+  --picker-color: var(--accent);
+}
+.model-flyout {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--picker-height);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--fg) 8%, var(--panel));
+  border-radius: var(--pt-menu-radius);
+  box-shadow: var(--pt-menu-shadow);
+  overflow: clip;
+}
+.model-anchor[data-side='bottom'] .model-flyout {
+  inset: 0 0 auto;
+  justify-content: flex-start;
+}
+.model-anchor .picker-page {
+  flex: none;
+  max-height: min(330px, var(--radix-popover-content-available-height, 330px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.model-flyout.model .picker-page {
+  padding: 8px 12px 9px;
+}
+.model-flyout.list .picker-page,
+.model-flyout.speed .picker-page {
+  overflow: hidden;
+}
+:root[data-theme^='gpt'] .model-anchor,
+:root[data-theme^='gpt'] .model-trigger {
+  --picker-color: #0088ff;
+}
+:root[data-theme='gpt-dark'] .model-strength {
+  color: var(--link);
+}
+:root[data-theme='gpt-light'] .model-strength {
+  color: #00539c;
+}
+.fixed-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.catalog-loader,
+.model-error {
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--muted);
+}
+.model-error button,
+.native-options {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 6px;
+  border-radius: 7px;
+}
+.model-top {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-height: 28px;
+}
+.model-strength {
+  color: var(--picker-color);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 550;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.model-name {
+  max-width: calc(100% - 44px);
+  padding: 0 6px;
+  gap: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: color-mix(in srgb, var(--fg) 62%, var(--panel));
+  font-weight: 430;
+  font-size: 12px;
+  line-height: 20px;
+  min-height: 28px;
+}
+.model-name:disabled {
+  opacity: 1;
+}
+.model-name:enabled:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--fg) 5.5%, transparent);
+}
+.model-label {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 1px;
+}
+.model-label span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.model-label svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--muted);
+}
+.model-top .tier {
+  position: absolute;
+  top: -4px;
+  left: -9px;
+  border-radius: 50%;
+}
+.model-top .tier svg {
+  width: 15px;
+  height: 15px;
+}
+.model-top .tier[aria-pressed='true'],
+.tier-on {
+  color: var(--picker-color, var(--accent));
+}
+.effort-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.effort-slider {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  touch-action: none;
+}
+.effort-track {
+  position: absolute;
+  inset: 2px 0;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--fg) 10%, transparent);
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+}
+.effort-track > div {
+  position: absolute;
+  left: 0;
+  height: 100%;
+  background: var(--picker-color);
+  width: var(--effort-center);
+  overflow: hidden;
+}
+.effort-track canvas {
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+  pointer-events: none;
+  mask-image: linear-gradient(
+    to right,
+    black calc(var(--effort-center) - 21px),
+    transparent calc(var(--effort-center) - 11px)
+  );
+}
+.effort-track:has(canvas:not([hidden])) i.lit:not([data-hovered]) {
+  opacity: 0;
+}
+.effort-track i {
+  z-index: 1;
+  flex: none;
+  width: 4px;
+  height: 4px;
+  background: color-mix(in srgb, var(--fg) 23%, transparent);
+  border-radius: 50%;
+}
+.effort-track i.lit {
+  background: #ffffff73;
+}
+.effort-track i[data-hovered] {
+  transform: scale(2);
+  filter: brightness(0.85);
+}
+.effort-handle {
+  position: absolute;
+  left: var(--effort-center);
+  margin-left: -14px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 1px 4px #0002,
+    0 0 0 0.5px #00000012;
+}
+.effort-slider:is([data-handle], [data-dragging]) .effort-handle {
+  transform: scale(1.142857);
+}
+.effort-slider input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: default;
+  z-index: 3;
+  margin: 0;
+  padding: 0;
+  touch-action: none;
+}
+.effort-slider:has(input:focus-visible) .effort-handle {
+  outline: 2px solid var(--picker-color);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .effort-track i {
+    transition:
+      transform 105ms ease-out,
+      filter 105ms ease-out;
+  }
+  .effort-slider:not([data-dragging]) .effort-track > div {
+    transition: width 140ms var(--settle);
+  }
+  .effort-slider:not([data-dragging]) .effort-handle {
+    transition:
+      transform 135ms var(--settle),
+      left 140ms var(--settle);
+  }
+}
+.model-flyout .persistent {
+  border: 1px solid var(--line);
+  color: var(--muted);
+  height: 28px;
+  width: 28px;
+}
+.model-flyout .persistent[aria-pressed='true'] {
+  color: var(--persistent);
+  background: color-mix(in srgb, var(--persistent) 10%, transparent);
+}
+.model-heading {
+  margin: 0 8px;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  font-weight: 500;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.model-options {
+  max-height: min(312px, calc(var(--radix-popover-content-available-height, 330px) - 2px));
+  padding: 4px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.model-option,
+.composer-choices button {
+  display: flex;
+  width: 100%;
+  gap: 9px;
+  text-align: left;
+  border-radius: 10px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 10px;
+}
+.model-option {
+  border-radius: 11px;
+  height: 28.5px;
+  padding: 0 8px;
+  font-weight: 430;
+  font-size: 13px;
+}
+.model-option span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-option svg {
+  color: var(--sub);
+  width: 14px;
+  height: 14px;
+}
+.model-extra {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+  margin: 8px -7px -5px;
+}
+.composer-choices small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.composer-choices svg {
+  color: var(--accent);
+}
+.composer-choices {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 0;
+  max-width: 100%;
+  width: 496px;
+  max-height: min(346px, calc(100cqh - 122px));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.composer-choices button {
+  justify-content: flex-start;
+}
+.composer-choices button:hover,
+.composer-choices:not(:hover) [data-highlighted] {
+  background: var(--hover);
+}
+.composer-choices b {
+  min-width: 116px;
+  font-weight: 550;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.composer-choices small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+}
+/* Permissions change the server agent's scope. Keep the description
+   visible and the checkmark independent from keyboard/hover highlighting. */
+.composer-choices.permissions {
+  width: 304px;
+  padding: 5px;
+  border-radius: 15px;
+  background: var(--panel);
+}
+.permissions.composer-choices button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px;
+  border-radius: 8px;
+  padding: 6px 10px;
+  gap: 10px;
+}
+.composer-choices.permissions b {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: inherit;
+  line-height: 1.4;
+  min-width: 0;
+}
+.composer-choices.permissions small {
+  white-space: normal;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--muted) 75%, var(--fg));
+}
+.composer-choices.permissions svg {
+  color: inherit;
+  width: 14px;
+  height: 14px;
+}
+.screen {
+  --unrestricted: #ffa46c;
+}
+:root[data-theme='gpt-light'] .screen,
+:root[data-theme='dawn'] .screen {
+  --unrestricted: #ab4108;
+}
+.compose-shell [data-unrestricted],
+.composer-choices.permissions [data-unrestricted] small {
+  color: var(--unrestricted);
+}
+:root[data-theme='gpt-light'] .composer-choices {
+  background: #fff;
+}
+@container (width < 490px) {
+  .composer-choices button {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  .composer-choices small {
+    width: 100%;
+  }
+}
+@container (height < 260px) {
+  .composer-choices {
+    max-height: calc(100cqh - 80px);
+  }
+}
+
+@container (width < 300px) {
+  .compose-bar .model-trigger {
+    padding: 0 3px;
+    min-width: 0;
+    gap: 3px;
+    font-size: 11px;
+  }
+  .compose-bar .permission-button {
+    padding: 0 clamp(3px, 10cqw - 22px, 8px);
+  }
+}
+.composer-choices.access-confirm {
+  width: 358px;
+  padding: clamp(10px, 4cqw, 17px);
+  font-size: 13px;
+}
+.access-confirm h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.access-confirm h3 svg {
+  width: 18px;
+  height: 18px;
+  color: var(--unrestricted, var(--pt-full));
+}
+.access-confirm p {
+  color: var(--sub);
+  margin: 10px 0 16px;
+  line-height: 1.65;
+}
+.access-confirm > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+:is(.composer-choices, .pt-agent-options) .access-actions button {
+  width: auto;
+  padding: 8px clamp(6px, 3.4cqw, 14px);
+  border-radius: 10px;
+  background: var(--hover);
+}
+:is(.composer-choices, .pt-agent-options) .access-actions button:hover {
+  filter: brightness(1.08);
+}
+:is(.composer-choices, .pt-agent-options) .access-actions .enable-access {
+  color: #2b1607;
+  background: #ffac72;
+  font-weight: 550;
+}
+.permission-button span {
+  overflow: hidden;
+  max-width: 125px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.permission-button svg.spin {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+@container (height < 220px) {
+  .compose-files {
+    padding: 1px 4px 4px;
+  }
+  .composer-file {
+    padding: 6px 9px;
+  }
+  .composer-file img {
+    width: 34px;
+  }
+  .compose-card {
+    padding-block: 5px;
+  }
+  .compose-bar {
+    margin-top: 2px;
+  }
+  .composer-choices {
+    max-height: max(56px, calc(100cqh - 78px));
+  }
+  .access-confirm > div {
+    flex-wrap: wrap;
+  }
+  .access-confirm > div button {
+    flex-shrink: 0;
+  }
+}
+/* A parked, empty editor needs only one line in a short split. Focusing it
+   restores the same textarea and all controls, even with a draft or files. */
+@container (height < 218px) {
+  .pane:not(.active)
+    .compose-shell:not([data-busy]):not(:focus-within):not(
+      :has(.compose-files, .compose-error, .composer-choices)
+    ):has(.compose-input:placeholder-shown) {
+    .compose-card {
+      flex-direction: row;
+      align-items: center;
+      border-radius: 18px;
+    }
+    .compose-input {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+    }
+    .compose-bar {
+      margin: 0;
+      flex: none;
+    }
+    .compose-bar > :not(.compose-send) {
+      display: none;
+    }
+  }
+}
+.native-approval-option {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  border-radius: 5px;
+  z-index: 5;
+  pointer-events: auto;
+}
+.native-approval-option:is(:hover, :focus-visible) {
+  background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}

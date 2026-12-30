@@ -1,0 +1,6 @@
+{
+  "identifier": "main-local",
+  "description": "Only the packaged workspace can use the file picker and window drag area.",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:window:allow-start-dragging", "dialog:allow-open"]
+}

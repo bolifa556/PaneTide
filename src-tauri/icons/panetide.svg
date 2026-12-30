@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>PaneTide</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#ffffff"/><stop offset="1" stop-color="#f7f8fb"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffffff"/><stop offset="1" stop-color="#dce0e7"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tile)" stroke="url(#rim)" stroke-width="5" d="M383 99H641C744 99 800 99 855 148Q925 205 925 383V641C925 744 925 800 876 855Q819 925 641 925H383C280 925 224 925 169 876Q99 819 99 641V383C99 280 99 224 148 169Q205 99 383 99Z"/>
+  <g transform="translate(300 244) scale(1.27)">
+    <defs>
+    <linearGradient id="crest" x1="0" y1="122" x2="174" y2="-91" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1377ff"/><stop offset=".56" stop-color="#04baff"/><stop offset="1" stop-color="#00f1f6"/>
+    </linearGradient>
+    <linearGradient id="tide" x1="0" y1="431" x2="245" y2="124" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7622fc"/><stop offset=".34" stop-color="#4b48fc"/><stop offset=".72" stop-color="#1d74fd"/><stop offset="1" stop-color="#00b5ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#crest)" d="M0 0H225C307 0 365 61 365 138C365 161 359 186 350 205C281 244 217 180 162 145C101 105 52 96 0 120Z"/>
+  <path fill="url(#tide)" d="M0 158C64 137 116 184 164 219C221 261 273 274 323 250C292 282 259 300 216 300H140V373L82 431H0Z"/>
+</g>
+</svg>

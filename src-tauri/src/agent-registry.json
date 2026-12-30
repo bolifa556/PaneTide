@@ -1,0 +1,57 @@
+{
+  "codex": {
+    "capabilities": ["account", "quota", "history"],
+    "name": "Codex",
+    "status": ["login", "status"],
+    "logout": ["logout"],
+    "protocol": "codex",
+    "official": "https://github.com/openai/codex/releases/latest",
+    "runtime": "node"
+  },
+  "antigravity": {
+    "capabilities": ["account", "quota"],
+    "name": "Antigravity",
+    "status": ["login", "--status"],
+    "logout": ["logout"],
+    "protocol": "acp",
+    "official": "https://antigravity.google/",
+    "args": ["acp"],
+    "sessionEnv": "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+    "aliases": ["agy"]
+  },
+  "qoder": {
+    "capabilities": ["account"],
+    "name": "Qoder",
+    "status": ["status", "--output", "json"],
+    "protocol": "acp",
+    "official": "https://www.npmjs.com/package/@qoder-ai/qodercli",
+    "args": ["--acp"],
+    "runtime": "node",
+    "aliases": ["qodercli", "qodercn", "qodercli-cn"]
+  },
+  "dsh": {
+    "name": "DeepSeek Harness",
+    "protocol": "acp",
+    "official": "https://www.npmjs.com/package/@deepseek-ai/dsh",
+    "args": ["acp"],
+    "sessionEnv":"DSH_SESSION_ID",
+    "runtime": "node",
+    "keyEnv": "DEEPSEEK_API_KEY"
+  },
+  "opencode": {
+    "name": "OpenCode",
+    "status": ["--standalone", "auth", "list", "--format", "json"],
+    "protocol": "acp",
+    "official": "https://github.com/anomalyco/opencode/releases/latest",
+    "sessionEnv": "PANETIDE_NATIVE_SESSION",
+    "args": ["acp"]
+  },
+  "claude": {
+    "capabilities": ["account"],
+    "name": "Claude Code",
+    "status": ["auth", "status"],
+    "logout": ["auth", "logout"],
+    "protocol": "terminal",
+    "official": "https://code.claude.com/docs/en/setup"
+  }
+}

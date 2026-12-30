@@ -1,0 +1,194 @@
+import type { Picture } from './Images'
+
+export type ChangedFile = { path: string; diff: string; truncated?: boolean }
+export type Entry = {
+  control?: import('./controlStream').ActivityGroup
+  changes?: ChangedFile[]
+  images?: Picture[]
+  prompts?: { title: string; options?: string[] }[]
+  states?: string[]
+  delegated?: boolean
+  id: string
+  kind: string
+  text: string
+  turnId?: string
+  phase?: string
+  title?: string
+  sentAt?: number
+  editable?: boolean
+  completedAt?: number
+  durationMs?: number
+  status?: string
+  exitCode?: number
+  cwd?: string
+  action?: string
+  children?: string[]
+  output?: string
+  truncated?: boolean
+}
+type Event = Entry & { type?: string }
+export type Block = { id: string; items: Entry[]; completed?: string }
+type Bucket = { id: string; items: Entry[]; index: number }
+type Slot = { bucket: Bucket; index: number }
+
+function merged(prev: Entry | undefined, p: Event): Entry | undefined {
+  if (p.type === 'output') {
+    if (!prev) return
+    const output = (prev.output || '') + p.text
+    return { ...prev, output: output.slice(-32768), truncated: prev.truncated || output.length > 32768 }
+  }
+  if (p.type !== 'delta') return p
+  return {
+    ...prev,
+    id: p.id,
+    turnId: p.turnId ?? prev?.turnId,
+    kind: p.kind || prev?.kind || 'agentMessage',
+    text: (prev?.text || '') + p.text,
+    ...(p.images?.length ? { images: [...(prev?.images ?? []), ...p.images] } : {}),
+  }
+}
+
+// The arrival index is also the source for keyboard history. Never rescan
+// completed messages or recreate every turn's array for a streamed token.
+export class TurnLog {
+  private slots = new Map<string, Slot>()
+  private groups = new Map<string, Bucket>()
+  private fallback = ''
+  private snapshot: Block[] = []
+  private changed = new Set<Bucket>()
+  private points?: string[]
+  get questions() {
+    if (!this.points) {
+      this.points = []
+      for (const e of this.values()) if (e.kind === 'userMessage') this.points.push(e.id)
+    }
+    return this.points
+  }
+  preview(id: string) {
+    const slot = this.slots.get(id)
+    if (!slot) return
+    const { bucket, index } = slot
+    const q = bucket.items[index]
+    let reply = '',
+      attachment = ''
+    for (let i = index + 1; i < bucket.items.length; i++) {
+      const item = bucket.items[i]
+      if (item.kind === 'userMessage') break
+      if (item.kind === 'agentMessage' && item.text) {
+        reply = item.text
+        if (item.phase !== 'commentary') break
+      }
+      if (item.images?.length) attachment = '图片'
+      else if (item.kind === 'fileChange') attachment = '文件更改'
+    }
+    return { prompt: q.text || (q.images?.length ? '图片' : '附件'), reply: reply || attachment }
+  }
+  constructor(entries: Iterable<Entry> = []) {
+    for (const e of entries) this.add(e)
+  }
+  get size() {
+    return this.slots.size
+  }
+  get blocks(): Block[] {
+    if (this.changed.size) {
+      // Copy only the array of references. A streamed delta replaces its
+      // own turn, including late results from an earlier tool or subagent.
+      const next = this.snapshot.slice()
+      for (const g of this.changed)
+        next[g.index] = {
+          id: g.id,
+          items: g.items,
+          completed: g.items.find((e) => e.kind === 'turnEnd' && e.status === 'completed')?.turnId,
+        }
+      this.changed.clear()
+      this.snapshot = next
+    }
+    return this.snapshot
+  }
+  *values() {
+    for (const { bucket, index } of this.slots.values()) yield bucket.items[index]
+  }
+  prompts() {
+    const history: string[] = []
+    for (const entry of this.values()) if (entry.kind === 'userMessage') history.push(entry.text)
+    return history.reverse()
+  }
+  // Reconcile recent snapshots only when they overlap. Keep previously
+  // paged turns. A replay without stable ids (some ACPs) replaces the page.
+  refresh(page: TurnLog) {
+    if (!page.size) return
+    const ids = new Set(page.blocks.map((b) => b.id))
+    const first = this.blocks.findIndex((b) => ids.has(b.id))
+    if (first < 0) this.rebuild(page.values())
+    else this.rebuild([...this.blocks.slice(0, first).flatMap((b) => b.items), ...page.values()])
+  }
+  prepend(older: TurnLog) {
+    // The first replay page can overlap the active turn. Keep the live
+    // entry at the earlier position, including any text received meanwhile.
+    const entries = new Map<string, Entry>()
+    for (const item of older.values()) entries.set(item.id, item)
+    for (const item of this.values()) entries.set(item.id, item)
+    this.rebuild(entries.values())
+  }
+  revert(before: string) {
+    const bucket = this.groups.get(before)
+    if (!bucket) return
+    // Remove only the tail. Earlier React blocks and expanded tool views
+    // keep their identity even in a conversation with many loaded pages.
+    const removed = this.blocks.slice(bucket.index)
+    this.snapshot = this.snapshot.slice(0, bucket.index)
+    const invalid = new Set<string>()
+    for (const block of removed) {
+      this.groups.delete(block.id)
+      for (const item of block.items) {
+        this.slots.delete(item.id)
+        invalid.add(item.id)
+      }
+    }
+    this.points = this.points?.filter((id) => !invalid.has(id))
+    this.fallback = this.slots.get(this.questions.at(-1) ?? '')?.bucket.id ?? ''
+    return invalid
+  }
+  private rebuild(entries: Iterable<Entry>) {
+    this.points = undefined
+    this.groups.clear()
+    this.slots.clear()
+    this.snapshot = []
+    this.changed.clear()
+    this.fallback = ''
+    for (const item of entries) this.add(item)
+  }
+  private invalidate(g: Bucket) {
+    if (this.changed.has(g)) return
+    if (g.index < this.snapshot.length) g.items = g.items.slice()
+    this.changed.add(g)
+  }
+  private add(item: Entry) {
+    if (item.kind === 'userMessage') {
+      this.points = undefined
+      // Some adapters send the native turn id only on the question. Later
+      // unlabelled tool events and replies belong to that same bucket.
+      this.fallback = item.turnId || item.id
+    }
+    const id = item.turnId || this.fallback
+    let bucket = this.groups.get(id)
+    if (!bucket) {
+      bucket = { id, index: this.groups.size, items: [] }
+      this.groups.set(id, bucket)
+    }
+    this.invalidate(bucket)
+    this.slots.set(item.id, { bucket, index: bucket.items.length })
+    bucket.items.push(item)
+  }
+  apply(p: Event) {
+    const slot = this.slots.get(p.id)
+    const old = slot?.bucket.items[slot.index]
+    const item = merged(old, p)
+    if (!item) return
+    if (!slot || !old) return this.add(item)
+    this.invalidate(slot.bucket)
+    slot.bucket.items[slot.index] = item
+    if (old.turnId !== item.turnId || (old.kind === 'userMessage') !== (item.kind === 'userMessage'))
+      this.rebuild([...this.values()])
+  }
+}

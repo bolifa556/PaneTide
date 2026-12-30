@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>PaneTide</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="icon.png" width="25" height="25" alt="" /><strong>PaneTide</strong
+      ><span id="status" role="status">连接中</span>
+    </header>
+    <main>
+      <h1 id="site">当前网页</h1>
+      <p id="note"></p>
+      <button id="main" disabled>连接 PaneTide</button>
+      <button id="stop" hidden>停止共享</button>
+      <div id="scope" hidden><span>此站点后台访问</span><button id="grant"></button></div>
+      <p id="error" role="alert" hidden></p>
+    </main>
+    <footer><span>仅共享选定的网页</span><button id="disconnect" hidden>断开连接</button></footer>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>

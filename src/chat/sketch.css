@@ -1,0 +1,68 @@
+.pt-sketch-overlay {
+  position: fixed;
+  inset: 0;
+  background: #0004;
+  z-index: 490;
+}
+.pt-sketch {
+  position: fixed;
+  z-index: 491;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(760px, 94vw, calc((100vh - 154px) * 1.6));
+  max-height: 96vh;
+  overflow: auto;
+  padding: 13px;
+  background: var(--panel);
+  border-radius: 20px;
+  box-shadow: 0 12px 48px #0003;
+  outline: 0;
+  border: 1px solid var(--line);
+}
+.pt-sketch :is(header, footer) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.pt-sketch header {
+  justify-content: space-between;
+  margin: -4px 0 9px 5px;
+}
+.pt-sketch h2 {
+  font-size: 14px;
+}
+.pt-sketch canvas {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 0 0 1px #0002;
+  touch-action: none;
+  cursor: crosshair;
+}
+.pt-sketch footer {
+  margin-top: 12px;
+}
+.pt-sketch .icon,
+.pt-ink {
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  justify-content: center;
+}
+.pt-ink i {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1px solid #ffffff52;
+}
+.pt-sketch button[aria-pressed='true'],
+.pt-ink:hover {
+  background: var(--hover);
+  box-shadow: 0 0 0 1px var(--muted) inset;
+}
+.pt-sketch .primary {
+  margin-left: 9px;
+}

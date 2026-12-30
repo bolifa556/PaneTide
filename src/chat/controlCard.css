@@ -1,0 +1,185 @@
+.pt-app-card {
+  margin: 12px 0;
+  width: min(100%, 368px);
+  min-width: 0;
+  border-radius: 19px;
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+  background: color-mix(in srgb, var(--panel) 94%, var(--bg));
+  box-shadow: 0 1px 4px #00000009;
+  padding: 7px;
+  color: var(--fg);
+  line-height: 1.45;
+  --soft: color-mix(in srgb, var(--sub) 8%, transparent);
+}
+.pt-card-head,
+.pt-card-actions,
+.pt-card-title,
+.pt-app-front,
+.pt-card-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.pt-card-title {
+  flex: 1;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 5px 6px;
+  line-height: 1.43;
+  border-radius: 11px;
+}
+.pt-card-title > div {
+  min-width: 0;
+}
+.pt-card-title > svg,
+.pt-app-icon {
+  flex: none;
+  color: var(--sub);
+}
+.pt-card-title > svg.fold-arrow {
+  width: 13px;
+  height: 13px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.pt-card-title:is(:hover, :focus-visible) > svg.fold-arrow,
+.pt-card-title[aria-expanded='true'] > svg.fold-arrow {
+  opacity: 0.8;
+}
+.pt-card-title strong,
+.pt-card-title small {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.pt-card-title strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.pt-app-card small {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.pt-app-card .pt-app-icon {
+  display: block;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+.pt-card-actions {
+  gap: 1px;
+}
+.pt-card-actions button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--muted);
+  border-radius: 50%;
+}
+.pt-card-actions button:hover,
+.pt-app-front:hover {
+  color: var(--fg);
+  background: var(--soft);
+}
+.pt-app-front {
+  gap: 2px;
+  font-size: 12px;
+  color: var(--accent);
+  padding: 6px;
+  border-radius: 10px;
+}
+.pt-app-card .pt-live-frame {
+  display: block;
+  width: 100%;
+  position: relative;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--soft);
+  box-shadow: 0 0 0 1px var(--line);
+  cursor: zoom-in;
+}
+.pt-live-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+.pt-ui-pointer {
+  position: absolute;
+  translate: -3px -3px;
+  filter: drop-shadow(0 1px 2px #0004);
+  pointer-events: none;
+}
+.pt-ui-pointer i {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  translate: -50% -50%;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+}
+.pt-card-steps {
+  padding: 9px 6px 4px;
+  font-size: 13px;
+}
+.pt-card-step {
+  padding-block: 3px;
+  justify-content: space-between;
+  color: var(--sub);
+}
+.pt-card-step small {
+  flex: none;
+}
+.pt-app-card .pt-app-thumb {
+  width: 60px;
+  height: 40px;
+  border-radius: 9px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.pt-app-card[data-ended],
+.pt-app-card[data-kind='terminal'] {
+  box-shadow: none;
+  background: none;
+}
+.pt-app-card[data-kind='terminal'] {
+  border: none;
+  padding: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-motion='true'] .pt-live-frame {
+    animation: pt-appear var(--pt-frame-time) ease-out;
+    transition: aspect-ratio 0.2s var(--glide);
+  }
+  :root[data-motion='true'] .pt-ui-pointer {
+    transition:
+      left 0.2s var(--glide),
+      top 0.2s var(--glide);
+  }
+  :root[data-motion='true'] .pt-ui-pointer i {
+    animation: pt-ui-tap 0.3s var(--glide);
+  }
+  :root[data-motion='true'] .pt-app-thumb {
+    animation: pt-appear 0.15s ease-out;
+  }
+}
+@keyframes pt-ui-tap {
+  from {
+    scale: 0.2;
+    opacity: 0.5;
+  }
+  to {
+    scale: 1.2;
+    opacity: 0;
+  }
+}

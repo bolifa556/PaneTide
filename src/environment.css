@@ -1,0 +1,279 @@
+.pane-bar > .small:has(+ .temporary) {
+  opacity: 1;
+}
+.temporary {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  border-radius: 6px;
+  color: var(--sub);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  font:
+    500 11px/16px -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    sans-serif;
+  white-space: nowrap;
+}
+.temporary button,
+.temporary button:hover {
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+.temporary-label {
+  padding: 2px 0 2px 7px;
+}
+.temporary-help {
+  height: 20px;
+  width: 22px;
+  cursor: help;
+}
+.temporary-help svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.75;
+}
+.temporary .temporary-help:hover,
+.temporary .temporary-label:hover {
+  color: var(--fg);
+}
+.temporary-tip {
+  z-index: 38;
+  max-width: min(310px, calc(100vw - 24px));
+  padding: 9px 12px;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 0 6px 22px #0002;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.env-busy,
+.env-code,
+.env-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.env-busy {
+  font-size: 13px;
+  color: var(--muted);
+}
+.env-setup svg {
+  height: 15px;
+  width: 15px;
+}
+.env-plan {
+  margin: 10px 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 48%, transparent);
+  font-size: 13px;
+}
+.temporary-tip b,
+.temporary-tip span {
+  display: block;
+}
+.temporary-tip b {
+  font-weight: 550;
+}
+.temporary-tip span {
+  color: var(--sub);
+}
+.env-plan .fold-label {
+  margin-top: 8px;
+  gap: 4px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.env-plan .fold-label:hover {
+  color: var(--fg);
+}
+.env-setup > .setting-line:has(.env-actions) {
+  flex-wrap: wrap;
+}
+.env-setup .env-actions {
+  flex-wrap: wrap;
+}
+.env-plan p {
+  margin: 0;
+  color: var(--sub);
+}
+
+.env-setup > .quiet {
+  margin-top: 6px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.env-code {
+  margin-top: 13px;
+  padding: 7px 8px 7px 12px;
+  background: var(--hover);
+  border-radius: 9px;
+}
+.env-setup code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  color: var(--sub);
+  min-width: 0;
+}
+.env-code button {
+  margin-left: auto;
+  flex: none;
+}
+.env-actions {
+  justify-content: flex-end;
+}
+.env-actions button {
+  font-size: 13px;
+  padding: 7px 14px;
+}
+.env-error {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--sub);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion='true'] :is(.temporary-tip, .env-plan) {
+    animation: env-in 0.15s ease-out;
+  }
+}
+@keyframes env-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+.runtime-position {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 45px;
+}
+.runtime-position > .directory-row {
+  flex: 1;
+  min-width: 0;
+  height: 43px;
+  border: 0;
+  padding: 0;
+  justify-content: flex-end;
+}
+.runtime-position .directory-row span {
+  margin-left: auto;
+  direction: rtl;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  unicode-bidi: plaintext;
+}
+.remote-group.dormant .agent-line:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.remote-group.dormant .agent-glyph {
+  filter: grayscale(0.6);
+  opacity: 0.68;
+}
+.remote-group.dormant .remote-action:disabled,
+.offline-pass {
+  color: var(--muted);
+}
+.offline-pass {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.offline-pass svg {
+  width: 15px;
+  height: 15px;
+}
+.runtime-section {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.env-setup .runtime-panel > .setting-line {
+  position: relative;
+  min-height: 36px;
+  padding: 4px var(--fold-inset);
+  border: 0;
+}
+.runtime-panel > .setting-line .val {
+  gap: 9px;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.inspect-runtime::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+.runtime-panel :is(.check-help, .runtime-recheck) {
+  position: relative;
+}
+.runtime-panel .runtime-recheck {
+  width: 24px;
+  height: 24px;
+  margin-inline: -3px;
+}
+.runtime-panel .fold-arrow {
+  color: var(--muted);
+}
+.runtime-more {
+  padding: 0 var(--fold-inset) 5px calc(var(--fold-inset) + 16px);
+  font-size: 13px;
+  color: var(--sub);
+}
+.env-setup .runtime-more .setting-line {
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 33px;
+  padding: 5px 0;
+  border: 0;
+}
+.runtime-more .setting-line > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.runtime-more .setting-line .val {
+  margin-left: auto;
+  gap: 9px;
+  max-width: 72%;
+  text-align: right;
+}
+.runtime-more .good {
+  color: var(--good);
+}
+.runtime-note {
+  padding: 6px 0;
+  font-size: 12px;
+}
+.env-setup .env-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-block: 6px;
+}
+.runtime-version {
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.runtime-more .check-help svg {
+  width: 14px;
+  height: 14px;
+}
+.env-setup + .directory-row {
+  border-top: 1px solid var(--line);
+}

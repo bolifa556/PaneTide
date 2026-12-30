@@ -1,0 +1,1125 @@
+import { test, expect, type Page } from '@playwright/test'
+import { mockIpc, startChat } from './ipc'
+
+async function connect(page: Page) {
+  await mockIpc(page)
+  await page.addInitScript(() => {
+    const w = window as any
+    w.quotaData = {
+      email: 'alex@example.com',
+      plan: 'plus',
+      remaining: 43,
+      meters: [
+        { period: '5h', remaining: 76, resetsAt: Math.floor(Date.now() / 1000) + 4800 },
+        { period: 'week', remaining: 43, resetsAt: Math.floor(Date.now() / 1000) + 280000 },
+      ],
+    }
+  })
+  await page.goto('/')
+  await page.locator('.welcome-add').click()
+  await page.locator('.quick-host:enabled').first().click()
+  await page.getByRole('button', { name: '进入', exact: true }).click()
+}
+async function shot(
+  page: Page,
+  name: string,
+  clip?: { x: number; y: number; width: number; height: number },
+) {
+  if (process.env.PT_REVIEW && test.info().project.name === 'mac-webkit') {
+    await page.waitForTimeout(195)
+    await page.screenshot({ path: process.env.PT_REVIEW + '/' + name + '.png', clip })
+  }
+}
+test('one row per allowance, period order, anchored detail and no repeated request', async ({
+  page,
+}) => {
+  await connect(page)
+  const row = page.locator('.quota-strip').first()
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const stored = Object.entries(localStorage).find(([k]) => k.endsWith('.servers'))
+        const summary = JSON.parse(stored?.[1] || '[]').find((s: any) => s.details?.agents?.length)
+        return summary?.details?.agents[0]
+      }),
+    )
+    .toMatchObject({ accountLabel: 'alex@example.com' })
+  expect(
+    await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.endsWith('.servers'))?.[1]),
+  ).not.toContain('remaining')
+  await expect(row).toBeVisible()
+  await expect(row.locator('.quota-track')).toHaveCount(2)
+  await expect(row.locator('.quota-track').first()).toHaveAttribute('data-period', 'week')
+  await row.hover()
+  await expect(page.locator('.quota-detail')).toContainText('alex@example.com')
+  await shot(page, 'quota', { x: 0, y: 390, width: 595, height: 434 })
+  expect(await page.evaluate(() => (window as any).quotaLookups)).toBe(1)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.quota-detail')).toHaveCount(0)
+})
+test('one stable introduction while moving across adjacent rows', async ({ page }) => {
+  await connect(page)
+  const buttons = page.locator('.nav-line.chat .nav-name')
+  await buttons.nth(0).hover()
+  const dialog = page.locator('.rail-peek')
+  await expect(dialog).toBeVisible()
+  const prior = await dialog.elementHandle()
+  await buttons.nth(1).hover()
+  await expect(dialog.locator('strong')).toHaveText(
+    await buttons.nth(1).locator('span').first().innerText(),
+  )
+  expect(await prior?.evaluate((n) => n.isConnected)).toBe(true)
+  await shot(page, 'intro', { x: 0, y: 0, width: 660, height: 640 })
+  await buttons.nth(1).click()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('five visual themes, light default, compact allowance and sidebar matching sign-in', async ({
+  page,
+}) => {
+  await connect(page)
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'gpt-light')
+  await page.getByRole('button', { name: '外观设置' }).click()
+  const buttons = page.locator('.themes button')
+  await expect(buttons).toHaveText(['浅色', '深色', '晨雾', '星云', '潮汐'])
+  for (const [i, value] of ['gpt-light', 'gpt-dark', 'dawn', 'nebula', 'ocean'].entries()) {
+    await buttons.nth(i).click()
+    await page.mouse.move(20, 85)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', value)
+    await shot(page, 'look-' + value)
+    await page.locator('.quota-strip').first().hover()
+    await expect(page.locator('.quota-detail')).toBeVisible()
+    const rail = await page.locator('.rail').boundingBox(),
+      detail = await page.locator('.quota-detail').boundingBox(),
+      strip = await page.locator('.quota-rail').boundingBox()
+    expect(detail!.x).toBeGreaterThan(rail!.x + 8)
+    expect(detail!.x + detail!.width).toBeLessThan(rail!.x + rail!.width - 8)
+    expect(Math.abs(strip!.y - detail!.y - detail!.height - 8)).toBeLessThan(2)
+    await expect(page.locator('.quota-detail > div').first()).toContainText('devbox')
+    await shot(page, 'rail-' + value, { x: 0, y: 330, width: 255, height: 494 })
+  }
+  await page.addInitScript(() => {
+    ;(window as any).locked = true
+  })
+  await page.reload()
+  await expect(page.locator('.account-gate')).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'ocean')
+  await shot(page, 'account-ocean', { x: 305, y: 120, width: 670, height: 590 })
+})
+test('server details retain the disabled program and environment after disconnect', async ({ page }) => {
+  await connect(page)
+  await page.getByText('设备管理', { exact: true }).click()
+  await page.locator('.server-name').first().click()
+  await expect(page.locator('.agent-line').first()).toContainText('Codex')
+  await expect(page.locator('.env-setup')).toContainText('已就绪')
+  await expect(page.getByRole('switch', { name: '允许个人设备复用此连接' })).toHaveCount(0)
+  await expect(page.locator('.agent-line').first().locator('.agent-account')).toHaveText(
+    'alex@example.com',
+  )
+  await expect(page.locator('.agent-line').first().locator('.agent-allowance')).toHaveText(
+    '本周剩余 43%',
+  )
+  await shot(page, 'server-ready')
+  await page.getByRole('button', { name: '断开连接', exact: true }).click()
+  await page.locator('.server-row').first().click()
+  await expect(page.locator('.dormant .agent-line').first()).toBeDisabled()
+  await expect(page.locator('.dormant .agent-line').first()).toContainText('v0.180.0')
+  await expect(page.locator('.dormant .agent-line').first()).toContainText('alex@example.com')
+  await expect(page.locator('.dormant .agent-line').first()).not.toContainText('43%')
+  await expect(page.locator('.dormant')).not.toContainText('上次连接')
+  await expect(page.getByRole('switch', { name: '允许个人设备复用此连接' })).toHaveCount(0)
+  await expect(page.getByRole('switch', { name: '自动连接', exact: true })).toBeEnabled()
+  await shot(page, 'server-offline')
+})
+test('close during download, then authorize without installing twice', async ({ page }) => {
+  await mockIpc(page)
+  await page.goto('/')
+  await page.locator('.welcome-local').click()
+  await page.getByRole('button', { name: '添加 Agent' }).click()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('添加 Codex').click()
+  await button('Codex 关联已有应用说明').hover()
+  await expect(page.getByRole('tooltip')).toContainText('使用已安装的应用')
+  await shot(page, 'catalog-help')
+  await button('下载并授权 Codex').click()
+  await page.evaluate(() => {
+    ;(window as any).holdInstall = true
+  })
+  await button('下载并授权').click()
+  await expect(page.locator('progress')).toHaveAttribute('value', '61')
+  await shot(page, 'download')
+  await page.locator('.catalog-header').getByText('关闭').click()
+  await expect(page.locator('.catalog-row').first()).toContainText('下载中 61%')
+  await page.evaluate(() => {
+    ;(window as any).finishDownload()
+  })
+  await button('添加 Codex').click()
+  await button('授权 Codex').click()
+  await expect(page.getByLabel('Codex 设备授权')).toContainText('TEST-1234')
+  expect(
+    await page.evaluate(
+      () => (window as any).setupCalls.filter((x: any) => x.action === 'install').length,
+    ),
+  ).toBe(1)
+})
+test('Markdown tasks, streaming jump and pointer affordance', async ({ page }) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitChat({ type: 'item', id: 'u', kind: 'userMessage', turnId: 'one', text: '临时测试' })
+    w.emitChat({
+      type: 'item',
+      id: 'a',
+      kind: 'agentMessage',
+      turnId: 'one',
+      text:
+        '## 七、建议实际开发顺序\n\n### 第一阶段 · 技术验证\n\n- [ ] 验证只读模式\n- [x] 验证多个工作区同时运行\n- [ ] 验证图片预览\n\n- [pt 命令行](src-tauri/src/panetide_cli.py)\n- [工作区路由](src-tauri/src/bridge/workspace.rs)\n\n| 功能 | SSH | 当前 pt |\n|---|---|---|\n| 执行单条命令 | ✅ | ✅ |\n| 标准输入 | ✅ | ✅ |\n\n' +
+        '其他内容\n\n'.repeat(45),
+    })
+    w.emitChat({ type: 'working', turnId: 'one' })
+  })
+  await expect(page.locator('.task-list-item input')).toHaveCount(3)
+  await page.locator('.thread-main .thread-log').evaluate((el) => (el.scrollTop = 0))
+  const jump = page.getByLabel('回到最新消息')
+  await expect(jump.locator('.pt-latest-dots')).toBeVisible()
+  const reading = await page.locator('.thread-main .thread-log').boundingBox()
+  const button = await jump.boundingBox()
+  expect(Math.abs(reading!.y + reading!.height - button!.y - button!.height - 9)).toBeLessThan(2)
+  await expect(jump.locator('svg')).toBeHidden()
+  await shot(page, 'tasks')
+  await jump.hover()
+  await expect(jump.locator('svg')).toBeVisible()
+  await expect(jump.locator('.pt-latest-dots')).toBeHidden()
+  await shot(page, 'tasks-hover', { x: button!.x - 104, y: button!.y - 33, width: 242, height: 115 })
+  await jump.click()
+  await expect(jump).toHaveCount(0)
+})
+test('links use language glyphs and show only applicable remote operations', async ({ page }) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.evaluate(() =>
+    (window as any).emitChat({
+      type: 'item',
+      id: 'a',
+      kind: 'agentMessage',
+      turnId: 'd',
+      text: '相关实现\n\n- [pt 命令行](src-tauri/src/panetide_cli.py:42:3)\n- [工作区路由](src-tauri/src/bridge/workspace.rs)\n- [终端通信](src-tauri/src/endpoint.rs)',
+    }),
+  )
+  const link = page.locator('.pt-path').first()
+  await link.hover()
+  await expect(page.locator('.pt-file-hint')).toContainText('devbox')
+  await expect(page.locator('.pt-file-hint')).toContainText('py:42:3')
+  await page.waitForTimeout(400)
+  await shot(page, 'links', { x: 245, y: 10, width: 760, height: 415 })
+  await link.click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: '下载到本机…' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '在 Finder 中显示' })).toHaveCount(0)
+  expect(await page.evaluate(() => (window as any).documentCalls || [])).toHaveLength(0)
+  await shot(page, 'file-remote', { x: 245, y: 10, width: 760, height: 430 })
+  await page.getByRole('menuitem', { name: '快速查看' }).click()
+  await expect(page.locator('.document-preview pre')).toHaveText('preview-only')
+})
+test('local file menu keeps file location through editor selection', async ({ page }) => {
+  await mockIpc(page)
+  await page.addInitScript(() => {
+    ;(window as any).localPrograms = [
+      {
+        kind: 'codex',
+        key: 'desktop',
+        path: '/Applications/Codex.app',
+        name: 'Codex',
+        version: '0.18',
+        problem: '',
+      },
+    ]
+  })
+  await page.goto('/')
+  await page.locator('.welcome-add').click()
+  await page.locator('.quick-host:enabled').first().click()
+  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.locator('.choose-agent').click()
+  await page.locator('.agent-options [role=group] [role=menuitem]').last().click()
+  await page.getByLabel('选择对话 Agent').click()
+  await page.getByRole('group', { name: '本机' }).getByRole('menuitem').click()
+  await startChat(page)
+  await page.evaluate(() =>
+    (window as any).emitChat({
+      type: 'item',
+      id: 'a',
+      kind: 'agentMessage',
+      turnId: 'd',
+      text: '相关实现\n\n- [pt 命令行](src/panetide_cli.py#L12C3)\n- [工作区路由](src/workspace.rs)',
+    }),
+  )
+  const link = page.locator('.pt-path').first()
+  await link.click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: '复制文件内容' })).toBeVisible()
+  await page.getByRole('menuitem', { name: '打开方式' }).hover()
+  await expect(page.getByRole('menuitem', { name: 'VS Code', exact: true })).toBeVisible()
+  await shot(page, 'file-local', { x: 245, y: 10, width: 820, height: 470 })
+  await page.getByRole('menuitem', { name: 'VS Code', exact: true }).click()
+  await expect
+    .poll(() => page.evaluate(() => (window as any).documentCalls?.[0]))
+    .toMatchObject({
+      action: 'editor',
+      path: 'src/panetide_cli.py',
+      editor: 'VS Code',
+      line: 12,
+      column: 3,
+    })
+})
+test('manual discovery reuses one catalog within one add page', async ({ page }) => {
+  await mockIpc(page)
+  await page.goto('/')
+  await page.locator('.welcome-local').click()
+  await page.getByRole('button', { name: '添加 Agent' }).click()
+  const search = async (label: string) => {
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await button('添加 ' + label).click()
+    await button('关联已有应用 ' + label).click()
+    await button('查找 ' + label).click()
+    await expect(page.locator('.bundle-choice')).toHaveCount(1)
+    await expect(page.locator('.bundle-choice')).toContainText('/usr/bin/' + label.toLowerCase())
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.folder-picker')).toHaveCount(0)
+  }
+  await search('Codex')
+  await search('Qoder')
+  expect(
+    await page.evaluate(() => (window as any).programRequests.filter((r: any) => r.request.find).length),
+  ).toBe(1)
+})
+
+test('file transfer consent, exact command on demand and focus on denial', async ({ page }) => {
+  await connect(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitPane('panetide-approval', {
+      id: 't1',
+      target: '设计工作站',
+      expires: Date.now() + 75000,
+      call: {
+        tool: 'terminal_connect',
+        chatId: 'chat0',
+        args: { mode: 'exec', command: 'python3 -I -c "verified fixture" write …' },
+      },
+      transfer: { write: true, path: '~/Documents/评审资料', recursive: true, basename: '方案与图纸' },
+    })
+  })
+  const dialog = page.locator('.dialog.approval')
+  await expect(dialog).toContainText('接收文件')
+  await expect(dialog.getByText('拒绝')).toBeFocused()
+  await expect(dialog.locator('details pre')).not.toBeVisible()
+  await expect(dialog).toContainText('~/Documents/评审资料')
+  await shot(page, 'transfer', { x: 385, y: 185, width: 515, height: 387 })
+  await dialog.locator('summary').click()
+  await expect(dialog.locator('details pre')).toContainText('python3 -I -c')
+  await dialog.getByText('拒绝').click()
+  await expect(dialog).toHaveCount(0)
+  await expect
+    .poll(() => page.evaluate(() => (window as any).decisions))
+    .toEqual([{ id: 't1', approve: false }])
+})
+
+test('conversation dividers stay local and draggable alongside a second pane', async ({ page }) => {
+  await page.setViewportSize({ width: 1840, height: 790 })
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.getByLabel('对话面板', { exact: true }).click()
+  await page.getByRole('button', { name: '新建侧边聊天' }).click()
+  const handle = page.locator('.pt-divider').first()
+  await expect(handle).toBeVisible()
+  const box = await handle.boundingBox()
+  expect(box!.width).toBeGreaterThanOrEqual(8)
+  await page.mouse.move(box!.x + 3, box!.y + 108)
+  await page.mouse.down()
+  await page.mouse.move(box!.x - 49, box!.y + 108, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => (await handle.boundingBox())!.x).toBeLessThan(box!.x - 30)
+  await page.mouse.move(30, 87)
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('')
+  await page.locator('[data-chat=chat1]').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '在分屏中打开' }).hover()
+  await page.getByRole('menuitem', { name: '移到右侧' }).click()
+  await expect(page.locator('.sash').first()).toBeVisible()
+  await expect(handle).toBeVisible()
+  await shot(page, 'side-review')
+})
+
+test('offline draft remains centered, reconnectable, and preserves text', async ({ page }) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  const text = page.locator('.new-chat textarea')
+  await text.fill('保留这条还没有发出的说明')
+  await page.getByRole('button', { name: '设备管理', exact: true }).click()
+  await page.locator('.server-name').first().click()
+  await page.getByRole('button', { name: '断开连接', exact: true }).click()
+  await expect(page.locator('.server-row').first()).toContainText('未连接')
+  await page.getByLabel('返回工作区').click()
+  const content = page.locator('.new-chat .pt-reading')
+  const message = content.locator('.draft-greeting h2')
+  await expect(message).toContainText('未连接')
+  const [a, b] = await Promise.all([content.boundingBox(), message.boundingBox()])
+  expect(Math.abs(a!.x + a!.width / 2 - b!.x - b!.width / 2)).toBeLessThan(2)
+  expect(Math.abs(a!.y + a!.height / 2 - b!.y - b!.height / 2)).toBeLessThan(36)
+  await expect(text).toHaveValue('保留这条还没有发出的说明')
+  await shot(page, 'offline-draft')
+  await content.getByRole('button', { name: /重新连接|连接服务器/ }).click()
+  await expect(message).toContainText('构建')
+  await expect(text).toHaveValue('保留这条还没有发出的说明')
+  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
+})
+test('retry success is scoped to the exact command and working directory', async ({ page }) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const w = window as any
+    for (const key of ['a', 'b']) {
+      w.emitChat({ type: 'item', id: key + 'q', kind: 'userMessage', turnId: key, text: '列出设备' })
+      for (const i of [0, 1])
+        w.emitChat({
+          type: 'item',
+          turnId: key,
+          id: key + i,
+          kind: 'commandExecution',
+          text: 'pt list',
+          cwd: i && key === 'b' ? '/other' : '/tmp',
+          status: i ? 'completed' : 'failed',
+          exitCode: i ? 0 : 1,
+        })
+      w.emitChat({ type: 'item', id: key + 'r', kind: 'agentMessage', turnId: key, text: '完成' })
+      w.emitChat({
+        type: 'item',
+        id: key + 'e',
+        kind: 'turnEnd',
+        turnId: key,
+        status: 'completed',
+        text: '',
+      })
+    }
+  })
+  await expect(page.getByText(/重试后成功/)).toHaveCount(1)
+  await expect(page.getByText(/有操作未成功/)).toHaveCount(1)
+})
+
+test('shared software hides provider-only actions while the host authorization stays personal', async ({
+  page,
+}) => {
+  await connect(page)
+  await expect(page.locator('.quota-strip')).toHaveCount(1)
+  await page.evaluate(() => {
+    const c = JSON.parse(sessionStorage.getItem('mockConnection')!)
+    c.publicAgents = [
+      { kind: 'codex', path: c.target.codex, environment: 'Docker', managed: true },
+      { kind: 'qoder', path: '/opt/shared/qoder', environment: '宿主机', managed: false },
+    ]
+    c.profile.instances = { 'Qoder:/opt/shared/qoder': 'test-qoder' }
+    sessionStorage.setItem('mockConnection', JSON.stringify(c))
+  })
+  await page.addInitScript(() => {
+    const w = window as any
+    w.outKeys = ['test-qoder']
+    w.agents = [
+      { kind: 'codex', name: 'Codex', version: '0.180.0', path: '/usr/bin/codex', problem: '' },
+      {
+        kind: 'qoder',
+        name: 'Qoder',
+        version: '1.2.7',
+        path: '/opt/shared/qoder',
+        problem: '',
+        signedOut: true,
+      },
+    ]
+  })
+  await page.reload()
+  await page.getByText('设备管理', { exact: true }).click()
+  await page.locator('.server-name').first().click()
+  const rows = page.locator('.agent-entry')
+  await expect(rows).toHaveCount(2)
+  await rows.first().locator('.agent-line').click()
+  await expect(rows.first()).not.toContainText(/公共|Docker|命令行程序/)
+  await expect(rows.first().getByRole('button', { name: '移除', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /检查更新|退出账号/ })).toHaveCount(0)
+  await rows.nth(1).locator('.agent-line').click()
+  await expect(rows.nth(1).getByRole('button', { name: '登录账号', exact: true })).toBeVisible()
+  await shot(page, 'provider-login')
+  await rows.first().getByRole('button', { name: '移除', exact: true }).click()
+  await expect(rows.first().getByRole('button', { name: '确认移除' })).toBeVisible()
+  await rows.first().getByRole('button', { name: '取消', exact: true }).click()
+  await rows.nth(1).getByRole('button', { name: '登录账号' }).click()
+  await expect(rows.nth(1).locator('.xterm')).toBeVisible()
+  expect(await page.evaluate(() => (window as any).lastAuth)).toEqual({ registered: 'test-qoder' })
+  await rows.nth(1).getByRole('button', { name: '取消登录' }).click()
+  expect(await page.evaluate(() => (window as any).accountActions.map((a: any) => a.key))).toEqual([
+    'test-qoder',
+  ])
+})
+
+test('relayed SSH connection shares a confirmed allowance and exposes only timed periods', async ({
+  page,
+}) => {
+  await connect(page)
+  await expect(page.locator('.quota-strip')).toHaveCount(1)
+  await page.evaluate(() => {
+    const c = JSON.parse(sessionStorage.getItem('mockConnection')!)
+    c.viaDevice = 'trusted'
+    c.profile.instances = { 'Codex:/opt/codex': 'test-codex' }
+    sessionStorage.setItem('mockConnection', JSON.stringify(c))
+  })
+  await page.addInitScript(() => {
+    const w = window as any
+    w.quotaData = {
+      poolId: 'same-account',
+      email: 'test@example.org',
+      meters: [
+        { period: '5h', remaining: 12 },
+        { period: 'balance', remaining: 200 },
+        { period: 'week', remaining: 0 },
+        { period: 'month', remaining: 86 },
+      ],
+    }
+  })
+  await page.reload()
+  await expect(page.locator('.quota-strip')).toHaveCount(1)
+  await expect(page.locator('.quota-strip .quota-track')).toHaveCount(3)
+  expect(
+    await page
+      .locator('.quota-strip .quota-track')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('data-period'))),
+  ).toEqual(['month', 'week', '5h'])
+  await page.locator('.quota-strip').hover()
+  await expect(page.locator('.quota-detail')).toContainText('test@example.org')
+  await expect(page.locator('.quota-detail .quota-limit')).toHaveCount(3)
+  await expect(page.locator('.quota-detail .quota-devices div')).toHaveCount(1)
+  await shot(page, 'relayed-allowance', { x: 0, y: 385, width: 565, height: 430 })
+})
+
+test('a remote picture uses one binary action, observes cancellation and offers a download for oversized images', async ({
+  page,
+}) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.pendingPreview = true
+    w.emitChat({
+      type: 'item',
+      id: 'a',
+      kind: 'agentMessage',
+      turnId: 'files',
+      text: '[图像](docs/fig.png)',
+    })
+  })
+  const link = page.locator('.pt-path').first()
+  await link.click()
+  await page.locator('.file-cancel').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const cancelled = await page.evaluate(() => {
+    const w = window as any
+    w.pendingPreview = false
+    return w.documentCalls[0].transfer === w.lastCancel
+  })
+  expect(cancelled).toBe(true)
+  await link.click()
+  await expect(page.getByRole('dialog').locator('img')).toBeVisible()
+  await page.getByRole('button', { name: '关闭预览' }).click()
+  await page.evaluate(() => {
+    ;(window as any).oversized = true
+  })
+  await link.click()
+  await expect(page.locator('.document-preview')).toContainText('40.0 MB')
+  await expect(page.getByRole('button', { name: '下载到本机' })).toBeVisible()
+  expect(await page.evaluate(() => (window as any).documentCalls.map((x: any) => x.action))).toEqual([
+    'image',
+    'image',
+    'image',
+  ])
+})
+
+test('command rule reveals its full prefix separately and keeps the original decision index', async ({
+  page,
+}) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  const prefix = 'pt cp "@电脑:项目资料/文档 校验/新建记录/Demo 01.md" ./received.txt'
+  await page.evaluate((prefix) => {
+    const w = window as any
+    w.emitChat({
+      type: 'approval',
+      id: 'rule-test',
+      title: '执行命令',
+      reason: '从个人设备复制文件到项目。',
+      text: prefix,
+      cwd: '~/projects/workspace',
+      choices: [
+        { label: '允许一次', allow: true, index: 0, primary: true },
+        { label: '始终允许…', allow: true, index: 1, prefix },
+        { label: '拒绝并停止', allow: false, index: 2 },
+      ],
+    })
+  }, prefix)
+  const row = page.locator('.thread-approval').filter({ hasText: '终端' })
+  await expect(row.locator('.pt-decisions button')).toHaveCount(3)
+  await expect(row.locator('.pt-decisions')).not.toContainText('received.txt')
+  const options = row.getByRole('button', { name: '更多审批选项' })
+  await options.click()
+  const button = page.getByRole('menuitem', { name: '始终允许…', exact: true })
+  await button.click()
+  await expect(row.locator('pre')).toHaveText(prefix)
+  await expect(row.getByRole('button', { name: '确认始终允许' })).toBeVisible()
+  await shot(page, 'approval-scope')
+  await row.getByRole('button', { name: '返回', exact: true }).click()
+  await expect(row.getByRole('button', { name: '允许一次', exact: true })).toBeVisible()
+  await shot(page, 'approval-standard')
+  await options.click()
+  await button.click()
+  await row.getByRole('button', { name: '确认始终允许' }).click()
+  await expect(row).toHaveCount(0)
+})
+
+test('private, relayed and remote allowances keep registration order across disconnect or removal', async ({
+  page,
+}) => {
+  await mockIpc(page)
+  await page.addInitScript(() => {
+    const w = window as any
+    const device = (key: string, name: string, kind = 'codex') => ({
+      key,
+      name,
+      kind,
+      path: key.startsWith('ssh:') ? '' : '/tmp/' + key,
+      problem: '',
+      version: '',
+    })
+    w.localPrograms = [device('one', 'Codex'), device('two', 'Antigravity', 'antigravity')]
+    const shared = device('ssh:published', 'Codex · devbox')
+    w.stations = [
+      {
+        id: 'peer',
+        personal: true,
+        name: 'Mac mini',
+        online: true,
+        platform: 'macos',
+        cpu: 'aarch64',
+        agents: [shared, device('three', 'Codex')],
+        capabilities: [],
+      },
+      {
+        id: 'other',
+        personal: true,
+        name: 'Office',
+        online: true,
+        platform: 'macos',
+        cpu: 'aarch64',
+        agents: [shared, device('four', 'Codex')],
+        capabilities: [],
+      },
+    ]
+    w.deviceMeters = {
+      one: {
+        email: 'one@example.org',
+        meters: [
+          { period: '5h', remaining: 23 },
+          { period: 'week', remaining: 54 },
+        ],
+      },
+      two: {
+        email: 'two@example.org',
+        meters: [
+          { period: '5h', remaining: 75, group: 'Pro' },
+          { period: 'week', remaining: 55, group: 'Pro' },
+          { period: 'month', remaining: 60, group: 'Flash' },
+        ],
+      },
+      'ssh:published': { email: 'shared@example.org', remaining: 35 },
+      three: { email: 'three@example.org', remaining: 62 },
+      four: { email: 'four@example.org', remaining: 75 },
+    }
+  })
+  await page.goto('/')
+  const strips = page.locator('.quota-rail .quota-strip')
+  await expect(strips).toHaveCount(4)
+  await expect(strips.last()).toHaveAttribute('aria-label', /one@example/)
+  await expect(strips.nth(2).locator('.quota-track')).toHaveCount(2)
+  await strips.nth(1).hover()
+  await expect(page.locator('.quota-detail .quota-devices')).toContainText('devbox · 经 Mac mini')
+  await shot(page, 'allowances', { x: 0, y: 300, width: 549, height: 514 })
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '更多额度' }).click()
+  await expect(page.locator('.quota-more-menu .quota-strip')).toHaveAttribute(
+    'aria-label',
+    /four@example/,
+  )
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    const w = window as any
+    w.stations[0].online = false
+    w.emitPane('station-change', {})
+  })
+  await expect(page.locator('.quota-more')).toHaveCount(0)
+  await expect(strips).toHaveCount(4)
+  await expect(strips.nth(1)).toHaveAttribute('aria-label', /shared@example/)
+  await page.evaluate(() => {
+    const w = window as any
+    w.stations[0].online = true
+    w.localPrograms = w.localPrograms.slice(1)
+    w.emitPane('station-change', {})
+  })
+  await expect(strips.last()).toHaveAttribute('aria-label', /two@example/)
+  await expect(strips.first()).toHaveAttribute('aria-label', /four@example/)
+  expect(
+    await page.evaluate(
+      () => (window as any).quotaDevices.filter(([, k]: string[]) => k === 'ssh:published').length,
+    ),
+  ).toBe(2)
+})
+
+test('runtime detail groups checks, shared install directory and workspace without extra inspections', async ({
+  page,
+}) => {
+  await mockIpc(page)
+  await page.addInitScript(() => {
+    const w = window as any
+    w.runtimeComponents = [
+      { name: 'Python', version: '3.12.6', source: '现有环境', path: '/usr/bin/python3' },
+      { name: 'Node.js', version: '24.24.0', source: 'PaneTide', path: '~/.panetide/toolchain/node' },
+    ]
+    w.localPrograms = [
+      {
+        key: 'local',
+        path: '/Applications/Codex.app/Contents/Resources/codex',
+        name: 'Codex',
+        version: '0.180.0',
+        kind: 'codex',
+        problem: '',
+      },
+    ]
+    w.diagnosis = { codex: true, login: true, directory: true, sandbox: 'ok', executor: true }
+  })
+  await page.goto('/')
+  await page.locator('.welcome-local').click()
+  const detail = page.locator('.machine-detail')
+  await expect(detail.locator('.remote-group h3')).toContainText(['设备信息', 'Agent 列表', '运行环境'])
+  await expect(detail.getByRole('button', { name: '选择运行环境安装位置' })).toContainText(
+    '/Users/test/.panetide/desktop/environment',
+  )
+  await shot(page, 'environment-local')
+  const toggle = detail.getByRole('button', { name: '环境状态', exact: true })
+  const refresh = detail.getByRole('button', { name: '重新检测', exact: true })
+  await expect(refresh).toHaveCount(0)
+  await detail.getByRole('button', { name: '环境状态说明' }).click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await detail.locator('.runtime-panel .passed').click({ force: true })
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(refresh).toBeVisible()
+  await expect(detail.locator('.runtime-more')).toContainText('24.24.0')
+  await expect(detail.locator('.runtime-more')).not.toContainText('Codex')
+  await detail
+    .locator('.env-setup .fold-region')
+    .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+  await detail.getByRole('button', { name: 'Node.js说明' }).hover()
+  await expect(page.getByRole('tooltip')).toContainText('~/.panetide/toolchain/node')
+  await shot(page, 'components-local')
+  await toggle.click()
+  await toggle.click()
+  expect(await page.evaluate(() => (window as any).environmentChecks.length)).toBe(1)
+  await page.getByRole('button', { name: '返回设备管理', exact: true }).click()
+  await page.locator('.welcome-add').click()
+  await page.locator('.quick-host:enabled').first().click()
+  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByRole('button', { name: '设备管理', exact: true }).click()
+  await page.locator('.server-name').first().click()
+  await page.getByRole('button', { name: '环境状态', exact: true }).click()
+  await expect(page.locator('.runtime-more')).toContainText('工作区执行组件')
+  await expect(page.locator('.runtime-more')).toContainText('3.12.6')
+  await page.mouse.move(30, 250)
+  const panel = page.locator('.runtime-panel')
+  await expect(panel.locator('.runtime-more')).not.toContainText(/Codex|登录/)
+  await expect(panel.locator('.runtime-more .setting-line').first()).toHaveCSS('height', '33px')
+  await expect(panel.locator('.runtime-recheck')).toHaveAttribute('title', '重新检测')
+  await shot(page, 'components-server')
+})
+test('environment conflicts can be fixed at the reported directory before download', async ({
+  page,
+}) => {
+  await mockIpc(page)
+  await page.addInitScript(() => {
+    const w = window as any
+    w.environmentConflict = true
+    w.needNode = true
+  })
+  await page.goto('/')
+  await page.locator('.welcome-local').click()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('添加 Agent').click()
+  await button('添加 Qoder').click()
+  await button('下载并授权 Qoder').click()
+  await expect(button('下载并授权')).toBeDisabled()
+  await expect(page.locator('.install-issue')).toContainText('运行环境目录不可用')
+  await expect(button('选择环境位置')).toHaveAttribute('aria-invalid', 'true')
+  await shot(page, 'env-conflict')
+  await button('选择环境位置').click()
+  await page.locator('.folder-picker').getByText('Runtimes', { exact: true }).click()
+  await button('选择').click()
+  await expect(button('下载并授权')).toBeEnabled()
+  await expect(page.locator('.install-issue')).toHaveCount(0)
+  await button('下载并授权').click()
+  await expect(page.locator('.xterm')).toBeVisible()
+  expect(
+    await page.evaluate(
+      () => (window as any).setupCalls.find((v: any) => v.action === 'install').environment,
+    ),
+  ).toMatch(/\/Runtimes$/)
+})
+test('a background download failure retains the selected folder, hides secrets and still allows linking', async ({
+  page,
+}) => {
+  await mockIpc(page)
+  await page.goto('/')
+  await page.locator('.welcome-local').click()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('添加 Agent').click()
+  await button('添加 Codex').click()
+  await button('下载并授权 Codex').click()
+  await button('选择安装位置').click()
+  await page.locator('.folder-picker').getByText('Apps', { exact: true }).click()
+  await button('选择').click()
+  await page.evaluate(() => {
+    const w = window as any
+    w.holdInstall = true
+    w.failedLate =
+      '下载超时（curl 28）\nAuthorization: Bearer not-for-ui\nhttps://user:not-for-ui@example.org/file?q=not-for-ui'
+  })
+  await button('下载并授权').click()
+  await expect(page.locator('progress')).toHaveCount(1)
+  await page.locator('.catalog-header').getByText('关闭').click()
+  await page.evaluate(() => (window as any).finishDownload())
+  await expect(button('添加 Codex')).toBeVisible()
+  await page.getByText('安装失败 ›', { exact: true }).click()
+  await expect(button('选择安装位置')).toContainText('/Apps/')
+  await button('查看详细信息').click()
+  await expect(page.locator('.failure-details')).toContainText('下载安装包')
+  await expect(page.locator('.failure-details')).not.toContainText('not-for-ui')
+  await shot(page, 'download-failure')
+  await button('更换 Agent').click()
+  await button('添加 Codex').click()
+  await expect(button('关联已有应用 Codex')).toBeVisible()
+})
+
+test('download progress and cancellation are accessible inside the active preview', async ({ page }) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.slowDownload = true
+    w.emitChat({
+      type: 'item',
+      id: 'download',
+      kind: 'agentMessage',
+      turnId: 'file',
+      text: '[实验记录](notes/report.md)',
+    })
+  })
+  await page.locator('.pt-path').first().click()
+  const dialog = page.locator('.document-preview')
+  await dialog.getByRole('button', { name: '下载到本机' }).click()
+  await expect(dialog.locator('progress')).toHaveAttribute('value', '524288')
+  await expect(dialog.getByText('512.0 KB / 2.0 MB')).toBeVisible()
+  await shot(page, 'transfer-cancel')
+  await dialog.getByRole('button', { name: '取消传输' }).click()
+  await expect(dialog.locator('progress')).toHaveCount(0)
+  await expect(dialog.locator('pre')).toContainText('preview-only')
+  expect(
+    await page.evaluate(() => {
+      const w = window as any
+      return w.lastCancel === w.documentCalls.at(-1).transfer && w.documentCalls.at(-1).stamp === 'test'
+    }),
+  ).toBe(true)
+  await expect(dialog).not.toContainText('已取消')
+})
+
+test('a failed dependency install keeps the selected application and allows another runtime directory', async ({
+  page,
+}) => {
+  await mockIpc(page)
+  await page.goto('/')
+  await page.locator('.welcome-local').click()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('添加 Agent').click()
+  await button('添加 Codex').click()
+  await button('关联已有应用 Codex').click()
+  await expect(page.locator('.folder-picker')).toBeVisible()
+  await page.evaluate(() => {
+    Object.assign(window, {
+      missingTools: ['Node.js'],
+      runtimeFault: '安装目录不可写，请更换位置。\nAuthorization: Bearer not-for-ui',
+    })
+  })
+  await button('选择').click()
+  await page
+    .locator('.program-results')
+    .getByText(/ChatGPT.app/)
+    .click()
+  const feedback = page.locator('.agent-install')
+  await expect(feedback.getByRole('alert')).toContainText('安装目录不可写')
+  await expect(button('选择环境位置')).toHaveAttribute('aria-invalid', 'true')
+  await button('查看详细信息').click()
+  await expect(feedback).toContainText('配置运行环境')
+  await expect(feedback).not.toContainText('not-for-ui')
+  await shot(page, 'association-failure')
+  await button('选择环境位置').click()
+  await page.locator('.folder-picker').getByText('Runtimes', { exact: true }).click()
+  await button('选择').click()
+  await button('安装并继续').click()
+  await expect(page.locator('.agent-line')).toHaveAttribute('title', /ChatGPT\.app/)
+  const last = await page.evaluate(() => (window as any).environmentChecks.at(-1))
+  expect(last.confirm.directory).toBe('/Users/test/Runtimes')
+  expect(last.program).toContain('ChatGPT.app')
+  expect(last.kind).toBe('codex')
+})
+
+for (const relayed of [false, true])
+  test(
+    'a relative link on ' +
+      (relayed ? 'a shared SSH channel' : 'a remote personal device') +
+      ' shows its actual source and opens only on request',
+    async ({ page }) => {
+      await mockIpc(page)
+      await page.addInitScript((via) => {
+        const w = window as any
+        w.stations = [
+          {
+            id: 'peer',
+            personal: true,
+            name: 'Studio',
+            online: true,
+            platform: 'macos',
+            cpu: 'aarch64',
+            capabilities: [],
+            agents: [
+              {
+                kind: 'codex',
+                name: via ? 'Codex · devbox' : 'Codex',
+                key: via ? 'ssh:70cf890b-90bc-4607-aa98-d8cdffe624cf' : 'agent',
+                version: '0.180.0',
+                problem: '',
+                path: '',
+              },
+            ],
+          },
+        ]
+      }, relayed)
+      await page.goto('/')
+      await page.getByLabel('选择 Agent 新建对话').click()
+      await page.locator('.agent-options [role=group]').getByText(/Codex/).first().click()
+      await startChat(page)
+      await page.evaluate(() =>
+        (window as any).emitChat({
+          type: 'item',
+          id: 'doc',
+          kind: 'agentMessage',
+          turnId: 'docs',
+          text: '[分析结果](reports/report.md:21:2)',
+        }),
+      )
+      const link = page.locator('.pt-path').first()
+      await link.hover()
+      const location = relayed ? 'devbox · 经 Studio' : 'Studio'
+      await expect(page.locator('.pt-file-hint strong')).toHaveText(location)
+      await expect(page.locator('.pt-file-hint')).toContainText('reports/report.md:21:2')
+      expect(await page.evaluate(() => (window as any).documentCalls || [])).toHaveLength(0)
+      await shot(page, relayed ? 'file-via-ssh' : 'file-via-device')
+      await link.click({ button: 'right' })
+      await expect(page.getByRole('menuitem', { name: '在 Finder 中显示' })).toHaveCount(0)
+      await page.getByRole('menuitem', { name: '快速查看' }).click()
+      await expect(page.locator('.document-preview pre')).toHaveText('preview-only')
+      await expect(page.locator('.document-preview')).toContainText(location)
+      expect(await page.evaluate(() => (window as any).documentCalls)).toMatchObject([
+        { path: 'reports/report.md', action: 'read' },
+      ])
+    },
+  )
+
+test('working jump stays above Persistent in all themes and preserves Markdown layout', async ({
+  page,
+}) => {
+  test.setTimeout(48000)
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.locator('.pane.active .thread-main .model-trigger').click()
+  await page.locator('.persistent').click()
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitChat({ type: 'item', kind: 'userMessage', id: 'u', turnId: 'long', text: '检查项目中的文件' })
+    w.emitChat({
+      type: 'item',
+      kind: 'agentMessage',
+      id: 'm',
+      turnId: 'long',
+      text:
+        '## 项目检查\n\n- [x] 读取配置\n- [ ] 检查工作区\n\n[项目文件](project/example.ts:14:2)\n\n| 项目 | 结果 |\n|---|---|\n| 格式 | ✅ |\n| 类型 | ✅ |\n\n' +
+        '### 工作区\n\n远端项目的相对路径应指向同一份文件。接下来会检查目录中的其他引用。\n\n' +
+        Array.from({ length: 18 }, (_, n) => '- 检查参考文件 ' + (n + 1)).join('\n'),
+    })
+    w.emitChat({ type: 'working', turnId: 'long', elapsedMs: 81000 })
+  })
+  const jump = page.getByLabel('回到最新消息')
+  const status = page.locator('.pt-persistent')
+  const log = page.locator('.thread-main .thread-log')
+  const paints = new Set<string>()
+  for (const [i, name] of ['浅色', '深色', '晨雾', '星云', '潮汐'].entries()) {
+    await page.getByRole('button', { name: '外观设置', exact: true }).first().click()
+    await page.locator('.themes button').getByText(name, { exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect(status).toBeVisible()
+    await log.evaluate((e) => (e.scrollTop = 0))
+    await expect(jump.locator('.pt-latest-dots')).toBeVisible()
+    await expect(log.locator('.task-list-item input:checked')).toHaveCount(1)
+    const table = log.locator('table')
+    const bounds = await table.boundingBox(),
+      frame = await log.boundingBox()
+    expect(bounds!.x).toBeGreaterThan(frame!.x)
+    expect(bounds!.x + bounds!.width).toBeLessThan(frame!.x + frame!.width)
+    const t = await status.boundingBox(),
+      btn = await jump.boundingBox()
+    expect(t!.y - btn!.y - btn!.height).toBeGreaterThanOrEqual(7)
+    expect(t!.y - btn!.y - btn!.height).toBeLessThan(30)
+    paints.add(await log.locator('.pt-path').evaluate((e) => getComputedStyle(e).color))
+    await page.mouse.move(30, 135)
+    const pane = await page.locator('.pane.active').boundingBox()
+    await shot(page, 'theme-chat-' + i, pane!)
+  }
+  expect(paints.size).toBeGreaterThanOrEqual(4)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(
+    await jump
+      .locator('.pt-latest-dots i')
+      .first()
+      .evaluate((e) => e.getAnimations().length),
+  ).toBe(0)
+  await jump.click()
+  await expect(jump).toHaveCount(0)
+})
+
+test('first ACP draft uses the registered menu before sending, including after restart', async ({
+  page,
+}) => {
+  await connect(page)
+  await page.evaluate(() => {
+    const c = JSON.parse(sessionStorage.mockConnection)
+    c.profile.instances = { 'Qoder:/tools/qoder': 'q', 'Antigravity:/tools/agy': 'a' }
+    sessionStorage.mockConnection = JSON.stringify(c)
+  })
+  await page.addInitScript(() => {
+    const field = (key: string, labels: string[]) => ({
+      key: 'option:' + key,
+      field: key,
+      value: labels[0],
+      choices: labels.map((value) => ({ value, label: value })),
+    })
+    const menu = (...fields: any[]) => ({ caps: { images: true }, controls: { saving: false, fields } })
+    ;(window as any).menus = {
+      q: menu(field('permission', ['default', 'acceptEdits']), field('model', ['Auto', 'Qwen', 'Fast'])),
+      a: menu(
+        { ...field('mode', ['default', 'plan', 'accept_edits']), combined: true },
+        field('model', ['Gemini Helium', 'Gemini Hydrogen']),
+        field('effort', ['medium', 'high']),
+      ),
+    }
+    ;(window as any).menus.q.controls.perModel = [
+      { model: 'Qwen', fields: [field('effort', ['xhigh', 'high', 'low', 'none'])] },
+    ]
+  })
+  await page.reload()
+  for (const [name, model, other] of [
+    ['Qoder', 'Auto', 'Qwen'],
+    ['Antigravity', 'Gemini Helium', 'Gemini Hydrogen'],
+  ]) {
+    await page.getByLabel('选择 Agent 新建对话').click()
+    await page.locator('.agent-options [role=group]').getByText(name).first().click()
+    const row = page.locator('.pane.active .new-chat .pt-toolbar')
+    const policy = row.locator('.permission-button')
+    await expect(policy).toHaveText('默认权限')
+    await policy.click()
+    await expect(page.locator('.pt-agent-options')).toContainText('自动接受编辑')
+    await shot(page, 'policy-' + name, { x: 340, y: 380, width: 560, height: 430 })
+    await page.keyboard.press('Escape')
+    await expect(row.locator('.model-trigger')).toContainText(model)
+    await row.locator('.model-trigger').click()
+    if (name === 'Antigravity') await page.getByRole('button', { name: model, exact: true }).click()
+    await expect(page.getByText(other, { exact: true })).toBeVisible()
+    await shot(page, 'draft-' + name, { x: 380, y: 340, width: 870, height: 480 })
+    if (name === 'Qoder') {
+      await page.getByText(other, { exact: true }).click()
+      const effort = page.getByRole('slider', { name: '思考强度' })
+      await expect(effort).toHaveAttribute('aria-valuetext', '极高')
+      await effort.press('ArrowLeft')
+      await expect(row.locator('.model-trigger em')).toHaveText('高')
+      await shot(page, 'draft-qoder-effort', { x: 380, y: 340, width: 870, height: 480 })
+      await page.locator('.model-name').click()
+      await page.locator('.model-option').filter({ hasText: 'Fast' }).click()
+      await expect(row.locator('.model-trigger')).toHaveText('Fast')
+      await row.locator('.model-trigger').click()
+      await expect(page.locator('.model-options')).toBeVisible()
+      await expect(effort).toHaveCount(0)
+    }
+    await page.keyboard.press('Escape')
+    expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
+    expect(await page.evaluate(() => (window as any).acpDraftCalls)).toBe(2)
+  }
+  await page.reload()
+  await expect(page.locator('.pane.active .new-chat .model-trigger')).toContainText('Gemini Helium')
+  expect(await page.evaluate(() => (window as any).acpDraftCalls || 0)).toBe(0)
+})
+
+test('the current allowance survives missed refreshes, shows its actual age and expires per window', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await connect(page)
+  const row = page.locator('.quota-strip').first()
+  const detail = page.locator('.quota-detail')
+  await expect(row).toBeVisible()
+  await row.hover()
+  await expect(detail).toContainText('43%')
+  const label = () =>
+    row
+      .locator('i')
+      .first()
+      .evaluate((el) => getComputedStyle(el).backgroundImage)
+  const normal = await label()
+  await page.evaluate(() => {
+    ;(window as any).quotaData = { email: 'alex@example.com' }
+  })
+  await page.clock.fastForward(305000)
+  await expect.poll(() => page.evaluate(() => (window as any).quotaLookups)).toBeGreaterThan(1)
+  await expect(detail).not.toContainText(/暂未更新|分钟前更新/)
+  await expect(detail.locator('.quota-limit')).toHaveCount(2)
+  expect(await label()).toBe(normal)
+  await page.evaluate(() => {
+    ;(window as any).quotaData = {}
+  })
+  await page.clock.fastForward(26 * 60000)
+  await expect(detail).toContainText('31 分钟前更新')
+  await expect(detail).not.toContainText(/暂未更新/)
+  await shot(page, 'older-allowance')
+  await page.clock.fastForward(50 * 60000)
+  await expect(row.locator('.quota-track')).toHaveCount(1)
+  await expect(detail.locator('.quota-limit')).toHaveCount(1)
+  await expect(detail).not.toContainText('5 小时额度')
+  await page.clock.fastForward(280000000)
+  await expect(row).toHaveCount(0)
+  await expect(detail).toHaveCount(0)
+})

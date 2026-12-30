@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 365 431" width="365" height="431" fill="none">
+  <title>PaneTide</title>
+  <defs>
+    <linearGradient id="crest" x1="0" y1="122" x2="174" y2="-91" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1377ff"/><stop offset=".56" stop-color="#04baff"/><stop offset="1" stop-color="#00f1f6"/>
+    </linearGradient>
+    <linearGradient id="tide" x1="0" y1="431" x2="245" y2="124" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7622fc"/><stop offset=".34" stop-color="#4b48fc"/><stop offset=".72" stop-color="#1d74fd"/><stop offset="1" stop-color="#00b5ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#crest)" d="M0 0H225C307 0 365 61 365 138C365 161 359 186 350 205C281 244 217 180 162 145C101 105 52 96 0 120Z"/>
+  <path fill="url(#tide)" d="M0 158C64 137 116 184 164 219C221 261 273 274 323 250C292 282 259 300 216 300H140V373L82 431H0Z"/>
+</svg>

@@ -1,0 +1,26 @@
+browser_preview port
+browser_open url
+browser_attach
+browser_tabs
+browser_select tab
+browser_read ?offset
+browser_find text ?offset
+browser_wait text ?timeout
+browser_hover ref
+browser_key ref key
+browser_choose ref label
+browser_back
+browser_forward
+browser_reload
+browser_close
+browser_upload ref
+browser_download ref
+browser_click ref
+browser_fill ref text
+browser_scroll direction
+browser_capture ?region
+browser_release
+# wait uses visible text, timeout in ms up to 8000. choose uses an exact option label.
+# Keys Enter/Escape/ArrowUp/ArrowDown/ArrowLeft/ArrowRight/Home/End dispatch page events only.
+# Back, forward and close only affect task-created tabs. Upload requires a local file choice. Download uses a same-site download link.
+# Attach a shared tab or open an authorized HTTPS origin. Read returns fresh refs. Scroll up/down. Optional region x,y,width,height. Stop on verification. Never enter secrets or retry writes.

@@ -1,0 +1,228 @@
+.rail-peek {
+  position: fixed;
+  z-index: 160;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+}
+:root[data-motion='true'] .rail-peek {
+  transition: top 0.1s ease-out;
+  animation: pt-peek-in 0.11s ease-out;
+}
+@keyframes pt-peek-in {
+  from {
+    opacity: 0;
+  }
+}
+.nav-line:has([data-peek]) .row-tools {
+  opacity: 1;
+}
+:root {
+  --month: #9583cb;
+  --week: #638ed7;
+  --5h: #51a294;
+}
+:root[data-theme='gpt-dark'] {
+  --month: #ab99e0;
+  --week: #82a9e9;
+  --5h: #68bcac;
+}
+:root[data-theme='dawn'] {
+  --month: #a38ebe;
+  --week: #819fc9;
+  --5h: #78a99e;
+}
+:root[data-theme='nebula'] {
+  --month: #b196ed;
+  --week: #809fe8;
+  --5h: #67bec4;
+}
+:root[data-theme='ocean'] {
+  --month: #8a94cf;
+  --week: #579ed0;
+  --5h: #4bafa5;
+}
+.quota-rail {
+  flex: none;
+  padding: 3px 0 5px;
+  margin: 0 var(--rail-inset);
+  display: grid;
+  gap: 2px;
+}
+.quota-strip {
+  height: 24px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 3px;
+}
+.quota-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex: none;
+  border-radius: 4px;
+}
+.quota-strip .quota-icon {
+  margin-left: 4px;
+  filter: saturate(0.78);
+  opacity: 0.88;
+}
+.quota-strip:is(:hover, :focus-visible, [data-peek]) .quota-icon {
+  filter: none;
+  opacity: 1;
+}
+.quota-track {
+  display: block;
+  height: 4px;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--meter) 19%, transparent);
+}
+.quota-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(
+    95deg,
+    color-mix(in srgb, var(--meter) 85%, var(--fg) 15%),
+    var(--meter) 70%,
+    color-mix(in srgb, var(--meter) 91%, white)
+  );
+}
+.quota-strip:is(:hover, :focus-visible, [data-peek]) .quota-track i {
+  filter: saturate(1.18) brightness(1.06);
+}
+:root[data-motion='true'] .quota-strip .quota-track i {
+  transition:
+    width 0.3s ease-out,
+    filter 0.15s ease;
+}
+.quota-track[data-period='week'] {
+  --meter: var(--week);
+}
+.quota-track[data-period='month'] {
+  --meter: var(--month);
+}
+.quota-track[data-period='5h'] {
+  --meter: var(--5h);
+}
+.rail-peek.quota-detail {
+  transition: none;
+  padding: 13px;
+  border: 1px solid color-mix(in srgb, var(--fg) 11%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 97%, var(--fg));
+  color: var(--fg);
+  box-shadow:
+    0 1px 4px #0000000c,
+    0 8px 30px #00000018;
+  font-size: 12px;
+  line-height: 1.45;
+  user-select: text;
+  -webkit-user-select: text;
+  overscroll-behavior: contain;
+}
+.quota-devices > div,
+.quota-title,
+.quota-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.quota-devices {
+  color: var(--sub);
+  margin-bottom: 10px;
+  font-size: 11.5px;
+}
+.quota-devices svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.quota-devices span,
+.quota-title b {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quota-title b {
+  font-size: 14px;
+  font-weight: 570;
+  flex: 1;
+}
+.quota-title small {
+  text-transform: capitalize;
+  max-width: 45%;
+  overflow-wrap: anywhere;
+}
+.quota-detail footer,
+.quota-detail small,
+.quota-email,
+.quota-more {
+  font-size: 11.5px;
+  color: var(--sub);
+}
+.quota-email {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.quota-detail section,
+.quota-detail footer {
+  border-top: 1px solid var(--line);
+  margin-top: 11px;
+  padding-top: 10px;
+}
+.quota-limit {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 5px;
+}
+.quota-limit b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}
+.quota-limit b[data-low] {
+  color: color-mix(in srgb, #e88428 78%, var(--fg));
+}
+.quota-detail section > * + *,
+.quota-devices div + div {
+  margin-top: 11px;
+}
+.quota-detail section > small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.quota-limit .quota-track,
+.quota-limit small {
+  grid-column: 1/-1;
+}
+.quota-limit small {
+  color: var(--sub);
+  font-size: 11px;
+}
+.quota-more {
+  gap: 3px;
+  margin-left: auto;
+  height: 22px;
+}
+.quota-more-menu {
+  width: 200px;
+  max-height: 60vh;
+  overflow: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .rail-peek.rail-peek {
+    transition: none;
+    animation: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion] .quota-strip .quota-track i {
+    transition: none;
+  }
+}

@@ -1,0 +1,53 @@
+[package]
+name = "panetide"
+version = "0.36.0"
+description = "SSH terminal workspaces for remote coding agents"
+edition = "2021"
+rust-version = "1.87"
+
+[features]
+custom-protocol=["tauri/custom-protocol"]
+ui-tests=[]
+
+[build-dependencies]
+cc="1"
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+sha2="0.11"
+hkdf="0.13"
+chacha20poly1305="0.10"
+tauri = { version = "2", features = ["tray-icon","macos-private-api"] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive","rc"] }
+semver = "1"
+serde_json = "1"
+portable-pty = "0.9"
+uuid = { version = "1", features = ["v4", "serde"] }
+base64 = "0.22"
+flate2 = "1"
+argon2 = "0.5"
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = "1"
+wait-timeout = "0.2"
+dirs = "6"
+glob = "0.3"
+shell-words = "1"
+rusqlite = "0.37.0"
+tokio = { version = "1", features = ["time","net","sync","macros","io-util","process","rt-multi-thread"] }
+snow = {version="=0.10.3", default-features=false,features=["use-chacha20poly1305","use-sha2","use-curve25519","use-getrandom","std"]}
+spake2 = "=0.4.0"
+mdns-sd = { version="=0.23.1",default-features=false,features=["async"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = "fat"
+opt-level = "z"
+strip = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

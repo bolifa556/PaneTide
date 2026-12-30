@@ -1,0 +1,305 @@
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', 'PingFang SC', sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --bg: #fff;
+  --view-alpha: color-mix(in srgb, var(--bg) var(--alpha, 84%), transparent);
+  --sidebar: #14151c;
+  --panel: #1d1e27;
+  --input: #1c1d25;
+  --line: #2c2e39;
+  --hover: #ffffff0d;
+  --fg: #1a1c1f;
+  --sub: #bbbecd;
+  --muted: #9295a7;
+  --accent: #baa7ff;
+  --on-accent: #1a112f;
+  --danger: #ff9b9e;
+  --good: #80e2c5;
+  --soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --mono: ui-monospace, Menlo, Consolas, 'Liberation Mono', monospace;
+  background: var(--bg);
+  color: var(--fg);
+  color-scheme: light;
+  font-size: 14px;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+input,
+textarea,
+button,
+select {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  outline: 0;
+  min-width: 0;
+  margin: 0;
+}
+input,
+textarea,
+p[role='alert'] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+button {
+  border: 0;
+  padding: 0;
+  cursor: default;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+button:disabled {
+  opacity: 0.5;
+}
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Popover focus scopes receive programmatic focus when an editor blurs.
+   Keep the visible focus ring on the actual keyboard controls inside. */
+:is(.menu, .model-anchor, .pt-agent-options, .pt-add-menu)[tabindex='-1']:focus {
+  outline: none;
+}
+svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.7;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+::selection {
+  background: var(--selection, var(--soft));
+}
+::placeholder {
+  color: var(--muted);
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
+  border-radius: 9px;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.code {
+  font-family: var(--mono);
+}
+.splash {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 24px;
+}
+.icon {
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+  border-radius: 7px;
+  flex: none;
+}
+.icon:hover,
+.icon[data-state='open'] {
+  color: var(--fg);
+  background: var(--hover);
+}
+:root {
+  --pt-menu-radius: 15px;
+  --pt-menu-shadow: 0 10px 26px #00000014, 0 2px 6px #0000000b;
+}
+.menu {
+  z-index: 99;
+  --pt-fit-width: var(--radix-popper-available-width, calc(100vw - 20px));
+  --pt-fit-height: var(--radix-popper-available-height, calc(100vh - 20px));
+  min-width: min(185px, var(--pt-fit-width));
+  max-width: min(360px, var(--pt-fit-width));
+  max-height: min(var(--pt-fit-height), 440px);
+  overscroll-behavior: contain;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: var(--pt-menu-shadow);
+  border-radius: var(--pt-menu-radius);
+  font-size: 13px;
+  outline: none;
+}
+.menu [role^='menuitem'],
+.menu-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-radius: 7px;
+  min-height: 33px;
+  padding: 6px 9px;
+  outline: 0;
+}
+.menu [role^='menuitem'] {
+  cursor: default;
+  overflow-wrap: anywhere;
+}
+.menu [role^='menuitem'][data-highlighted] {
+  background: var(--hover);
+}
+.menu [role='separator'] {
+  height: 1px;
+  background: var(--line);
+  margin: 5px 6px;
+}
+.menu [data-disabled] {
+  opacity: 0.5;
+}
+.menu-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.menu small,
+.menu .end {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition-duration: 0s !important;
+  }
+}
+
+.workspace-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--bg);
+}
+.workspace-backdrop::before,
+.theme-preview::before {
+  content: '';
+  position: absolute;
+  inset: calc(-2 * var(--wall-blur, 0px));
+  pointer-events: none;
+  background: var(--wallpaper) center/cover no-repeat;
+  filter: var(--wall-filter, none);
+}
+:root[data-surface='glass'],
+:root[data-surface='glass'] .workspace-backdrop {
+  background: transparent;
+}
+:root[data-surface='glass'] .rail {
+  background: color-mix(in srgb, var(--sidebar) 83%, transparent);
+}
+:root[data-surface='solid'] .workspace-backdrop::before,
+:root[data-surface='glass'] .workspace-backdrop::before {
+  content: none;
+}
+
+.surface {
+  height: 100%;
+  position: relative;
+  isolation: isolate;
+}
+.surface .workspace-backdrop {
+  z-index: -1;
+}
+:root[data-surface='image'] :is(.workspace-backdrop, .theme-preview)::before {
+  background-image: var(--local-wall, none);
+}
+.surface :is(.splash, .login-page) {
+  background: var(--view-alpha);
+}
+.wordmark {
+  display: block;
+  background: currentColor;
+  aspect-ratio: 617/120;
+  mask: url('/panetide-type.svg') center/contain no-repeat;
+  -webkit-mask: url('/panetide-type.svg') center/contain no-repeat;
+}
+.brand-mark {
+  display: block;
+  width: 48px;
+  aspect-ratio: 365 / 431;
+  pointer-events: none;
+}
+.intro .brand-mark {
+  width: 42px;
+  margin: auto;
+}
+.splash .brand-mark {
+  width: 52px;
+}
+.brand-home::before,
+.brand-mark {
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--accent) 52%, var(--fg)),
+    var(--accent) 52%,
+    color-mix(in srgb, var(--accent) 62%, var(--sidebar))
+  );
+  mask: url('/panetide.svg') center/contain no-repeat;
+  -webkit-mask: url('/panetide.svg') center/contain no-repeat;
+}
+
+.menu.split-options {
+  min-width: 156px;
+  max-width: 170px;
+}
+.menu.split-options [role='menuitem'] {
+  gap: 7px;
+  padding-inline: 8px;
+}
+.menu .menu-hint {
+  font:
+    12px -apple-system,
+    system-ui;
+  color: var(--sub);
+  margin-left: auto;
+  visibility: hidden;
+  white-space: nowrap;
+}
+html[data-menu-hints] .menu-hint {
+  visibility: visible;
+}
+.menu .menu-hint + .end {
+  margin-left: 0;
+}
+html[data-menu-hints] .menu-hint + .end {
+  visibility: hidden;
+}

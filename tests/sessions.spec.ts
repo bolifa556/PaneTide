@@ -1,0 +1,282 @@
+import { test, expect, type Page } from '@playwright/test'
+import { mockIpc, startChat } from './ipc'
+const field = (page: Page) => page.locator('.pane.active .thread-main textarea').last()
+async function photo(page: Page, name: string, selector?: string) {
+  if (!process.env.PT_REVIEW) return
+  await page.mouse.move(16, 19)
+  await page.waitForTimeout(260)
+  await (selector ? page.locator(selector) : page).screenshot({
+    path: process.env.PT_REVIEW + '/' + name + '.png',
+  })
+}
+async function enter(page: Page) {
+  await mockIpc(page)
+  await page.goto('/')
+  await page.locator('.welcome-add').click()
+  await page.locator('.quick-host:enabled').first().click()
+  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await expect(page.locator('.app')).toBeVisible()
+}
+const appearance = async (page: Page, title: string) => {
+  await page.getByRole('button', { name: '外观设置', exact: true }).first().click()
+  await page.getByText(title, { exact: true }).first().click()
+  await page.keyboard.press('Escape')
+}
+test('retained chat, per-channel recovery, explicit disconnect and resume', async ({ page }) => {
+  await enter(page)
+  await page.locator('.nav-actions>button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitChat({ type: 'item', id: 'u', kind: 'userMessage', text: '看一下当前工作区' })
+    w.emitChat({ type: 'item', id: 'v', kind: 'agentMessage', text: '工作区已就绪。' })
+  })
+  await field(page).fill('保留这段草稿')
+  const connection = await page.evaluate(() => (window as any).lastChatChannel)
+  const id = await page.locator('.pane.active').getAttribute('data-id')
+  await page.locator('[data-chat="chat1"]').first().click()
+  await page
+    .locator('[data-chat="' + id + '"]')
+    .first()
+    .click()
+  await expect(field(page)).toHaveValue('保留这段草稿')
+  await appearance(page, '浅色')
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitPane('panetide-park', 1)
+    w.emitPane('panetide-wake', { generation: 2 })
+  })
+  const update = async (attempt: number, channel = connection) =>
+    page.evaluate(
+      ({ attempt, channel }) => {
+        const w = window as any
+        w.emitPane('panetide-transport', { channels: [channel], attempt })
+      },
+      { attempt, channel },
+    )
+  await update(1, 'another')
+  await expect(page.getByText(/正在重新连接/)).toHaveCount(0)
+  await page.evaluate(() =>
+    (window as any).emitChat({
+      type: 'approval',
+      id: 'check-connection',
+      text: 'pwd',
+      choices: [
+        { allow: true, index: 0, primary: true, label: '允许一次' },
+        { allow: false, index: 1, label: '拒绝一次' },
+      ],
+    }),
+  )
+  const decision = page.locator('.thread-approval .pt-decisions button')
+  await expect(decision).toHaveCount(2)
+  await update(2)
+  await expect(decision.first()).toBeDisabled()
+  await expect(decision.last()).toBeDisabled()
+  await expect(page.getByText('正在重新连接… 2/3')).toBeVisible()
+  await expect(page.locator('.thread-send').last()).toBeDisabled()
+  await field(page).fill('恢复中也可以编辑草稿')
+  await photo(page, 'reconnecting')
+  await update(4)
+  await page.getByRole('button', { name: '详细信息', exact: true }).click()
+  await expect(page.getByLabel('复制诊断信息')).toBeVisible()
+  await photo(page, 'transport-details')
+  await page.locator('.pt-notice').getByText('重新连接', { exact: true }).click()
+  expect(await page.evaluate(() => (window as any).resumeTransport)).toBe(connection)
+  await update(0)
+  await expect(decision.first()).toBeEnabled()
+  await expect(decision.last()).toBeEnabled()
+  await page.evaluate(() => (window as any).emitChat({ type: 'resolved', id: 'check-connection' }))
+  await expect(field(page)).toHaveValue('恢复中也可以编辑草稿')
+  await expect(page.locator('.thread-send').last()).toBeEnabled()
+  expect(await page.evaluate(() => (window as any).lastChatChannel)).toBe(connection)
+  await page.locator('.pane.active').getByLabel('对话操作').click()
+  await page.getByRole('menuitem', { name: '关闭连接' }).click()
+  await page.locator('.dialog').getByRole('button', { name: '关闭连接' }).click()
+  await expect(page.getByText('已关闭连接', { exact: true })).toBeVisible()
+  await expect(page.getByText('工作区已就绪。')).toBeVisible()
+  await photo(page, 'closed-chat')
+  await page.locator('.pt-notice').getByText('重新连接').click()
+  await expect.poll(() => page.evaluate(() => (window as any).lastChatChannel)).not.toBe(connection)
+  await expect(field(page)).toHaveValue('恢复中也可以编辑草稿')
+})
+test('late model controls keep restored messages, manual retry uses the existing conversation', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'antigravity'
+    w.testName = '检查模型列表'
+    w.agents = [
+      { kind: 'antigravity', name: 'Antigravity', version: '1.6.6', path: '/tools/agy', problem: '' },
+    ]
+    w.transcript = [
+      { type: 'item', id: 'u', kind: 'userMessage', text: '继续上次的整理' },
+      { type: 'item', id: 'v', kind: 'agentMessage', text: '整理后的文件在项目目录里。' },
+    ]
+    w.modelWait = 'unavailable'
+    w.liveFields = [
+      { field: 'mode', value: 'default', choices: [{ value: 'default', label: 'Default' }] },
+    ]
+    w.onInput = (msg: any, emit: any) => {
+      if (msg.op !== 'retryModels') return false
+      emit({
+        type: 'controls',
+        fields: [
+          ...w.liveFields,
+          { field: 'model', value: 'one', choices: [{ value: 'one', label: 'Gemini' }] },
+        ],
+      })
+      emit({ type: 'loaded', capabilities: { nativeDelete: true } })
+      return true
+    }
+  })
+  await enter(page)
+  const row = page.locator('[data-chat="chat0"]').first()
+  await row.click()
+  await expect(page.getByText('整理后的文件在项目目录里。')).toBeVisible()
+  await field(page).fill('继续输入')
+  await expect(page.getByText('暂时无法获取模型列表')).toBeVisible()
+  await expect(page.locator('.thread-send')).toBeDisabled()
+  await page.locator('.pt-session-info>button').click()
+  await photo(page, 'missing-models')
+  await page.locator('.pt-notice').getByText('重试', { exact: true }).click()
+  await expect(page.locator('.thread-send')).toBeEnabled()
+  await expect(field(page)).toHaveValue('继续输入')
+  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(1)
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  await expect(page.getByRole('checkbox', { name: /同时删除 Antigravity 原生记录/ })).not.toBeChecked()
+  await photo(page, 'delete-antigravity', '.dialog')
+  await page.getByRole('button', { name: '原生记录说明' }).click()
+  await expect(page.getByRole('checkbox', { name: /同时删除 Antigravity 原生记录/ })).not.toBeChecked()
+})
+test('native failure details never expose provider output and only affect the current chat', async ({
+  page,
+}) => {
+  await enter(page)
+  await page.locator('.nav-actions>button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitChat({ type: 'startupFailure', op: 'session/load', rpcCode: -32000, message: 'private-text' })
+    w.exitChat(81)
+  })
+  await expect(page.getByText(/无法恢复原对话/)).toBeVisible()
+  await page.locator('.pt-session-info>button').click()
+  await expect(page.locator('.pt-session-detail')).toContainText('读取原对话')
+  await expect(page.locator('.pt-session-detail')).toContainText('-32000')
+  await expect(page.locator('body')).not.toContainText(/联系管理员|private-text/)
+  await photo(page, 'agent-error')
+  await page.setViewportSize({ width: 747, height: 570 })
+  await appearance(page, '深色')
+  await page.locator('.thread-main').evaluate((el) => {
+    const root = el.closest('.pane') as HTMLElement
+    root.style.width = '276px'
+  })
+  const info = page.locator('.pt-session-detail')
+  await expect(info).toBeVisible()
+  expect(await info.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await photo(page, 'agent-error-narrow', '.pane.active')
+})
+test('theme-aware effort particles follow speed, orbit and reduced motion', async ({ page }) => {
+  await enter(page)
+  await page.locator('.nav-actions>button').first().click()
+  for (const theme of ['浅色', '深色', '晨雾', '星云', '潮汐']) {
+    await appearance(page, theme)
+    await page.locator('.new-chat .model-trigger').click()
+    const card = page.locator('.model-flyout'),
+      canvas = card.locator('canvas')
+    await expect(canvas).toBeVisible()
+    if (theme === '浅色') {
+      await expect(canvas).toHaveAttribute('data-speed', 'standard')
+      const before = await canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL())
+      await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL())).not.toBe(before)
+      await card.getByRole('button', { name: '快速模式' }).click()
+      await expect(canvas).toHaveAttribute('data-speed', 'fast')
+      await expect(card).not.toContainText(/UltraFast/i)
+    }
+    if (theme === '深色') {
+      await card.locator('.persistent').click()
+      await expect(canvas).toHaveAttribute('data-orbit', 'true')
+      await page.waitForTimeout(260)
+    }
+    if (theme === '晨雾') await card.locator('.persistent').click()
+    await photo(page, 'effort-' + theme, '.model-flyout')
+    if (theme === '潮汐') {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await expect(canvas).toBeHidden()
+    }
+    await page.keyboard.press('Escape')
+    await expect(canvas).toHaveCount(0)
+  }
+})
+test('cold start shows only the local preview and draft offline, then prefers native replay', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    w.testName = '项目进展'
+    w.transcript = [
+      { type: 'item', id: 'u', kind: 'userMessage', text: '检查项目进展' },
+      { type: 'item', id: 'v', kind: 'agentMessage', text: '已完成第一步。' },
+    ]
+    if (sessionStorage.getItem('offlinePreview')) {
+      w.restoreError = '需要验证身份'
+      w.attachBarrier = new Promise<void>((ok) => {
+        w.continueAttach = ok
+      })
+      w.transcript[1].text = '已完成第二步。'
+    }
+  })
+  await enter(page)
+  await page.locator('[data-chat="chat0"]').first().click()
+  const log = page.locator('.thread-main .thread-log')
+  await expect(log).toContainText('已完成第一步。')
+  await field(page).fill('继续下一步')
+  const readKeys = () =>
+    page.evaluate(async () => {
+      const request = indexedDB.open('panetide-drafts')
+      return new Promise<string[]>((resolve, reject) => {
+        request.onerror = reject
+        request.onsuccess = () => {
+          const names = request.result.transaction('pending').objectStore('pending').getAllKeys()
+          names.onsuccess = () => {
+            request.result.close()
+            resolve(names.result.map(String))
+          }
+        }
+      })
+    })
+  await expect
+    .poll(readKeys)
+    .toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^recent.*chat0/),
+        expect.stringMatching(/chat0.*outbox$/),
+      ]),
+    )
+  await page.evaluate(() => sessionStorage.setItem('offlinePreview', '1'))
+  await page.reload()
+  await expect(log).toContainText('已完成第一步。')
+  await expect(field(page)).toHaveValue('继续下一步')
+  await expect(page.locator('.thread-send')).toBeDisabled()
+  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
+  await photo(page, 'history-offline')
+  await page.evaluate(() => {
+    ;(window as any).restoreError = undefined
+  })
+  await page.locator('.pt-notice').getByText('继续连接', { exact: true }).click()
+  await expect(page.getByText(/正在恢复 Codex/)).toBeVisible()
+  await expect(log).toContainText('已完成第一步。')
+  await photo(page, 'history-loading')
+  await page.evaluate(() => (window as any).continueAttach())
+  await expect(log).toContainText('已完成第二步。')
+  await expect(log).not.toContainText('已完成第一步。')
+  await expect(field(page)).toHaveValue('继续下一步')
+  await expect(page.locator('.thread-send')).toBeEnabled()
+  await page.locator('[data-chat="chat0"]').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  await page.locator('.dialog').getByRole('button', { name: '删除', exact: true }).click()
+  await expect.poll(readKeys).not.toContainEqual(expect.stringContaining('chat0'))
+})

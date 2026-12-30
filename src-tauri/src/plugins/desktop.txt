@@ -1,0 +1,24 @@
+desktop_apps
+desktop_open app
+desktop_windows app ?title ?timeout
+desktop_read window
+desktop_find window text
+desktop_wait window text ?timeout
+desktop_menu window ?title
+desktop_menu_press window title item
+desktop_press window ref
+desktop_fill window ref text
+desktop_scroll window ref direction
+desktop_focus window
+desktop_minimize window
+desktop_restore window
+desktop_resize window x y width height
+desktop_capture window ?region
+desktop_click window x y
+desktop_hover window x y
+desktop_double_click window x y
+desktop_right_click window x y
+desktop_drag window x y toX toY
+desktop_key window key
+desktop_release window
+# Use only approved apps. Inspect windows before using their IDs. Press and fill use fresh refs. Scroll up/down. Keys: up/down/left/right/return/esc/tab/space/home/end/pageup/pagedown, shift+tab, cmd+a/f/s/z/left/right/up/down, cmd+shift+z. Prefer press/fill over foreground actions. Wait for visible text or window titles up to 8000 ms. Use windows with title and timeout to wait. Use menu to list labels, then menu_press with exact names and user confirmation. Minimize/restore a known window by its ID. Use window-local points, converting from the indicated capture rectangle. Optional region x,y,width,height. Secure fields are manual.

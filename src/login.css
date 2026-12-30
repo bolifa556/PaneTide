@@ -1,0 +1,386 @@
+.login-page {
+  display: flex;
+  height: 100%;
+  overflow: auto;
+  position: relative;
+  padding: 48px 24px;
+}
+.login-drag {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 36px;
+}
+.login-box {
+  width: min(376px, 95%);
+  margin: auto;
+  position: relative;
+}
+.intro {
+  text-align: center;
+  margin-bottom: 30px;
+}
+.intro h1 {
+  font-size: 26px;
+  font-weight: 640;
+  letter-spacing: -0.7px;
+  margin: 13px 0 7px;
+}
+.intro p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.login-box fieldset {
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+  border: 0;
+}
+.login-box label,
+.login-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sub);
+}
+.login-box label em {
+  font: 12px system-ui;
+  color: var(--muted);
+}
+.field {
+  border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
+  background: var(--panel);
+  border-radius: 10px;
+  height: 44px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition:
+    box-shadow 0.15s,
+    border-color 0.15s;
+  color: var(--fg);
+}
+.field > svg {
+  color: var(--muted);
+}
+.field input {
+  flex: 1;
+  padding: 0;
+  height: 100%;
+  font-size: 14px;
+  font-weight: 400;
+}
+.field input.code {
+  font-size: 13px;
+}
+.field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--soft);
+}
+.field .icon {
+  margin-right: -5px;
+}
+.advanced {
+  margin: -1px 0 0;
+  color: var(--sub);
+  justify-content: start;
+  font-size: 12px;
+}
+.advanced span {
+  margin-left: auto;
+  color: var(--muted);
+}
+.agent-tools + .fold-region label {
+  margin-top: 14px;
+}
+.submit {
+  width: 100%;
+  background: var(--accent);
+  color: var(--on-accent);
+  height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.25px;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px #ffffff55,
+    0 4px 16px var(--soft);
+}
+.submit svg {
+  stroke-width: 2;
+}
+.submit:hover {
+  filter: brightness(1.06);
+}
+.login-box .error,
+.create-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--danger);
+  max-height: 88px;
+  overflow: auto;
+}
+.create-note {
+  color: var(--sub);
+}
+@media (max-height: 720px) {
+  .login-page {
+    padding: 32px 24px;
+  }
+  .intro {
+    margin-bottom: 21px;
+  }
+  .intro h1 {
+    margin: 8px 0 5px;
+    font-size: 24px;
+  }
+  .login-box fieldset {
+    gap: 13px;
+  }
+}
+.intro .wordmark {
+  height: auto;
+  width: 146px;
+  margin-top: 14px;
+}
+.server-line span,
+.agent-list code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ssh-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: color-mix(in srgb, var(--bg) 36%, #0003);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+}
+.ssh-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--panel);
+  width: min(368px, 92vw);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 80px #0007;
+  border-radius: 18px;
+  padding: 26px;
+  z-index: 41;
+  max-height: 94%;
+  overflow: auto;
+}
+.ssh-dialog h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.ssh-buttons,
+.server-line,
+.agent-tools,
+.agent-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ssh-buttons {
+  justify-content: flex-end;
+  gap: 24px;
+  margin-top: 18px;
+  color: var(--sub);
+}
+.agent-picker {
+  padding-top: 22px;
+}
+.server-line,
+.agent-tools {
+  font-size: 12px;
+  gap: 9px;
+  color: var(--sub);
+}
+.server-line i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--good);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 12%, transparent);
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+.server-line button,
+.agent-tools button:last-child {
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.agent-title {
+  margin: 23px 0 16px;
+}
+.agent-title h1 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+.agent-list {
+  display: grid;
+  gap: 9px;
+  max-height: 36vh;
+  overflow: auto;
+  padding: 3px;
+  margin: -3px;
+}
+.agent-list button,
+.scan-note {
+  padding: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 14px;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
+  border-radius: 12px;
+}
+.agent-list button > span:not(.agent-glyph) {
+  flex: 1 1 auto;
+}
+.agent-list button:hover {
+  border-color: var(--muted);
+}
+.agent-list button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--panel) 90%, var(--accent));
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--soft);
+}
+.agent-list button > svg {
+  color: var(--accent);
+  width: 21px;
+  height: 21px;
+}
+.agent-list button > svg:last-child {
+  margin-left: auto;
+  width: 17px;
+}
+.agent-list span {
+  min-width: 0;
+}
+.agent-list b {
+  font-size: 15px;
+  font-weight: 560;
+}
+.agent-list small,
+.scan-note {
+  color: var(--sub);
+  font-size: 12px;
+}
+.agent-list code {
+  display: block;
+  color: var(--muted);
+  margin-top: 6px;
+  font: 12px var(--mono);
+}
+.agent-list .provider-place {
+  display: block;
+  margin-top: 3px;
+}
+.agent-list button:disabled {
+  opacity: 0.86;
+}
+.agent-list em {
+  display: block;
+  color: var(--danger);
+  font: 12px system-ui;
+  margin-top: 6px;
+  user-select: text;
+}
+.agent-tools {
+  margin-bottom: 6px;
+}
+.agent-tools button:hover,
+.server-line button:hover {
+  color: var(--fg);
+}
+
+.intro .wordmark {
+  margin-inline: auto;
+}
+
+.entry-size {
+  display: flow-root;
+}
+.entry-fields {
+  overflow: clip;
+  margin-inline: -6px;
+  padding-inline: 6px;
+}
+@media (max-height: 675px) {
+  .agent-picker {
+    padding-top: 14px;
+  }
+}
+.account-gate .login-box {
+  width: min(326px, 92%);
+  animation: gate-in 0.24s ease-out;
+}
+.account-gate fieldset {
+  gap: 12px;
+}
+.account-gate fieldset p {
+  min-height: 18px;
+  margin: 0 2px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.account-gate .submit {
+  width: 100%;
+  margin: 0;
+}
+.local-account form {
+  display: grid;
+  gap: 10px;
+  padding: 14px 0;
+}
+.local-account .connection-actions {
+  margin: 0;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.local-account .directory-row {
+  width: 100%;
+}
+@keyframes gate-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-gate .login-box {
+    animation: none;
+  }
+}
+
+.runtime-unavailable {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.runtime-unavailable .remote-action {
+  color: var(--accent);
+}

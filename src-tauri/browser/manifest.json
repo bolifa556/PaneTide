@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "PaneTide",
+  "version": "0.9.1",
+  "description": "将你选定的网页交给这台电脑上的 PaneTide。随时停止，保留原标签页。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr9YiPZhISsx5dFJhFjLmMYhNozOO1Hvp+W0sxySOjgIkaUogc8XbOcE17qlc9qOdPChdg3jN7Q0uQP0C67QUmTPhc3fRyBe6I6PcXkYothGvyKRjuSVST07vJL/5qAgXskuQTIuLEAObQSph3cBgYwDb4ck4NxDpmA1TIjSBYQSFIO+/isylwOwxA9IaHRLi6u8q3F1If2c/12LeLUhK8dIWAsCQXhzPXdcgnpR54kEf5Vxm6oG6gtxNtGUU28lxqkes8jj9i7amARfRlj5at5IfLUUX3bgfDxs7pwbSziK0i4QD4+yK88BE+hlfCX2lf40ax3b2o6Oqm4zQsMV3iQIDAQAB",
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage", "tabGroups"],
+  "optional_host_permissions": ["https://*/*", "http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "PaneTide · 共享网页",
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "128": "icon.png"
+  },
+  "incognito": "not_allowed"
+}

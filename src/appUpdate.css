@@ -1,0 +1,216 @@
+.app-version.setting-line {
+  padding-block: 13px;
+  gap: 7px 16px;
+}
+.app-version > div:first-child,
+.app-version .secondary,
+.app-release > div,
+.app-transition,
+.app-update .connection-actions,
+.app-update .primary,
+.app-release button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.app-version > div:first-child {
+  gap: 11px;
+}
+.app-version img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+.app-version b {
+  font-size: 14px;
+  font-weight: 590;
+}
+.app-version > div small {
+  margin: 3px 0 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.app-version .secondary {
+  padding: 6px 12px;
+  min-height: 30px;
+  border-radius: 9px;
+  font-size: 13px;
+  gap: 6px;
+}
+.app-version .secondary[data-current] {
+  background: transparent;
+  color: var(--sub);
+  border-color: transparent;
+}
+.app-version .secondary[data-current]:hover {
+  background: var(--hover);
+}
+.app-version .secondary[data-current] svg {
+  color: var(--good);
+}
+.app-version small.app-version-note {
+  margin: 0 0 0 51px;
+  flex: 1 0 calc(100% - 51px);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.app-version-note[data-error],
+.app-update p.app-update-error {
+  color: var(--danger);
+}
+.app-update-shade {
+  z-index: 560;
+}
+.dialog.app-update {
+  top: 50%;
+  z-index: 561;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(396px, calc(100vw - 32px));
+  padding: 24px;
+  max-height: calc(100vh - 36px);
+  overflow: auto;
+  color: var(--fg);
+  border-radius: 22px;
+  box-shadow:
+    0 22px 75px #0003,
+    0 3px 14px #0000000d;
+}
+.app-update .app-update-close {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  color: var(--muted);
+}
+.app-update > img {
+  width: 67px;
+  height: 67px;
+  object-fit: contain;
+}
+.app-update > h2 {
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 620;
+  letter-spacing: -0.25px;
+  margin: 10px 0 0;
+}
+.app-transition {
+  margin-top: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  gap: 9px;
+}
+.app-transition b {
+  font-weight: 540;
+  color: var(--sub);
+}
+.app-transition svg {
+  opacity: 0.6;
+}
+.app-release,
+.app-progress,
+.dialog.app-update .app-jobs {
+  font-size: 13px;
+  margin-top: 21px;
+  width: 100%;
+  line-height: 1.63;
+  color: var(--sub);
+}
+.app-release {
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  padding: 13px 15px;
+}
+.app-release > div {
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: space-between;
+}
+.app-release b {
+  font-weight: 570;
+  color: var(--fg);
+}
+.app-release small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.app-release ul {
+  margin: 8px 0;
+  padding-left: 17px;
+  max-height: 167px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.app-release li + li {
+  margin-top: 4px;
+}
+.app-release li::marker {
+  color: var(--muted);
+}
+.app-release button {
+  font-size: 12px;
+  color: var(--accent);
+  gap: 2px;
+  padding: 4px 0;
+}
+.app-release button:hover {
+  text-decoration: underline;
+}
+.app-update .connection-actions {
+  margin-top: 21px;
+  gap: 10px;
+  width: 100%;
+  justify-content: flex-end;
+}
+.app-update .connection-actions button {
+  padding: 8px 15px;
+}
+.app-update .app-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.app-update .app-progress b {
+  font-weight: 520;
+}
+.app-progress progress {
+  grid-column: 1/-1;
+  width: 100%;
+  accent-color: var(--accent);
+  height: 6px;
+  border: none;
+  appearance: none;
+  overflow: hidden;
+  border-radius: 9px;
+}
+.app-progress progress::-webkit-progress-bar {
+  background: var(--line);
+  border-radius: 9px;
+}
+.app-progress progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 9px;
+  transition: width 0.14s linear;
+}
+.dialog .app-update-error {
+  font-size: 13px;
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
+  align-self: stretch;
+}
+@container (width<315px) {
+  .app-version.setting-line {
+    gap: 8px;
+  }
+  .app-version .secondary {
+    padding-inline: 8px;
+  }
+  .app-version img {
+    width: 34px;
+    height: 34px;
+  }
+}

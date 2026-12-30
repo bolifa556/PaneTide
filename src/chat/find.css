@@ -1,0 +1,107 @@
+.pt-find {
+  align-self: flex-end;
+  margin: 4px 14px;
+  flex: none;
+  z-index: 5;
+  width: min(326px, calc(100% - 28px));
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--panel);
+  color: var(--sub);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 5px 6px 5px 12px;
+  box-shadow:
+    0 6px 20px #0002,
+    0 1px 3px #0001;
+}
+.pt-find input {
+  background: none;
+  border: 0;
+  outline: 0;
+  font: inherit;
+  font-size: 13px;
+  padding: 2px 6px;
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+}
+.pt-find small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin-right: 5px;
+  color: var(--muted);
+}
+.pt-find button {
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  width: 26px;
+  height: 26px;
+}
+.pt-find button:enabled:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.pt-find button:disabled {
+  opacity: 0.4;
+}
+::highlight(pt-match) {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--fg);
+}
+.thread-log [data-found] {
+  box-shadow: -2px 0 0 color-mix(in srgb, var(--accent) 64%, transparent);
+}
+.thread-log:has([data-found]) .fold-region {
+  transition: none;
+}
+.pt-user .pt-find-text {
+  max-height: min(34vh, 280px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+
+.pt-find {
+  width: min(394px, calc(100% - 24px));
+  margin-inline: 12px;
+  padding-left: 6px;
+}
+.pt-find-scope {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  position: relative;
+  border-radius: 7px;
+  padding: 5px 6px;
+  font-size: 12px;
+}
+.pt-find-scope[data-selected] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.pt-find-scope:hover {
+  background: var(--hover);
+}
+.pt-find-scope:focus-within {
+  outline: 1px solid var(--accent);
+}
+.pt-find-scope select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+}
+@container (width<370px) {
+  .pt-find-scope span {
+    display: none;
+  }
+  .pt-find {
+    padding: 4px 2px;
+    gap: 0;
+    margin-inline: 4px;
+    width: calc(100% - 8px);
+  }
+}

@@ -1,0 +1,69 @@
+import { expect, test } from 'vitest'
+import { TurnLog } from '../src/chat/turnLog'
+
+test('immutable history is reused while only one streamed turn changes', () => {
+  const log = new TurnLog()
+  for (let i = 0; i < 500; i++) {
+    const turnId = String(i)
+    log.apply({ id: 'u' + i, turnId, kind: 'userMessage', text: 'Question ' + i })
+    log.apply({ id: 'a' + i, turnId, kind: 'agentMessage', text: 'Answer' })
+    log.apply({ id: 'e' + i, turnId, kind: 'turnEnd', text: '', status: 'completed' })
+  }
+  log.apply({ id: 'now', turnId: 'live', kind: 'agentMessage', text: 'first' })
+  const before = log.blocks
+  expect(before).toBe(log.blocks)
+  for (let i = 0; i < 128; i++)
+    log.apply({ type: 'delta', id: 'now', turnId: 'live', kind: 'agentMessage', text: 'x' })
+  expect(log.blocks).not.toBe(before)
+  expect(log.blocks.slice(0, 500).every((b, i) => b === before[i])).toBe(true)
+  expect(before[500].items[0].text).toBe('first')
+  expect(log.blocks[500].items[0].text).toBe('first' + 'x'.repeat(128))
+  log.apply({ id: 'e2', turnId: '2', kind: 'turnEnd', text: '', status: 'failed' })
+  expect(before[2].completed).toBe('2')
+  expect(log.blocks[2].completed).toBeUndefined()
+  expect(log.blocks[3]).toBe(before[3])
+  expect(log.prompts()[0]).toBe('Question 499')
+})
+test('late native turn IDs, fallback grouping and overlapping history keep live order', () => {
+  const older = new TurnLog([
+    { id: 'q1', kind: 'userMessage', text: '1' },
+    { id: 'q2', kind: 'userMessage', text: 'stale' },
+  ])
+  const log = new TurnLog([{ id: 'q2', kind: 'userMessage', text: '2' }])
+  log.apply({ type: 'delta', id: 'a', kind: 'agentMessage', text: 'live' })
+  log.prepend(older)
+  expect(log.blocks.map((b) => b.items.map((e) => e.text))).toEqual([['1'], ['2', 'live']])
+  log.apply({ id: 'q2', kind: 'userMessage', text: '2', turnId: 'second' })
+  expect(log.blocks.map((b) => b.items.map((e) => e.text))).toEqual([['1'], ['2', 'live']])
+  log.apply({ id: 'a', kind: 'agentMessage', text: 'last', turnId: 'second' })
+  expect(log.blocks.map((b) => b.id)).toEqual(['q1', 'second'])
+  log.apply({ id: 'tool', kind: 'command', text: 'cmd', turnId: 'second' })
+  log.apply({ id: 'tool', type: 'output', kind: 'command', text: 'x'.repeat(100000) })
+  expect(log.blocks[1].items[2].output).toHaveLength(32768)
+  expect(log.blocks[1].items[2].truncated).toBe(true)
+  expect(log.prompts()).toEqual(['2', '1'])
+})
+
+test('confirmed edits drop only affected entries and keep unchanged block identities', () => {
+  const log = new TurnLog()
+  for (let i = 0; i < 500; i++) {
+    log.apply({ id: 'q' + i, kind: 'userMessage', turnId: String(i), text: 'Original ' + i })
+    log.apply({ id: 'a' + i, kind: 'agentMessage', turnId: String(i), text: 'Reply ' + i })
+  }
+  log.apply({ id: 'steer', kind: 'userMessage', turnId: '499', text: 'guide' })
+  const initial = log.blocks
+  expect(log.questions).toHaveLength(501)
+  expect(log.revert('unknown')).toBeUndefined()
+  expect(log.blocks).toBe(initial)
+  const removed = log.revert('498')
+  expect(removed).toEqual(new Set(['q498', 'a498', 'q499', 'a499', 'steer']))
+  expect(log.blocks.every((b, i) => b === initial[i])).toBe(true)
+  expect(log.preview('q499')).toBeUndefined()
+  expect(log.questions.at(-1)).toBe('q497')
+  log.apply({ id: 'tail', kind: 'agentMessage', text: 'tail without turn id' })
+  expect(log.blocks.at(-1)?.id).toBe('497')
+  log.apply({ id: 'new', kind: 'userMessage', turnId: 'fresh', text: 'replacement' })
+  expect(log.questions.at(-1)).toBe('new')
+  expect(log.blocks.at(-1)?.id).toBe('fresh')
+  expect(log.blocks).toHaveLength(499)
+})
