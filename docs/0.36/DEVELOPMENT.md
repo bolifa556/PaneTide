@@ -6,6 +6,8 @@
 
 本版发行目标为 macOS 13+、Apple Silicon。需要 Xcode Command Line Tools、Node.js 22.12+ 或 24、npm、Python 3.9+，以及可编译锁定依赖的 Rust stable。网络组件要求 Rust 1.92+。使用仓库内的两个 Cargo.lock 和 package-lock.json。
 
+公开仓库使用 Git 的 SHA-256 对象格式。本版使用 Git 2.54 克隆并验证了发布标签。如果旧客户端无法识别对象格式，请升级 Git，或从 [Release](https://github.com/bolifa556/PaneTide/releases/tag/v0.36.0) 选择 GitHub 提供的 Source code 下载项目源码。
+
 在 APFS 工作区中可以直接运行以下命令。
 
 ```sh
