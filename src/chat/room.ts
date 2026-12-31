@@ -203,7 +203,6 @@ export class Room {
       this.busy
     )
       return false
-    if (this.resumeOnly) this.notice = '会话已恢复，仅显示本机近期记录'
     this.transcript = log
     this.previewOnly = true
     this.refreshing = this.phase === 'opening'
@@ -401,10 +400,6 @@ export class Room {
         this.refreshing = false
         this.previousControls = undefined
         this.caps = p.capabilities || { images: p.imageInput }
-        if (p.resumeOnly)
-          this.notice = this.transcript.size
-            ? '会话已恢复，仅显示本机近期记录'
-            : '会话已恢复，此 Agent 不回放历史消息'
         const config = p.config
         if (!config) this.settings = undefined
         else
@@ -532,6 +527,7 @@ export class Room {
 
 // The same book is used by the main conversation and each native companion.
 // Only drafts and unsent envelopes go to the existing desktop store.
+const draftFailed = '草稿或待发送消息未保存'
 export class Rooms {
   all = new Map<string, Room>()
   main: Room
@@ -543,7 +539,12 @@ export class Rooms {
     public redraw: () => void,
   ) {
     this.main = this.get('')
-    this.storage = new DraftQueue(draft.key)
+    this.storage = new DraftQueue(draft.key, () => {
+      if (this.main.notice === draftFailed) {
+        this.main.notice = ''
+        this.redraw()
+      }
+    })
   }
   get(key: string) {
     let room = this.all.get(key)
@@ -560,7 +561,7 @@ export class Rooms {
     if (this.saved === task) return
     this.saved = task
     task.catch(() => {
-      this.main.notice = '草稿或待发送消息未保存'
+      this.main.notice = draftFailed
       this.redraw()
     })
   }

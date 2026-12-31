@@ -97,15 +97,20 @@ pub async fn desktop_info(state: State<'_, Desktop>) -> Result<serde_json::Value
     let root = state.inner().clone();
     blocking(move || {
         let data = &root.data;
-        crate::file_access::sweep(root.tools());
-        // One database per local account, independent of SSH slots. Opening
-        // the workspace also expires older rows on a machine with no servers.
-        crate::bridge::receipt::purge_expired(data);
         let device = profile::device_id(data)?;
         root.pool.bind(device);
         let last = std::fs::read(data.join("last.json"))
             .ok()
             .and_then(|s| serde_json::from_slice::<serde_json::Value>(&s).ok());
+        // Never hold up first paint for directory walks or receipt cleanup.
+        // The cutoff protects new previews opened while the worker runs.
+        let cleanup = data.clone();
+        let previews = root.tools().to_owned();
+        let before = std::time::SystemTime::now();
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::bridge::receipt::purge_expired(&cleanup);
+            crate::file_access::sweep(&previews, before);
+        });
         Ok(serde_json::json!({
             "deviceId":device,
             "deviceName":profile::local_name(),

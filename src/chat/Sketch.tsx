@@ -1,3 +1,4 @@
+import { InlineError } from '../Feedback'
 import { useRef, useState } from 'react'
 import { Dialog } from 'radix-ui'
 import { Eraser, Redo2, Trash2, Undo2, X } from 'lucide-react'
@@ -129,7 +130,7 @@ export default function Sketch({ add, close }: { add: (f: File) => void; close: 
             onPointerUp={(e) => finish(e.pointerId)}
             onPointerCancel={(e) => finish(e.pointerId)}
           />
-          {error && <p role="alert">{error}</p>}
+          {error && <InlineError message={error} />}
           <footer>
             {colors.map(([label, c]) => (
               <button

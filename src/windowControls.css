@@ -1,0 +1,78 @@
+.window-lights {
+  position: fixed;
+  top: 5px;
+  left: 5px;
+  display: flex;
+  gap: 1px;
+  z-index: 20;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.window-lights > button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: none;
+  padding: 0;
+  cursor: default;
+  touch-action: manipulation;
+}
+.window-lights > button > span {
+  display: block;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  border-radius: 50%;
+  background: var(--lamp);
+  box-shadow:
+    inset 0 0 0 0.6px var(--lamp-edge),
+    0 1px 2px #00000013;
+}
+.light-close {
+  --lamp: radial-gradient(ellipse 72% 78% at 50% 85%, #f89189 7%, #fc766d 74%, #ff6e64);
+  --lamp-edge: #d8342877;
+  color: #b90000;
+}
+.light-minimize {
+  --lamp: radial-gradient(ellipse 75% 80% at 50% 84%, #ffd54b, #ffbf2c 76%, #ffb72a);
+  --lamp-edge: #c769007d;
+  color: #d33f00;
+}
+.light-zoom {
+  --lamp: radial-gradient(ellipse 76% 82% at 50% 87%, #a1df85 5%, #6cd23c 78%, #5fce28);
+  --lamp-edge: #308b107d;
+  color: #007d00;
+}
+.window-lights svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.75;
+  fill: none;
+  opacity: 0;
+}
+.window-lights .light-zoom svg {
+  stroke-linejoin: round;
+  stroke-width: 0.65;
+  fill: currentColor;
+}
+.window-lights:is(:hover, :focus-within) svg {
+  opacity: 1;
+}
+.window-lights > button:active > span {
+  filter: brightness(0.89);
+}
+@media (forced-colors: active) {
+  .window-lights > button > span {
+    outline: 1px solid ButtonText;
+  }
+  .window-lights svg {
+    opacity: 1;
+    color: ButtonText;
+  }
+}

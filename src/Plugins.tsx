@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { Failure } from './InstallFeedback'
 import { SettingLine } from './SettingLine'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -187,10 +188,9 @@ export function Plugins({ m, b }: { m: Model; b: Bridge }) {
       </div>
 
       {b.fault && (
-        <p className="plugin-error" role="alert">
-          {b.fault}
+        <InlineError className="plugin-error" message={b.fault}>
           <button onClick={() => void b.refresh()}>重试</button>
-        </p>
+        </InlineError>
       )}
       {network ? (
         <NetworkPlugin m={m} detail />

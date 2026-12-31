@@ -245,10 +245,15 @@
   font-variant-numeric: tabular-nums;
 }
 .program-location {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   min-width: 0;
+  width: 100%;
   gap: 14px;
+}
+.program-location > .program-path:only-child {
+  grid-column: 1 / -1;
 }
 .program-location:empty {
   display: none;
@@ -529,8 +534,9 @@
 }
 
 .program-details {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   gap: 4px;
   padding: 0 var(--fold-inset) 9px calc(34px + var(--fold-inset));
   font-size: 13px;
@@ -650,12 +656,4 @@
   color: var(--sub);
   font-size: 12px;
   overflow-wrap: anywhere;
-}
-.server-diagnostic summary {
-  cursor: default;
-}
-.server-diagnostic code {
-  display: block;
-  margin-top: 6px;
-  white-space: pre-wrap;
 }

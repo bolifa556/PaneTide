@@ -11,6 +11,7 @@ export function CopyButton({
   const [state, set] = useState('')
   return (
     <button
+      type="button"
       aria-label={state || label}
       title={state || label}
       onClick={async () => {

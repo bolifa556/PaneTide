@@ -248,6 +248,9 @@ impl Pool {
             && !h.exited.load(std::sync::atomic::Ordering::Acquire))
         .then(|| h.upload.clone())
     }
+    pub fn may_be_active(&self) -> bool {
+        self.0.try_lock().map_or(true, |p| !p.is_empty())
+    }
     pub fn in_use(&self) -> bool {
         self.0
             .lock()

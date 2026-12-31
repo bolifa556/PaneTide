@@ -1,8 +1,9 @@
+import { InlineError, Toast } from './Feedback'
+import { cleanFailure } from './feedbackText'
 import { localOS } from './devicePath'
 import { expand } from './chat/editing'
 import { PendingMessage } from './chat/PendingMessage'
 import { StartupStatus } from './chat/WorkStatus'
-import { Connecting } from './Connecting'
 import { agentTitle } from './agents'
 import { useNativeOccupation, noteTraffic } from './connectionHealth'
 import { followMessages } from './messageRows'
@@ -17,7 +18,7 @@ import { Channel } from '@tauri-apps/api/core'
 import { Terminal as Xterm, type ITheme } from '@xterm/xterm'
 import { gridFit } from './gridFit'
 import { FitAddon } from '@xterm/addon-fit'
-import { LoaderCircle, RotateCw, Laptop, TriangleAlert } from 'lucide-react'
+import { History, LoaderCircle, Laptop, X } from 'lucide-react'
 import { fontStack, themes, type Look } from './preferences'
 import '@xterm/xterm/css/xterm.css'
 import { queue } from './connectionQueue'
@@ -124,7 +125,7 @@ function Recovery({
       <div
         role="status"
         className="recovery-note"
-        title={failed ? issue : via ? '通过 ' + via + ' 中转' : undefined}
+        title={failed ? cleanFailure(issue) || undefined : via ? '通过 ' + via + ' 中转' : undefined}
       >
         {pending && <LoaderCircle className="spin" size={13} />}
         <span>
@@ -170,11 +171,7 @@ function TerminalImpl(props: Options) {
   const openLink = (url: string) => {
     void openWebLink(url).catch(() => setLinkError('无法打开网页'))
   }
-  useEffect(() => {
-    if (!linkError) return
-    const timer = window.setTimeout(() => setLinkError(''), 2600)
-    return () => window.clearTimeout(timer)
-  }, [linkError])
+
   const [why, setWhy] = useState('')
   const [attempt, setAttempt] = useState({ seq: 0, takeover: false, restarts: 0, watch: false })
   const { id, active, visible, blocked, look } = props
@@ -695,7 +692,7 @@ function TerminalImpl(props: Options) {
         .catch((e) => {
           release()
           if (alive) {
-            setWhy(String(e))
+            setWhy(cleanFailure(e) || '无法打开终端')
             updatePhase('failed')
           }
         })
@@ -785,11 +782,7 @@ function TerminalImpl(props: Options) {
   }, [active, visible, blocked, phase, props.nativeInput, props.settingsHidden])
   return (
     <div className="screen">
-      {linkError && (
-        <div className="toast" role="status">
-          {linkError}
-        </div>
-      )}
+      {linkError && <Toast message={linkError} close={() => setLinkError('')} />}
       <Context.Root
         modal={false}
         onOpenChange={(open) => {
@@ -997,13 +990,14 @@ function TerminalImpl(props: Options) {
             </div>
           </div>
         ) : (
-          <Connecting
-            text={
-              attempt.restarts
-                ? '工作区响应超时，正在重试 ' + attempt.restarts + '/2'
-                : '正在连接 ' + agentTitle(props.agent)
-            }
-          />
+          <div className="opening" role="status">
+            {props.fresh ? (
+              <LoaderCircle className="spin" size={15} />
+            ) : (
+              <History size={15} aria-hidden />
+            )}
+            {props.fresh ? '正在启动 ' + agentTitle(props.agent) : '正在恢复对话…'}
+          </div>
         ))}
       {phase === 'ready' && !!unsent && !why && !attempt.watch && (
         <div className="term-message pt-first-pty">
@@ -1029,9 +1023,11 @@ function TerminalImpl(props: Options) {
         </div>
       )}
       {phase === 'ready' && !props.recovering && why && (
-        <button className="term-message" onClick={() => setWhy('')}>
-          {why} · 关闭
-        </button>
+        <InlineError className="term-message" message={why}>
+          <button type="button" aria-label="关闭提示" onClick={() => setWhy('')}>
+            <X size={14} />
+          </button>
+        </InlineError>
       )}
       {phase === 'in-use' && (
         <div className="handoff" role="status">
@@ -1056,19 +1052,15 @@ function TerminalImpl(props: Options) {
         phase !== 'ready' &&
         phase !== 'opening' &&
         phase !== 'in-use' && (
-          <div className="term-message" role="status">
-            {phase !== 'closed' && <TriangleAlert />}
-            <span>{phase === 'closed' ? '已脱离终端' : why}</span>
-            <button
-              className="primary"
-              onClick={() => {
-                retry()
-              }}
-            >
-              <RotateCw />
+          <InlineError
+            className="term-message"
+            quiet={phase === 'closed'}
+            message={phase === 'closed' ? '已脱离终端' : why || '无法连接终端'}
+          >
+            <button type="button" onClick={() => retry()}>
               {phase === 'closed' ? '重新打开' : '重新连接'}
             </button>
-          </div>
+          </InlineError>
         )}
     </div>
   )

@@ -5,8 +5,15 @@ export * from './appearance'
 // Keep only visual preferences here. Workspace trees, credentials and
 // agent choices never participate in drawing the entry screen.
 const appearanceKey = 'panetide/last-appearance'
+let nativeTheme: number | undefined
 export function rememberAppearance(look: Look, key: string) {
   try {
+    if (nativeTheme !== look.theme) {
+      nativeTheme = look.theme
+      void invoke('remember_theme', { theme: look.theme }).catch(() => {
+        nativeTheme = undefined
+      })
+    }
     localStorage.setItem('PaneTide.entryTheme', String(look.theme))
     localStorage.setItem('PaneTide.entrySurface', String(look.scene === 4 ? 3 : look.scene))
     preferences.setItem(appearanceKey, JSON.stringify({ look, wall: look.scene === 4 ? key : '' }))

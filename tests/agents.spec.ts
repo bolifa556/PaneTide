@@ -1027,6 +1027,17 @@ test('remove only offers an opt-in uninstall for a verified managed program, and
   await expect(rows.first().getByRole('alert')).toContainText('程序仍在运行')
   await expect(rows).toHaveCount(2)
   await rows.first().getByText('取消', { exact: true }).click()
+  await expect
+    .poll(() =>
+      rows
+        .first()
+        .locator('.program-remove')
+        .evaluate((button) => {
+          const row = button.closest('.agent-entry')!.getBoundingClientRect()
+          return button.getBoundingClientRect().right <= row.right
+        }),
+    )
+    .toBeTruthy()
   await rows.first().getByRole('button', { name: '移除', exact: true }).click()
   await expect(box).toBeVisible()
   await expect(box).not.toBeChecked()

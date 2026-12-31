@@ -35,7 +35,7 @@ type Live = { id: string; c: Connection; catalog: ModelCatalog }
 function online(id: string, c: Connection): Live {
   return { id, c: { ...c, profile: scopedProfile(id, c.profile) }, catalog: new ModelCatalog(c.catalog) }
 }
-import { forgetAgentInfo } from './agentInfo'
+import { forgetAgentInfo, quotaId, quotaMeters, quotas } from './agentInfo'
 import { agentTitle, protocol, serverPrograms, serverChoice } from './agents'
 export function agentName(c: Connection) {
   return c.agent === 'custom' ? 'CLI' : agentTitle(c.agent)
@@ -241,6 +241,9 @@ function connectionLabel(c: Connection) {
   }
 }
 export function useServers(machine: Connection, layout: string, snapshot?: Snapshot, hidden = false) {
+  // Created under the signed-in account's data directory. Unlike the
+  // foreground chat's remote profile, this stays stable across selections.
+  const quotaOwner = machine.device.id
   // Keep inspection ownership stable through replacement SSH channels.
   // An account, runtime, slot or login change cannot reuse another result.
   const [inspections] = useState(() => new Map<string, { key: string; owner: object }>())
@@ -384,7 +387,16 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       ),
     )
   }
-  function connected(id: string, c: Connection) {
+  function connected(id: string, { quotaSnapshot, ...c }: Connection) {
+    if (quotaSnapshot && !c.station && !c.direct) {
+      for (const p of serverPrograms(c)) {
+        if (!p.instance || p.signedOut || c.unavailable?.includes(p.instance)) continue
+        const value = quotaSnapshot[p.instance]
+        if (!value || !quotaMeters(value).length) continue
+        const choice = serverChoice(id, p.instance)
+        quotas.prime(quotaId(quotaOwner, choice, p.path), choice, value)
+      }
+    }
     cache((old) => {
       if (!old[id]) return old
       const next = { ...old }
@@ -1020,6 +1032,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     },
     refreshAgentList,
     inspectionOwner,
+    quotaOwner,
     async setAgent(id: string, kind: Agent, path: string, native?: boolean) {
       const owner = get(id)
       if (!owner) throw Error('服务器已断开')

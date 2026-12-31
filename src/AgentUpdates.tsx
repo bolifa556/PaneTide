@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { Failure, cleanFailure } from './InstallFeedback'
 import { forgetProgram } from './newChat'
 import { deviceChoice, serverChoice } from './agents'
@@ -161,11 +162,7 @@ export function UpdateLine({
           {children}
         </div>
       )}
-      {linkError && (
-        <small role="alert" className="danger">
-          {linkError}
-        </small>
-      )}
+      {linkError && <InlineError message={linkError} />}
     </div>
   )
 }

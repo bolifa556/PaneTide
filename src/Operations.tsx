@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { Arrow, Reveal } from './Disclosure'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { onServer, raw } from './routes'
@@ -503,10 +504,9 @@ export function Operations({ id, b, m, full, open }: Props) {
         </div>
       )}
       {error ? (
-        <p role="alert" className="plugin-error">
-          {error}
+        <InlineError className="plugin-error" message={error}>
           <button onClick={() => refreshNow((x) => x + 1)}>重试</button>
-        </p>
+        </InlineError>
       ) : !rows.length ? (
         <div role="status" className={'quiet' + (full ? ' no-operations' : '')}>
           {pending ? '' : search ? '没有匹配的操作' : full ? '近 3 天没有操作记录' : '还没有操作记录'}

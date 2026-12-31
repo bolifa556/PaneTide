@@ -243,9 +243,7 @@ function Approval({
           <>
             <div className="approval-title">{rule.allow ? '确认始终允许？' : '确认始终拒绝？'}</div>
             <small>
-              {rule.prefix
-                ? '以后执行以下命令及以它开头的命令时，将不再询问。'
-                : '该选择会影响以后的请求。'}
+              {rule.prefix ? '今后执行此命令或以它开头的命令时不再询问。' : '该选择会影响以后的请求。'}
             </small>
             <pre dir="ltr">{rule.prefix || rule.label}</pre>
           </>

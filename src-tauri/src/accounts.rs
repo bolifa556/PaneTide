@@ -77,7 +77,7 @@ impl Gate {
     }
 }
 #[cfg_attr(all(debug_assertions, feature = "ui-tests"), allow(dead_code))]
-pub fn setup(app: &tauri::AppHandle, root: PathBuf) -> Result<(), String> {
+fn setup(app: &tauri::AppHandle, root: PathBuf) -> Result<(), String> {
     let gate = Gate::load(root)?;
     {
         let users = gate.users.lock().unwrap();
@@ -88,14 +88,53 @@ pub fn setup(app: &tauri::AppHandle, root: PathBuf) -> Result<(), String> {
     app.manage(gate);
     Ok(())
 }
+#[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
+pub fn prepare(app: &tauri::AppHandle) {
+    // Do this concurrently with WebView creation. No SSH, credential prompt
+    // or agent inspection is needed for restoring local navigation.
+    let app = app.clone();
+    let gate = std::sync::Arc::new(Mutex::new(()));
+    app.manage(Entry(gate.clone()));
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = gate.lock().unwrap();
+        let _ = ensure(&app);
+    });
+}
+#[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
+struct Entry(std::sync::Arc<Mutex<()>>);
+#[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
+fn ensure(app: &tauri::AppHandle) -> Result<(), String> {
+    if app.try_state::<Gate>().is_some() {
+        return Ok(());
+    }
+    let old = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let data = crate::storage::init(&old).map_err(|e| format!("无法准备数据目录 · {e}"))?;
+    setup(app, data)
+}
 #[tauri::command]
-pub fn local_status(app: tauri::AppHandle, username: Option<String>) -> serde_json::Value {
-    if let Some(g) = app.try_state::<Gate>() {
+pub async fn local_status(
+    app: tauri::AppHandle,
+    username: Option<String>,
+) -> Result<serde_json::Value, String> {
+    #[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
+    if app.try_state::<Gate>().is_none() {
+        let h = app.clone();
+        blocking(move || {
+            let entry = h.state::<Entry>();
+            let _lock = entry.0.lock().map_err(|_| "账户暂不可用")?;
+            ensure(&h)
+        })
+        .await?;
+    }
+    Ok(if let Some(g) = app.try_state::<Gate>() {
         let u = g.users.lock().unwrap();
-        serde_json::json!({"active":u.active.is_some(),"known":username.is_some_and(|s|u.passwords.contains_key(&s)),"primary":u.active==u.primary,"previous":u.primary})
+        serde_json::json!({
+            "active": u.active.is_some(), "known": username.is_some_and(|s|u.passwords.contains_key(&s)),
+            "primary": u.active == u.primary, "previous": u.primary, "platform": std::env::consts::OS
+        })
     } else {
         serde_json::json!({"active":true})
-    }
+    })
 }
 #[tauri::command]
 pub async fn local_account(

@@ -48,15 +48,11 @@
 .app-version .secondary[data-current] svg {
   color: var(--good);
 }
-.app-version small.app-version-note {
+.app-version .app-version-note {
   margin: 0 0 0 51px;
   flex: 1 0 calc(100% - 51px);
   line-height: 1.6;
   overflow-wrap: anywhere;
-}
-.app-version-note[data-error],
-.app-update p.app-update-error {
-  color: var(--danger);
 }
 .app-update-shade {
   z-index: 560;

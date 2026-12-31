@@ -592,6 +592,9 @@ body.resizing.ns * {
 .pane-companions {
   display: contents;
 }
+.pane-actions:has(> .pane-companions:only-child:empty) {
+  display: none;
+}
 .pane-bar > .small {
   opacity: 0;
   transition: opacity 0.1s;
@@ -655,10 +658,20 @@ body.resizing.ns * {
   flex-wrap: wrap;
   z-index: 2;
 }
-.term-message span {
+.term-message > span {
   flex: 1;
   min-width: 120px;
   overflow-wrap: anywhere;
+}
+.term-message.feedback {
+  align-items: flex-start;
+  max-height: 55%;
+  overflow: auto;
+  flex-wrap: nowrap;
+  padding-block: 8px;
+}
+.term-message.feedback .feedback-line {
+  align-items: center;
 }
 .handoff {
   position: absolute;
@@ -839,23 +852,6 @@ body.resizing.ns * {
   border-right-color: transparent;
 }
 
-.toast {
-  font-size: 13px;
-  position: fixed;
-  z-index: 1000;
-  bottom: 18px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  background: var(--panel);
-  box-shadow: 0 7px 36px #0003;
-  border: 1px solid var(--line);
-  padding: 6px 8px 6px 14px;
-  border-radius: 11px;
-  overflow-wrap: anywhere;
-}
 .primary,
 .secondary {
   padding: 8px 14px;
@@ -1442,26 +1438,6 @@ body.moving .xterm {
 .project .nav-name[data-has-draft]::after {
   left: 16px;
   top: 5px;
-}
-.form-failure {
-  display: flex;
-  align-items: flex-start;
-  padding: 9px 11px;
-  gap: 8px;
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-  color: var(--danger);
-  border-radius: 9px;
-  font-size: 13px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-  max-height: min(24vh, 135px);
-  overflow: auto;
-  -webkit-user-select: text;
-  user-select: text;
-}
-.form-failure > svg {
-  flex: none;
-  margin-top: 2px;
 }
 .chat-agent {
   display: flex;

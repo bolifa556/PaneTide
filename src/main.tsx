@@ -1,90 +1,103 @@
-import { PeekProvider } from './Peek'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { applyLook, lastAppearance } from './preferences'
-import { useWallpaper } from './wallpaper'
-import { initDesktop, type DesktopInfo } from './useServers'
-import type { Connection } from './types'
-import Workspace from './Workspace'
+import { prepareStore } from './desktopStore'
+import { AccountGate } from './AccountGate'
+import { InlineError, Toast } from './Feedback'
+import { WindowControls } from './WindowControls'
+import { localOS } from './devicePath'
+import type { DesktopInfo } from './useServers'
 import './base.css'
 import './motion.css'
 
-import { AccountGate } from './AccountGate'
-import { prepareStore } from './desktopStore'
-function Healthy() {
-  const [failed, rollback] = useState(false)
+function Ready({ failed = false, platform = localOS() }: { failed?: boolean; platform?: string }) {
+  const [rolledBack, set] = useState(false)
   useEffect(() => {
-    void invoke<boolean>('update_health')
-      .then((rolledBack) => {
-        if (rolledBack === true) rollback(true)
-      })
-      .catch(() => {})
-  }, [])
-  return failed ? (
-    <div className="toast" role="alert">
-      新版本未能启动，已恢复原版本。<button onClick={() => rollback(false)}>关闭</button>
-    </div>
-  ) : null
-}
-function App() {
-  const [initial] = useState(() => lastAppearance())
-  const [desktop, setDesktop] = useState<{ local: Connection; key: string }>()
-  const [error, setError] = useState('')
-  const wallpaper = useWallpaper(initial.wall || 'panetide.desktop.wall', !!initial.wall)
-  useEffect(() => {
-    invoke<DesktopInfo>('desktop_info')
-      .then((info) => setDesktop(initDesktop(info)))
-      .catch((e) => setError(String(e)))
-  }, [])
+    // The window starts hidden. Do not wait for a frame callback in a hidden
+    // WebView, where the OS can pause painting until after show().
+    void invoke('window_ready').catch(() => {})
+    if (!failed)
+      void invoke<boolean>('update_health')
+        .then((result) => {
+          if (result === true) set(true)
+        })
+        .catch(() => {})
+  }, [failed])
   return (
-    <div
-      className="surface"
-      style={
-        wallpaper.url ? ({ '--local-wall': 'url(' + wallpaper.url + ')' } as CSSProperties) : undefined
-      }
-    >
-      <div className="workspace-backdrop" aria-hidden="true" />
-      {desktop ? (
-        <>
-          <Workspace connection={desktop.local} layoutKey={desktop.key} wallpaper={wallpaper} />
-          <Healthy />
-        </>
-      ) : (
-        <div className="splash">
-          {error || <span className="brand-mark" role="img" aria-label="PaneTide" />}
-        </div>
-      )}
-    </div>
+    <>
+      {(platform === 'windows' || platform === 'linux') && <WindowControls />}
+      {rolledBack && <Toast error message="新版本未能启动，已恢复原版本。" close={() => set(false)} />}
+    </>
   )
 }
-applyLook(lastAppearance().look)
-const root = createRoot(document.getElementById('root')!)
-function enter() {
-  return prepareStore().then(() => {
-    applyLook(lastAppearance().look)
+const root = createRoot(document.getElementById('root')!, { onUncaughtError: (error) => failed(error) })
+function failed(reason: unknown) {
+  root.render(
+    <div className="surface">
+      <div className="workspace-backdrop" aria-hidden="true" />
+      <div className="launch-error" data-tauri-drag-region>
+        <section>
+          <h1>无法打开 PaneTide</h1>
+          <InlineError message={reason || '无法读取本机数据'} />
+          <button className="primary" onClick={() => location.reload()}>
+            重试
+          </button>
+        </section>
+      </div>
+      <Ready failed />
+    </div>,
+  )
+}
+async function enter(primary?: boolean) {
+  try {
+    const [{ default: Workspace }, { initDesktop }, { PeekProvider }, { useWallpaper }, info] =
+      await Promise.all([
+        import('./Workspace'),
+        import('./useServers'),
+        import('./Peek'),
+        import('./wallpaper'),
+        invoke<DesktopInfo>('desktop_info'),
+        prepareStore(primary),
+      ])
+    const desktop = initDesktop(info)
+    const initial = lastAppearance()
+    applyLook(initial.look)
+    function Desktop() {
+      const wallpaper = useWallpaper(initial.wall || 'panetide.desktop.wall', !!initial.wall)
+      return (
+        <div
+          className="surface"
+          style={
+            wallpaper.url
+              ? ({ '--local-wall': 'url(' + wallpaper.url + ')' } as CSSProperties)
+              : undefined
+          }
+        >
+          <div className="workspace-backdrop" aria-hidden="true" />
+          <Workspace connection={desktop.local} layoutKey={desktop.key} wallpaper={wallpaper} />
+          <Ready platform={info.platform} />
+        </div>
+      )
+    }
     root.render(
       <PeekProvider>
-        <App />
+        <Desktop />
       </PeekProvider>,
     )
-  })
+  } catch (e) {
+    failed(e)
+  }
 }
-void invoke<{ active: boolean; previous?: string }>('local_status')
+applyLook(lastAppearance().look)
+void invoke<{ active: boolean; previous?: string; primary?: boolean; platform?: string }>('local_status')
   .then((status) => {
-    if (status.active) return enter()
-    applyLook(lastAppearance().look)
+    if (status.active) return enter(status.primary)
     root.render(
       <>
         <AccountGate previous={status.previous ?? ''} enter={enter} />
-        <Healthy />
+        <Ready platform={status.platform} />
       </>,
     )
   })
-  .catch((e) =>
-    root.render(
-      <div className="splash" role="alert">
-        无法读取本机数据 · {String(e)}
-      </div>,
-    ),
-  )
+  .catch(failed)

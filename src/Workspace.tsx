@@ -1,3 +1,4 @@
+import { Toast } from './Feedback'
 import { AppUpdate } from './AppUpdate'
 import { routeTransport, type TransportUpdate } from './connectionHealth'
 import { LayoutMenu } from './LayoutMenu'
@@ -7,7 +8,7 @@ import { useEffect, useState, useLayoutEffect, useRef } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import type { CSSProperties } from 'react'
 import type { Connection } from './types'
-import { PanelLeftOpen, X } from 'lucide-react'
+import { PanelLeftOpen } from 'lucide-react'
 import { useWorkspace, type Model } from './useWorkspace'
 import { useDrag, fitAfterLayout } from './drag'
 import { Sidebar } from './Sidebar'
@@ -195,14 +196,7 @@ export default function Workspace({
       <RunningTools b={device} m={model} />
       <AppUpdate model={model} />
       {model.popup && next === undefined && <Dialogs key={model.popup.kind} m={model} />}
-      {model.toast && (
-        <div className="toast" role="status">
-          {model.toast}
-          <button className="icon" aria-label="关闭提示" onClick={() => model.setToast('')}>
-            <X />
-          </button>
-        </div>
-      )}
+      {model.toast && <Toast message={model.toast} close={() => model.setToast('')} />}
       <div hidden className="drop-shadow" ref={drag.shadow} />
     </div>
   )

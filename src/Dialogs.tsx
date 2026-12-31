@@ -1,10 +1,11 @@
+import { InlineError } from './Feedback'
 import { partsOf } from './devicePath'
 import { local, raw, slotOf } from './routes'
 import { discardDraft } from './drafts'
 import { agentTitle, protocol } from './agents'
 import { choiceFor, known, programScope } from './newChat'
 import { Explain } from './RuntimeChecks'
-import { ChevronRight, Check, CircleAlert } from 'lucide-react'
+import { ChevronRight, Check } from 'lucide-react'
 import { smoothList } from './wheel'
 import { RecentChats } from './Sidebar'
 import { ChatContext } from './ConversationMenu'
@@ -278,12 +279,7 @@ export function Dialogs({ m }: { m: Model }) {
       />
     )
   }
-  const failure = error && (
-    <div className="form-failure" role="alert">
-      <CircleAlert size={15} />
-      <span>{error.replace(/^Error: /, '')}</span>
-    </div>
-  )
+  const failure = error && <InlineError className="form-failure" message={error} />
   const query = value.trim().toLowerCase()
   const palette = search && !project && !archives
   const actionsOnly = palette && query.startsWith('>')
@@ -665,7 +661,7 @@ export function Dialogs({ m }: { m: Model }) {
               )}
               {existingDir && (
                 <p className="quiet" role="status">
-                  此文件夹已存在。使用现有目录会保留其中的文件。
+                  文件夹已存在，将保留原有文件。
                 </p>
               )}
               {failure}

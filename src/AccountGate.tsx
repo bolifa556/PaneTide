@@ -1,3 +1,4 @@
+import { FieldError } from './Feedback'
 import { useState, useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { UserRound, KeyRound, Eye, EyeOff, LoaderCircle, ArrowRight } from 'lucide-react'
@@ -75,6 +76,9 @@ export function AccountGate({ previous, enter }: { previous: string; enter: () =
               <input
                 placeholder="密码"
                 name="password"
+                aria-invalid={error && /密码/.test(error) ? true : undefined}
+                aria-describedby={error ? 'account-error' : undefined}
+                onChange={() => fail('')}
                 aria-label="密码"
                 type={show ? 'text' : 'password'}
                 autoFocus={!!previous}
@@ -95,9 +99,13 @@ export function AccountGate({ previous, enter }: { previous: string; enter: () =
                 {show ? <EyeOff /> : <Eye />}
               </button>
             </div>
-            <p className={error ? 'error' : 'quiet'} role={error ? 'alert' : 'status'}>
-              {error || (fresh && fresh === username ? '首次使用此用户名，将在本机创建账户。' : '')}
-            </p>
+            {error ? (
+              <FieldError id="account-error" message={error} />
+            ) : (
+              <p className="quiet" role="status">
+                {fresh && fresh === username ? '首次使用此用户名，将在本机创建账户。' : ''}
+              </p>
+            )}
             <button className="submit" disabled={!username}>
               {busy ? (
                 <LoaderCircle className="spin" />

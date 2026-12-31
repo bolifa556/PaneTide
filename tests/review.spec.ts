@@ -30,6 +30,51 @@ async function shot(
     await page.screenshot({ path: process.env.PT_REVIEW + '/' + name + '.png', clip })
   }
 }
+test('server snapshot paints before a slow provider refresh, without saving meters locally', async ({
+  page,
+}) => {
+  await connect(page)
+  const row = page.locator('.quota-strip')
+  await expect(row).toHaveCount(1)
+  await page.evaluate(() => {
+    const c = JSON.parse(sessionStorage.mockConnection)
+    const now = Math.floor(Date.now() / 1000)
+    c.quotaSnapshot = {
+      [c.instance]: {
+        email: 'alex@example.com',
+        ageMs: 35 * 60000,
+        meters: [
+          { period: 'week', remaining: 73, resetsAt: now + 290000 },
+          { period: '5h', remaining: 18, resetsAt: now - 10 },
+        ],
+      },
+      removed: { meters: [{ period: 'month', remaining: 97 }] },
+    }
+    sessionStorage.mockConnection = JSON.stringify(c)
+  })
+  await page.addInitScript(() => {
+    const w = window as any
+    w.quotaBarrier = new Promise<void>((resolve) => {
+      w.continueQuota = resolve
+    })
+  })
+  await page.reload()
+  await expect(row).toHaveCount(1)
+  await expect(row).toHaveAccessibleName(/每周额度剩余 73%/)
+  await expect(row.locator('.quota-track')).toHaveCount(1)
+  await row.hover()
+  await expect(page.locator('.quota-detail')).toContainText('35 分钟前更新')
+  await shot(page, 'quota-login', { x: 0, y: 380, width: 300, height: 444 })
+  expect(await page.evaluate(() => (window as any).quotaLookups)).toBe(1)
+  expect(
+    await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.endsWith('.servers'))?.[1]),
+  ).not.toMatch(/quotaSnapshot|remaining|resetsAt/)
+  await page.evaluate(() => (window as any).continueQuota())
+  await expect(row).toHaveAccessibleName(/每周额度剩余 43%/)
+  await expect(row.locator('.quota-track')).toHaveCount(2)
+  await expect(page.locator('.quota-detail')).toContainText('76%')
+})
+
 test('one row per allowance, period order, anchored detail and no repeated request', async ({
   page,
 }) => {
@@ -809,6 +854,7 @@ test('a background download failure retains the selected folder, hides secrets a
   await button('查看详细信息').click()
   await expect(page.locator('.failure-details')).toContainText('下载安装包')
   await expect(page.locator('.failure-details')).not.toContainText('not-for-ui')
+  await expect(page.locator('.toast')).toHaveCount(0)
   await shot(page, 'download-failure')
   await button('更换 Agent').click()
   await button('添加 Codex').click()

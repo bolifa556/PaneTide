@@ -51,11 +51,11 @@ test('a live replay supersedes a preview and ambiguous replies cannot inherit qu
   resume.showRecent(local)
   resume.receive({ type: 'loaded', resumeOnly: true } as Packet)
   expect(resume.transcript.size).toBe(2)
-  expect(resume.notice).toContain('本机近期记录')
+  expect(resume.notice).toBe('')
   const late = new Room('', () => {})
   late.receive({ type: 'loaded', resumeOnly: true } as Packet)
   expect(late.showRecent(local)).toBe(true)
-  expect(late.notice).toContain('本机近期记录')
+  expect(late.notice).toBe('')
 })
 test('session diagnostics only expose known stages and numeric protocol codes', () => {
   expect(sessionExit(81, 'Qoder', 'session/load', -32000).issue).toMatchObject({

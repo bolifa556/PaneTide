@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { useEffect, useRef, useState } from 'react'
 import { Channel } from '@tauri-apps/api/core'
 import { Check, Copy, ExternalLink, LoaderCircle } from 'lucide-react'
@@ -125,11 +126,7 @@ export function CodexSignIn({
           >
             打开浏览器 <ExternalLink size={14} />
           </button>
-          {problem && (
-            <p role="alert" className="catalog-error">
-              {problem}
-            </p>
-          )}
+          {problem && <InlineError className="catalog-error" message={problem} />}
         </>
       )}
     </section>

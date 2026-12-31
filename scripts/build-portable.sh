@@ -43,10 +43,18 @@ if [[ "$target" == Windows-x64 ]]; then
   refs="$(mktemp -d)"
   trap 'rm -rf "$refs"' EXIT
   unzip -oq "$tools/refs-net48.zip" 'build/.NETFramework/v4.8/*' -d "$refs"
+  node scripts/display-theme.mjs > "$refs/Themes.txt"
   mcs -noconfig -nostdlib -langversion:latest -platform:x64 -optimize+ -target:exe \
     -lib:"$refs/build/.NETFramework/v4.8" \
     -r:mscorlib,System,System.Core,System.Web.Extensions,System.Drawing,UIAutomationClient,UIAutomationTypes,WindowsBase \
     -out:"$CARGO_TARGET_DIR/PaneTide.Desktop.exe" src-tauri/desktop/Windows.cs
+  mcs -noconfig -nostdlib -langversion:latest -platform:x64 -optimize+ -target:winexe \
+    -lib:"$refs/build/.NETFramework/v4.8" \
+    -r:mscorlib,System,System.Core,System.Web.Extensions,System.Drawing,System.Windows.Forms \
+    -resource:src-tauri/icons/icon.png,Icon.png -resource:src-tauri/desktop/WebView2.json,WebView2.json \
+    -resource:"$refs/Themes.txt",Themes.txt \
+    -win32icon:src-tauri/icons/icon.ico \
+    -out:"$CARGO_TARGET_DIR/PaneTide.Display.exe" src-tauri/desktop/Display*.cs
 fi
 npm ci --ignore-scripts --no-audit --no-fund
 npm run build

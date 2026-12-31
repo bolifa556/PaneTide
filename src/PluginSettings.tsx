@@ -1,3 +1,4 @@
+import { InlineError, FieldError } from './Feedback'
 import { localOS } from './devicePath'
 import { Arrow, FoldPanel } from './Disclosure'
 import { useCallback, useEffect, useState, useRef } from 'react'
@@ -365,7 +366,7 @@ export function PluginSetup({
     <section className="plugin-setup" aria-label={browser ? '正在安装浏览器控制' : '正在安装电脑控制'}>
       {fault ? (
         <>
-          <span role="alert">{fault}</span>
+          <InlineError message={fault} />
           <button onClick={() => void execute()}>重试</button>
         </>
       ) : !info ? (
@@ -562,11 +563,7 @@ function Permissions({ b, opts, apps }: { b: Bridge; opts: Options; apps?: App[]
           </button>
         </form>
       )}
-      {invalid && (
-        <p role="alert" className="quiet danger">
-          {invalid}
-        </p>
-      )}
+      {invalid && <FieldError message={invalid} />}
       {Object.entries(rules).map(([key, mode]) => {
         const name = web ? key.replace('https://', '') : apps?.find((a) => a.id === key)?.name || key
         return (
@@ -680,7 +677,7 @@ export function BrowserSettings({ b, opts }: Settings) {
           </button>
         </h3>
         {!!info?.browsers?.length && !active.length && (
-          <p className="setting-foot">选择要连接的浏览器，只共享指定的标签页。</p>
+          <p className="setting-foot">只共享你指定的标签页。</p>
         )}
         {!info?.browsers ? (
           !fault && <p className="quiet">正在查找浏览器…</p>
@@ -750,7 +747,7 @@ export function BrowserSettings({ b, opts }: Settings) {
                     </button>
                   </li>
                   <li>
-                    <span>选择「加载解压缩的扩展」，选中显示的 PaneTide 文件夹。</span>
+                    <span>点击「加载解压缩的扩展」，选择 PaneTide 文件夹。</span>
                     <button
                       type="button"
                       className="text-action"
@@ -779,9 +776,7 @@ export function BrowserSettings({ b, opts }: Settings) {
           </SettingLine>
         )}
         {(fault || b.caps.browserFault) && (
-          <p className="plugin-error" role="alert">
-            {fault || b.caps.browserFault}
-          </p>
+          <InlineError className="plugin-error" message={fault || b.caps.browserFault} />
         )}
         <Toggle
           label="允许网页截图"
@@ -840,11 +835,7 @@ export function ComputerSettings({ b, opts }: Settings) {
         </h3>
         {auth('辅助功能', info?.accessibility, 'accessibility')}
         {info?.canCapture && auth('屏幕录制', info.screen, 'screen')}
-        {fault && (
-          <p role="alert" className="plugin-error">
-            {fault}
-          </p>
-        )}
+        {fault && <InlineError className="plugin-error" message={fault} />}
       </section>
       <Permissions b={b} opts={opts} apps={info?.applications || []} />
       <section>

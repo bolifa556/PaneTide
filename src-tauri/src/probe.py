@@ -31,6 +31,12 @@ if "publications" not in globals():
     publications = runpy.run_path(str(Path(__file__).with_name("publications.py")))[
         "publications"
     ]
+if "quota_snapshots" not in globals():
+    import runpy
+
+    quota_snapshots = runpy.run_path(str(Path(__file__).with_name("quota_cache.py")))[
+        "quota_snapshots"
+    ]
 published = publications(PT_AGENTS)
 
 
@@ -180,6 +186,10 @@ def check(pair):
 
 with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
     agents = list(pool.map(check, candidates.values()))
+programs = list(request.get("registered", [])) + list(candidates.values())
+programs.extend((p["kind"], p["path"]) for p in published)
+excluded = {a["path"] for a in agents if a.get("signedOut")}
+excluded.update(request.get("hidden", []))
 print(
     json.dumps(
         {
@@ -187,6 +197,10 @@ print(
             "root": os.path.abspath(cwd),
             "agents": agents,
             "publicAgents": published,
+            "quotaSnapshot": quota_snapshots(
+                ((kind, path) for kind, path in programs if path not in excluded),
+                published,
+            ),
         }
     )
 )

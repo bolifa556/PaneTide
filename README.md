@@ -2,20 +2,20 @@
 
 把本机、其他个人设备和 SSH 服务器上的编程 Agent 放进同一个工作台。你可以在左边检查本机改动，右边让服务器跑测试，再开一条侧聊核对结果。每个面板独立保留草稿、进度和阅读位置。
 
-## 下载 0.37.0
+## 下载 0.38.0
 
 | 系统 | 下载 ZIP | 解压后打开 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.37.0/PaneTide-0.37.0-macOS-arm64.zip) | `PaneTide.app` |
-| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.37.0/PaneTide-0.37.0-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
-| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.37.0/PaneTide-0.37.0-Linux-x64.zip) | `PaneTide/PaneTide` |
+| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.38.0/PaneTide-0.38.0-macOS-arm64.zip) | `PaneTide.app` |
+| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.38.0/PaneTide-0.38.0-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
+| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.38.0/PaneTide-0.38.0-Linux-x64.zip) | `PaneTide/PaneTide` |
 
-[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.37.0) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
+[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.38.0) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
 
 将整个压缩包解压到有写入权限的本地目录。移动时保留完整文件夹，应用数据随系统账号保存。请从本仓库的 Release 下载，核对校验值并保留系统安全保护。
 
 - **macOS** 可将应用拖到 `~/Applications`。应用使用固定的本机签名身份，尚未通过 Apple Developer ID 签名和公证。首次打开时系统可能提示来源或阻止运行。
-- **Windows** 优先使用系统 WebView2。缺少它的电脑首次启动时会自动解压随包组件，需额外的磁盘空间。系统可能显示 SmartScreen 提示。连接服务器需要系统的 OpenSSH 客户端。
+- **Windows** 已内置 Node.js。系统已有可用的 Microsoft WebView2 时可直接打开。缺少显示组件时，选择「安装并启动」，从微软下载约 417 MB，安装时需预留约 1.5 GB。默认位置为程序目录下的 `runtime/WebView2`，可另选本地文件夹。系统可能显示 SmartScreen 提示。连接服务器需要系统的 OpenSSH 客户端。
 - **Ubuntu** 适用于标准 GNOME 桌面。建议使用系统文件管理器解压，若执行权限丢失，请在应用目录执行 `chmod +x PaneTide runtime/node/node runtime/bin/curl`。精简安装可能缺少 WebKitGTK 4.1 等桌面组件。
 
 ![浅色工作台，主聊天整理发布清单，侧边聊天等待确认一条命令](docs/0.36/review/workspace-light.png)
@@ -52,6 +52,8 @@
 
 模型、思考强度、工作模式、审批、图片、额度和历史能力取决于具体程序、版本及厂商账号。各 Agent 需要自己的授权。安装 PaneTide 不包含模型订阅。更换程序时可移除登记后重新添加，原程序及登录保留。
 
+连接服务器时，侧栏先显示服务器上仍有效的额度。超过 5 分钟后在后台刷新，已重置的周期自动隐藏。旧版共享服务首次连接可能需要等一次查询。将鼠标移到额度条上可查看账号、剩余比例和重置时间。
+
 ## 快捷操作
 
 | 操作 | macOS | Windows 和 Ubuntu |
@@ -80,12 +82,16 @@
 
 默认移除 PaneTide 记录。程序支持删除原生历史时，可以另行勾选。原生删除失败会保留记录并提示原因。项目文件由用户管理。
 
+**Windows 需要重新下载显示组件吗？**
+
+普通更新会保留已安装的组件。使用系统 WebView2 时，由系统维护。单独安装的组件可以在「个人设置 → 应用」手动检查更新。安装目录被移动或删除后，PaneTide 会先尝试其他可用位置，确实缺少组件时才提示修复。
+
 **怎样检查更新或卸载？**
 
 在「个人设置 → 应用」手动检查 GitHub 正式版。确认后下载和验证安装包，重启前会提醒仍在运行的任务。手动升级时先从应用菜单或托盘退出旧版，再替换完整应用。卸载入口也在这里，设备端清理见「设备管理 → 数据与存储」。
 
 ## 开发资料
 
-[三平台构建](docs/0.37/DEVELOPMENT.md) · [本版验收](docs/0.37/CHECKS.md) · [网络组件及许可](network/README.md) · [界面组件许可](docs/shadcn-LICENSE.md) · [WebSocket 客户端许可](docs/ws-LICENSE.md) · [图标许可](public/agents/LICENSE.txt)
+[三平台构建](docs/0.38/DEVELOPMENT.md) · [本版验收](docs/0.38/CHECKS.md) · [网络组件及许可](network/README.md) · [界面组件许可](docs/shadcn-LICENSE.md) · [WebSocket 客户端许可](docs/ws-LICENSE.md) · [图标许可](public/agents/LICENSE.txt)
 
 PaneTide 是独立项目。文中产品名称、图标和商标归各自权利人所有。

@@ -1,3 +1,4 @@
+import { InlineError } from '../Feedback'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { imageStream, type Picture } from './pictureStream'
 export { imageStream, type Picture, type ImagePacket } from './pictureStream'
@@ -205,6 +206,8 @@ function Thumbnail({ pic, open }: { pic: Picture; open: () => void }) {
           type="button"
           className="pt-thumbnail"
           ref={node}
+          disabled={!painted && !failed}
+          aria-busy={(!painted && !failed) || undefined}
           data-sized={!!initial || undefined}
           style={initial}
           title={failed ? '点击重试' : pic.name}
@@ -250,9 +253,11 @@ function Thumbnail({ pic, open }: { pic: Picture; open: () => void }) {
         </Menu.Content>
       </Menu.Portal>
       {fault && (
-        <button className="thread-state" onClick={() => explain('')}>
-          {fault} ×
-        </button>
+        <InlineError className="thread-state" message={fault}>
+          <button type="button" aria-label="关闭提示" onClick={() => explain('')}>
+            关闭
+          </button>
+        </InlineError>
       )}
     </Menu.Root>
   )

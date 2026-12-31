@@ -102,14 +102,27 @@ struct Service {
     clients: Mutex<HashMap<String, Arc<Peer>>>,
     done: AtomicBool,
 }
-impl Drop for Service {
-    fn drop(&mut self) {
-        self.done.store(true, Ordering::Release);
-        for (_, peer) in self.clients.lock().unwrap().drain() {
-            peer.close()
+impl Service {
+    fn stop(&self, signal: Option<&Value>) {
+        // A reader may still hold an Arc while disconnecting. Retire the
+        // endpoint now, and never unlink a replacement service on late drop.
+        if self.done.swap(true, Ordering::AcqRel) {
+            return;
         }
         let _ = crate::ipc::connect(&self.socket);
         let _ = fs::remove_file(&self.socket);
+        let clients = std::mem::take(&mut *self.clients.lock().unwrap());
+        for peer in clients.into_values() {
+            if let Some(message) = signal {
+                let _ = peer.write(message);
+            }
+            peer.close()
+        }
+    }
+}
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.stop(None)
     }
 }
 
@@ -140,7 +153,7 @@ fn accept_client(mut stream: crate::ipc::Stream, service: Weak<Service>) -> io::
             return Ok(());
         }
         let mut known = service.clients.lock().unwrap();
-        if known.contains_key(name) {
+        if service.done.load(Ordering::Acquire) || known.contains_key(name) {
             return Ok(());
         }
         send(
@@ -278,9 +291,7 @@ impl Hub {
             } else {
                 json!({"suspend":true})
             };
-            for peer in service.clients.lock().unwrap().values() {
-                let _ = peer.write(&signal);
-            }
+            service.stop(Some(&signal));
         }
     }
     pub fn ask(
@@ -414,12 +425,15 @@ mod tests {
             assert_eq!(a.join().unwrap().unwrap()["result"], "A");
             assert_eq!(b.join().unwrap().unwrap()["result"], "B");
         });
+        // Keep the old service alive across restart, as a final callback can.
+        let retiring = hub.0.lock().unwrap().clone().unwrap();
         hub.shutdown(true);
         let end: Value = serde_json::from_slice(&read(&mut client).unwrap()).unwrap();
         assert_eq!(end["revoke"], true);
         assert!(!socket(&dir).exists() && !hub.active());
         hub.start(&dir, epoch, ["edge".into()].into_iter().collect())
             .unwrap();
+        drop(retiring);
         let mut client = crate::ipc::connect(socket(&dir)).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(3)))

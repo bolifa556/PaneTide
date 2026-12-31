@@ -116,3 +116,101 @@ with tempfile.TemporaryDirectory() as folder:
 print(
     "Account-only providers, distinct intervals, no credit balances or raw vendor responses"
 )
+
+# Run the embedded SSH scripts with a mounted gateway fixture. No live account,
+# supplier request, server or system registration is needed.
+if os.name != "nt":
+    import fcntl
+    import time
+
+    scripts = Path("src-tauri/src")
+    common = (scripts / "quota_cache.py").read_text()
+    registry = (scripts / "agent-registry.json").read_text()
+    with tempfile.TemporaryDirectory() as home:
+        d = Path(home)
+        gateway = d / "gateway.py"
+        gateway.write_text("""#!/bin/sh
+case "$1" in
+    panetide-quota) echo x >> "$HOME/requests"; cat "$HOME/reply";;
+    --version) echo 'agy 1.0.0';;
+    *) exit 1;;
+esac
+""")
+        gateway.chmod(0o700)
+        agy = d / "agy"
+        agy.symlink_to(gateway)
+        (d / "provider.json").write_text("{}")
+        env = dict(os.environ, HOME=home)
+        now = int(time.time())
+        key = "antigravity:" + str(agy)
+        name = "test@example.org"
+        week = dict(period="week", remaining=73, resetsAt=now + 60000, group="Studio")
+        sample = dict(
+            ageMs=120000,
+            email=name,
+            token="never-forward",
+            meters=[week, dict(period="5h", remaining=18, resetsAt=now - 5)],
+        )
+        (d / "reply").write_text(json.dumps(sample))
+
+        def refresh():
+            command = common + "\n" + (scripts / "quota.py").read_text()
+            return json.loads(
+                subprocess.check_output(
+                    [sys.executable, "-I", "-c", command, agy, "", "antigravity"],
+                    env=env,
+                    timeout=5,
+                )
+            )
+
+        def login(script, request, registered=True):
+            pub = [{"kind": "antigravity", "path": str(agy)}] if registered else []
+            command = "\n".join(
+                [
+                    "PT_AGENTS = " + registry,
+                    common,
+                    "def publications(registry): return " + repr(pub),
+                    (scripts / script).read_text(),
+                ]
+            )
+            out = subprocess.check_output(
+                [sys.executable, "-I", "-c", command],
+                input=json.dumps(request).encode(),
+                env=env,
+                timeout=5,
+            )
+            assert b"never-forward" not in out
+            return json.loads(out)
+
+        request = dict(root="auto", kind="antigravity", path=str(agy))
+        assert login("probe.py", request)["quotaSnapshot"] == {}
+        assert not (d / "requests").exists()
+        assert refresh()["meters"] == [week]
+        assert 120000 <= refresh()["ageMs"] < 130000
+        assert (d / "requests").read_text() == "x\n"
+        sample_file = next((d / ".panetide/cache").glob("quota-*.json"))
+        assert b"never-forward" not in sample_file.read_bytes()
+        os.utime(sample_file, (now - 2100, now - 2100))
+        with sample_file.open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            value = login("probe.py", request)["quotaSnapshot"][key]
+            assert value["ageMs"] >= 2100000 and value["meters"] == [week]
+            assert not login("probe.py", request, False)["quotaSnapshot"]
+            host = login(
+                "profile_io.py", dict(account="dev", discover=True, launcher=str(agy))
+            )
+            assert host["hostQuotas"][key]["meters"] == [week]
+            assert host["profile"] is None
+        assert (d / "requests").read_text() == "x\n"
+        (d / "reply").write_text(json.dumps(dict(email=name)))
+        assert refresh() == dict(email=name)
+        assert login("probe.py", request)["quotaSnapshot"][key]["meters"] == [week]
+        (d / "reply").write_text(json.dumps(dict(email="changed@example.org")))
+        assert refresh()["email"] == "changed@example.org"
+        assert not login("probe.py", request)["quotaSnapshot"]
+        sample_file.unlink()
+        sample_file.symlink_to(d / "reply")
+        assert not login("probe.py", request)["quotaSnapshot"]
+    print(
+        "SSH snapshots: lock-free, reset-aware, shared gateway TTL, redaction and account switch OK"
+    )

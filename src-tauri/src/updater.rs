@@ -25,12 +25,8 @@ const BASE: &str = "https://github.com/bolifa556/PaneTide/releases";
 #[cfg(target_os = "macos")]
 const INSTALLER: &str = include_str!("../../scripts/install-macos.command");
 const CANCEL: &str = "已取消下载";
-// A Windows archive includes Microsoft's offline fixed runtime for machines without WebView2.
-const MAX_SIZE: u64 = if cfg!(windows) {
-    768 * 1024 * 1024
-} else {
-    128 * 1024 * 1024
-};
+// Application packages never contain the separately verified display runtime.
+const MAX_SIZE: u64 = 128 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Release {

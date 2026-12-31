@@ -66,6 +66,18 @@ pub fn inspect() -> Result<PathBuf, String> {
     }
     let mut files: Vec<_> = doc.files.into_keys().collect();
     files.extend([bundle::INDEX.into(), bundle::SIG.into()]);
+    #[cfg(windows)]
+    {
+        let path = super::display::default_path(&root);
+        if super::display::marker(&path).as_ref() == Some(&super::display::PIN.sha256) {
+            files.push(format!("runtime/WebView2/{}", super::display::MARK));
+            for name in super::display::PIN.files.keys() {
+                if path.join(name).exists() {
+                    files.push(format!("runtime/WebView2/{name}"));
+                }
+            }
+        }
+    }
     only_owned(&root, &files)?;
     Ok(root)
 }

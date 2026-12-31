@@ -1435,11 +1435,6 @@ export function useWorkspace(
   }, [look.theme])
   useEffect(() => rememberAppearance(saved.look, wallpaper.key), [saved.look, key])
   useEffect(() => {
-    if (!toast) return
-    const id = setTimeout(() => setToast(''), 4800)
-    return () => clearTimeout(id)
-  }, [toast])
-  useEffect(() => {
     const shortcuts = (e: KeyboardEvent) => {
       if (document.querySelector('.ssh-dialog,.image-viewer,.folder-picker') || e.defaultPrevented)
         return

@@ -81,15 +81,17 @@ export function PaneFrame({
                 {restore ? <Minimize2 /> : <ArrowUpRight />}
               </button>
             )}
-            <button
-              className="icon small close-pane"
-              aria-label="移出面板"
-              title={'移出工作区  ' + m.keys.label('W')}
-              disabled={m.launches.includes(id)}
-              onClick={() => m.hide(id)}
-            >
-              <X />
-            </button>
+            {count > 1 && (
+              <button
+                className="icon small close-pane"
+                aria-label="移出面板"
+                title={'移出工作区  ' + m.keys.label('W')}
+                disabled={m.launches.includes(id)}
+                onClick={() => m.hide(id)}
+              >
+                <X />
+              </button>
+            )}
           </div>
         </div>
       )}

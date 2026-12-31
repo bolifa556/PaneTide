@@ -22,6 +22,30 @@ const appearance = async (page: Page, title: string) => {
   await page.getByText(title, { exact: true }).first().click()
   await page.keyboard.press('Escape')
 }
+test('an empty restore stays in the transcript and never replaces the editor', async ({ page }) => {
+  await page.addInitScript(() => {
+    ;(window as any).structuredHistory = 'codex'
+  })
+  await enter(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.attachBarrier = new Promise<void>((done) => {
+      w.continueAttach = done
+    })
+  })
+  await page.locator('[data-chat="chat0"]').first().click()
+  const main = page.locator('.pane.active .thread-main')
+  await expect(main.locator('.pt-restoring')).toHaveText('正在恢复对话…')
+  await expect(main.locator('.pt-restoring .lucide-history')).toHaveCount(1)
+  await expect(main.locator('.opening')).toHaveCount(0)
+  await field(page).fill('恢复过程中输入')
+  const editor = await field(page).elementHandle()
+  await photo(page, 'restore-empty')
+  await page.evaluate(() => (window as any).continueAttach())
+  await expect(main.locator('.pt-restoring')).toHaveCount(0)
+  await expect(field(page)).toHaveValue('恢复过程中输入')
+  expect(await editor!.evaluate((el) => el.isConnected)).toBeTruthy()
+})
 test('retained chat, per-channel recovery, explicit disconnect and resume', async ({ page }) => {
   await enter(page)
   await page.locator('.nav-actions>button').first().click()
@@ -267,11 +291,16 @@ test('cold start shows only the local preview and draft offline, then prefers na
     ;(window as any).restoreError = undefined
   })
   await page.locator('.pt-notice').getByText('继续连接', { exact: true }).click()
-  await expect(page.getByText(/正在恢复 Codex/)).toBeVisible()
+  await expect(log.locator('.pt-restoring')).toHaveText('正在恢复对话…')
+  await expect(log.locator('.pt-restoring .lucide-history')).toHaveCount(1)
+  await expect(page.locator('.thread-main')).not.toContainText(
+    /本机近期记录|正在连接设备|正在恢复 Codex/,
+  )
   await expect(log).toContainText('已完成第一步。')
   await photo(page, 'history-loading')
   await page.evaluate(() => (window as any).continueAttach())
   await expect(log).toContainText('已完成第二步。')
+  await expect(log.locator('.pt-restoring')).toHaveCount(0)
   await expect(log).not.toContainText('已完成第一步。')
   await expect(field(page)).toHaveValue('继续下一步')
   await expect(page.locator('.thread-send')).toBeEnabled()

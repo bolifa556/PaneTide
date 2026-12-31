@@ -20,7 +20,6 @@ TARGETS = {
 }
 NODE = "24.24.0"
 ARCHIVES = {
-    "webview2.cab": "d54077f554cd2c9091184320396a4264dc21507c21c5985b487287ab9840682a",
     f"node-v{NODE}-linux-x64.tar.xz": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
     f"node-v{NODE}-win-x64.zip": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
     "python-3.14.11-embed-amd64.zip": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
@@ -30,7 +29,6 @@ ARCHIVES = {
 SOURCES = {
     f"node-v{NODE}-linux-x64.tar.xz": f"https://nodejs.org/dist/v{NODE}/node-v{NODE}-linux-x64.tar.xz",
     f"node-v{NODE}-win-x64.zip": f"https://nodejs.org/dist/v{NODE}/node-v{NODE}-win-x64.zip",
-    "webview2.cab": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/bedba21e-005c-4139-81c2-3d01146d4940/Microsoft.WebView2.FixedVersionRuntime.159.0.4402.78.x64.cab",
     "WebView2SDK.zip": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3800.47/microsoft.web.webview2.1.0.3800.47.nupkg",
     "refs-net48.zip": "https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net48/1.0.3/microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg",
     "python-3.14.11-embed-amd64.zip": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip",
@@ -174,14 +172,27 @@ def prepare(args, folder):
     exe = folder / ("PaneTide" + suffix)
     shutil.copyfile(release / ("panetide" + suffix), exe)
     exe.chmod(0o755)
+    # A rebuilt executable may have a different digest even when its source
+    # has not changed. Keep the previously signed module for the same release
+    # so existing installations still match the desktop's pinned digest.
     binary = release / ("panetide-network" + suffix)
+    if original := os.environ.get("PANETIDE_NETWORK_BINARY"):
+        binary = Path(original)
+        expected = os.environ.get("PANETIDE_NETWORK_SHA256")
+        if not binary.is_file() or binary.is_symlink() or sha(binary) != expected:
+            raise ValueError("Original network component does not match its signed digest")
     with (plugins / "PaneTide-Network.ptplugin.gz").open("wb") as dst:
         with gzip.GzipFile(filename="", mode="wb", fileobj=dst, mtime=0) as z:
             z.write(binary.read_bytes())
     runtime = folder / "runtime"
     node_runtime(runtime / "node", args.tools, windows)
     if windows:
-        shutil.copyfile(checked(args.tools, "webview2.cab"), runtime / "WebView2.cab")
+        shutil.copyfile(
+            args.build / "PaneTide.Display.exe", runtime / "PaneTide.Display.exe"
+        )
+        runtime_version = json.loads(
+            (ROOT / "src-tauri/desktop/WebView2.json").read_bytes()
+        )["version"]
         with zipfile.ZipFile(checked(args.tools, "WebView2SDK.zip")) as sdk:
             dll = release / "WebView2Loader.dll"
             if (
@@ -191,7 +202,7 @@ def prepare(args, folder):
                 raise ValueError("Unexpected WebView2 loader version")
             with (resources / "WebView2-NOTICES.txt").open("wb") as out:
                 out.write(
-                    b"Microsoft Edge WebView2 Fixed Version Runtime 159.0.4402.78 (x64)\nhttps://developer.microsoft.com/microsoft-edge/webview2/\nMicrosoft.Web.WebView2 SDK 1.0.3800.47\n\n"
+                    f"Microsoft Edge WebView2 Fixed Version Runtime {runtime_version} (x64)\nhttps://developer.microsoft.com/microsoft-edge/webview2/\nMicrosoft.Web.WebView2 SDK 1.0.3800.47\n\n".encode("ascii")
                 )
                 out.write(sdk.read("LICENSE.txt") + b"\n\n" + sdk.read("NOTICE.txt"))
             shutil.copyfile(dll, folder / "WebView2Loader.dll")
@@ -280,7 +291,7 @@ def package(args, folder):
             info.external_attr = (
                 stat.S_IFREG | (0o755 if name in EXECUTABLES else 0o644)
             ) << 16
-            if not name.endswith((".gz", ".zip", ".cab")):
+            if not name.endswith((".gz", ".zip")):
                 info.compress_type = zipfile.ZIP_DEFLATED
             with path.open("rb") as src, z.open(info, "w") as dest:
                 shutil.copyfileobj(src, dest, 262144)

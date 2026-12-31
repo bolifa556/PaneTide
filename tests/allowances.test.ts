@@ -10,6 +10,42 @@ import {
   refreshQuotas,
 } from '../src/agentInfo'
 
+test('login uses only the remaining TTL and protects newer observations while reconnecting', async () => {
+  vi.useFakeTimers()
+  const choice = 'server:seed:codex'
+  const id = quotaId('seed', choice, '/bin/codex')
+  const sample = (ageMs: number, remaining: number) => ({
+    ageMs,
+    email: 'test@example.com',
+    meters: [{ period: 'week' as const, remaining }],
+  })
+  const query = vi.fn(async () => sample(0, 42))
+  const run = () => refreshQuotas([{ choice, id, query }], () => true)
+  try {
+    quotas.prime(id, choice, sample(240000, 61))
+    expect(quotas.due(id)).toBe(60010)
+    await run()
+    expect(query).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(60001)
+    await run()
+    expect(query).toHaveBeenCalledOnce()
+    quotas.prime(id, choice, sample(450000, 79))
+    expect(quotas.peek(id)?.remaining).toBe(42)
+    quotas.invalidate(choice)
+    quotas.prime(id, choice, sample(3600000, 75))
+    expect(quotas.observed(id)).toBe(Date.now() - 3600000)
+    const pending = run()
+    expect(quotas.peek(id)?.remaining).toBe(75)
+    receiveQuota('seed', choice, [{ period: 'week', remaining: 39 }])
+    await pending
+    expect(quotas.peek(id)?.remaining).toBe(39)
+    expect(query).toHaveBeenCalledTimes(2)
+  } finally {
+    quotas.invalidate(choice)
+    vi.useRealTimers()
+  }
+})
+
 test('an active account is not evicted by other online accounts; only inactive snapshots expire', async () => {
   vi.useFakeTimers()
   try {

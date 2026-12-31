@@ -44,14 +44,11 @@ export function LocationField({
     <div className="catalog-location">
       <span>
         {label}
-        <Explain label={label}>
-          <b>{label}</b>
-          <span>
-            {program
-              ? '程序放在所选目录内的独立版本文件夹，保留其他文件。'
-              : '依赖放在所选目录内，由 PaneTide 使用，不更改系统环境。'}
-          </span>
-        </Explain>
+        {program && (
+          <Explain label={label}>
+            <span>安装到独立的版本子目录，保留原有文件。</span>
+          </Explain>
+        )}
       </span>
       <button
         type="button"

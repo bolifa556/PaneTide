@@ -13,6 +13,14 @@ import tempfile
 import time
 from pathlib import Path
 
+if "quota_file" not in globals():  # Standalone fixture, also embedded by the client.
+    import runpy
+
+    helpers = runpy.run_path(str(Path(__file__).with_name("quota_cache.py")))
+    quota_file = helpers["quota_file"]
+    cached_quota = helpers["cached_quota"]
+    display_quota = helpers["display_quota"]
+
 os.umask(0o077)
 exe = sys.argv[1]
 kind = sys.argv[3] if len(sys.argv) > 3 else "codex"
@@ -23,12 +31,14 @@ directory = (
     if len(sys.argv) > 2 and sys.argv[2]
     else Path.home() / ".panetide" / "cache"
 )
-# The public provider owns a shared, locked cache in its own runtime.
-if (
+# A published provider still owns the shared lock and the vendor query.
+# Keep its last display fields in the SSH cache for nonblocking login reads.
+published = (
     Path(exe).parent.joinpath("provider.json").is_file()
     and Path(exe).is_symlink()
     and Path(exe).resolve().name == "gateway.py"
-):
+)
+if published and kind not in ("codex", "antigravity"):
     os.execv(exe, [exe, "panetide-quota"])
 for folder in (directory.parent, directory):
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -41,18 +51,12 @@ for folder in (directory.parent, directory):
         or (os.name == "nt" and folder.is_junction())
     ):
         sys.exit(1)
-root = {
-    "codex": os.environ.get("CODEX_HOME", str(Path.home() / ".codex")),
-    "antigravity": str(Path.home() / ".gemini" / "antigravity-cli"),
-    "qoder": str(Path.home() / ".qoder"),
-    "claude": os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")),
-}[kind]
-key = hashlib.sha256((os.path.realpath(exe) + "\0" + root).encode()).hexdigest()
-cache = directory / ("quota-" + key + ".json")
+cache = quota_file(directory, exe, kind)
 # Lock only this instance. After atomic replacement waiters re-read the new path.
 if os.name == "nt":
     import atexit
-    from pt_windows import locked, check_private
+
+    from pt_windows import check_private, locked
 
     guard = locked(cache)
     guard.__enter__()
@@ -71,18 +75,10 @@ else:
     signal.alarm(0)
 if cache.is_symlink() or not cache.is_file():
     sys.exit(1)
-metadata = cache.stat()
-age = time.time() - metadata.st_mtime
-if 0 < metadata.st_size < 32768 and 0 <= age < 300:
-    try:
-        cached = json.loads(cache.read_text())
-    except ValueError:
-        cached = None
-    if isinstance(cached, dict) and cached:
-        if cached.get("meters"):
-            cached["ageMs"] = int(age * 1000)
-        print(json.dumps(cached))
-        sys.exit()
+previous = cached_quota(cache)
+if previous and previous.get("ageMs", 0) < 300000:
+    print(json.dumps(previous))
+    sys.exit()
 
 
 def timeout(*args):
@@ -315,17 +311,47 @@ def codex():
 
 
 try:
-    {"codex": codex, "antigravity": antigravity}.get(kind, cli_account)()
+    if published:
+        reply = subprocess.run(
+            [exe, "panetide-quota"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=50,
+        )
+        if reply.returncode or len(reply.stdout) >= 32768:
+            sys.exit(1)
+        raw = json.loads(reply.stdout)
+        elapsed = raw.get("ageMs", 0)
+        if type(elapsed) is not int or elapsed < 0:
+            sys.exit(1)
+        result = display_quota(raw, elapsed / 1000, time.time())
+    else:
+        {"codex": codex, "antigravity": antigravity}.get(kind, cli_account)()
 except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
     pass
 if meters:
     result["meters"] = meters
 if not result:
     sys.exit(1)
+# A partial response is useful for settings, but cannot replace valid windows
+# or extend their lifetime. A different signed-in identity replaces the record.
+if (
+    previous.get("meters")
+    and not result.get("meters")
+    and (result.get("email") or result.get("poolId"))
+    and all(result.get(k) == previous.get(k) for k in ("email", "poolId", "plan"))
+):
+    print(json.dumps(result))
+    sys.exit()
 tmp = tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False)
 try:
     with tmp:
-        json.dump(result, tmp)
+        json.dump({k: v for k, v in result.items() if k != "ageMs"}, tmp)
+    if result.get("ageMs"):
+        sampled = time.time() - result["ageMs"] / 1000
+        os.utime(tmp.name, (sampled, sampled))
     os.replace(tmp.name, cache)
 finally:
     Path(tmp.name).unlink(missing_ok=True)

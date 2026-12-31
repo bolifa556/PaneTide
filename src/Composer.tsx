@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { AccessPrompt } from './AccessPrompt'
 import { uploadFile } from './upload'
 import { useMemo } from 'react'
@@ -539,12 +540,11 @@ export function Composer({
         />
       )}
       {error && (
-        <div role="alert" className="compose-error">
-          {error}
-          <button type="button" onClick={() => setError('')}>
+        <InlineError className="compose-error" message={error}>
+          <button type="button" aria-label="关闭提示" onClick={() => setError('')}>
             <X />
           </button>
-        </div>
+        </InlineError>
       )}
       {preview && visible && !blocked && items.some((a) => a.file === preview) && (
         <ImagePreview

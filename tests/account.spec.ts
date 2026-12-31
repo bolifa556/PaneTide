@@ -23,8 +23,15 @@ test('local account gate protects the workspace', async ({ page }) => {
   await page.getByPlaceholder('密码').fill('notright')
   await page.getByText('进入', { exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('密码不正确')
+  await expect(pass).toHaveAttribute('aria-invalid', 'true')
+  if (process.env.PT_REVIEW)
+    await page.screenshot({
+      animations: 'disabled',
+      path: process.env.PT_REVIEW + '/password-error.png',
+    })
   await expect(page.locator('.station-row')).toHaveCount(0)
   await page.getByPlaceholder('密码').fill('panetidesmoke')
+  await expect(pass).not.toHaveAttribute('aria-invalid', 'true')
   await page.getByText('进入', { exact: true }).click()
   await expect(page.locator('.station-row').first()).toBeVisible()
 })

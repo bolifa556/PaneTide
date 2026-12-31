@@ -1,3 +1,4 @@
+import { InlineError } from '../Feedback'
 import { Component, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Folds } from './viewState'
 
@@ -11,9 +12,8 @@ export class RenderGuard extends Component<Props, { failed: boolean; plain: bool
     if (!this.state.failed) return this.props.children
     const value = this.props.text?.()
     return (
-      <section className="pt-render-error" role="status">
-        <div>
-          <span>{this.props.label}暂时无法显示</span>
+      <section className="pt-render-error">
+        <InlineError message={this.props.label + '暂时无法显示'}>
           {value && (
             <button
               type="button"
@@ -26,7 +26,7 @@ export class RenderGuard extends Component<Props, { failed: boolean; plain: bool
           <button type="button" onClick={() => this.setState({ failed: false, plain: false })}>
             重新显示
           </button>
-        </div>
+        </InlineError>
         {this.state.plain && <pre>{value}</pre>}
       </section>
     )

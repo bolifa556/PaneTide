@@ -1,9 +1,10 @@
 use crate::{blocking, servers, ssh::quote, station::Station, Desktop};
 use serde_json::{json, Value};
-const SCRIPT: &str = include_str!("quota.py");
+const SCRIPT: &str = concat!(include_str!("quota_cache.py"), "\n", include_str!("quota.py"));
 fn parse(s: &str) -> Value {
-    let mut data: Value =
-        serde_json::from_str(s.lines().last().unwrap_or("")).unwrap_or(Value::Null);
+    display(serde_json::from_str(s.lines().last().unwrap_or("")).unwrap_or(Value::Null))
+}
+pub(crate) fn display(mut data: Value) -> Value {
     let mut out = json!({});
     for field in ["name", "email", "plan", "poolId"] {
         if let Some(v) = data[field]
@@ -13,7 +14,7 @@ fn parse(s: &str) -> Value {
             out[field] = json!(v)
         }
     }
-    if let Some(age) = data["ageMs"].as_u64().filter(|age| *age <= 300_000) {
+    if let Some(age) = data["ageMs"].as_u64().filter(|age| *age < 31 * 86_400_000) {
         out["ageMs"] = json!(age)
     }
     if data["remaining"].as_u64().is_some_and(|n| n <= 100) {

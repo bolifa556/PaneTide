@@ -117,7 +117,7 @@
 .submit:hover {
   filter: brightness(1.06);
 }
-.login-box .error,
+.login-box .field-feedback,
 .create-note {
   display: flex;
   align-items: flex-start;
@@ -331,12 +331,11 @@
 }
 .account-gate .login-box {
   width: min(326px, 92%);
-  animation: gate-in 0.24s ease-out;
 }
 .account-gate fieldset {
   gap: 12px;
 }
-.account-gate fieldset p {
+.account-gate fieldset :is(p, .field-feedback) {
   min-height: 18px;
   margin: 0 2px;
   font-size: 12px;
@@ -359,18 +358,6 @@
 .local-account .directory-row {
   width: 100%;
 }
-@keyframes gate-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .account-gate .login-box {
-    animation: none;
-  }
-}
-
 .runtime-unavailable {
   display: flex;
   align-items: center;

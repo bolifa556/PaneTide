@@ -17,7 +17,7 @@ export function sessionExit(code: number, agent: string, op?: string, rpcCode?: 
     78: agent + ' 启动失败，请检查程序和运行环境',
     79: agent + ' 尚未返回可用模型',
     80: '原工作目录不可用，请检查工作区后重连',
-    81: agent + ' 无法恢复原对话，请稍后重试',
+    81: agent + ' 无法恢复原对话',
     82: agent + ' 初始化失败，请检查程序版本和运行环境',
     83: agent + ' 当前版本不支持恢复对话',
     84: agent + ' 服务暂时不可用，请稍后重试',

@@ -1,3 +1,5 @@
+import { cleanFailure } from './feedbackText'
+import { InlineError } from './Feedback'
 import {
   quotaId,
   quotas,
@@ -161,11 +163,7 @@ function History({
           <i />
         </button>
       </div>
-      {error && (
-        <small role="alert" className="danger">
-          {error}
-        </small>
-      )}
+      {error && <InlineError message={error} />}
     </>
   )
 }
@@ -358,7 +356,7 @@ export function AgentEditor({
                     key={infoId}
                     fallback={candidate.accountLabel}
                     choice={identity}
-                    id={quotaId(m.profile.account, identity, path)}
+                    id={quotaId(m.servers.quotaOwner, identity, path)}
                     read={() =>
                       onServer(server.scope)('server_quota', { route: server.c.device.route, instance })
                     }
@@ -369,14 +367,14 @@ export function AgentEditor({
                     key={infoId}
                     fallback={candidate.accountLabel}
                     choice={identity}
-                    id={quotaId(m.profile.account, identity, path)}
+                    id={quotaId(m.servers.quotaOwner, identity, path)}
                     read={() => invoke('device_quota', { ...device, device: device.id })}
                   />
                 ) : null)
               )}
               {candidate.problem && !candidate.signedOut && (
-                <small className="danger" title={candidate.problem}>
-                  {candidate.problem}
+                <small className="danger" title={cleanFailure(candidate.problem)}>
+                  {cleanFailure(candidate.problem).split('\n')[0]}
                 </small>
               )}
             </span>
@@ -552,11 +550,7 @@ export function AgentEditor({
               )}
             </UpdateLine>
           )}
-          {error && (
-            <small className="danger" role="alert">
-              {error}
-            </small>
-          )}
+          {error && <InlineError message={error} />}
         </div>
       </FoldPanel>
     </div>
@@ -644,12 +638,8 @@ export function DirectProgram({
           添加
         </button>
       </div>
-      <small className="agent-guide">填写可执行文件的绝对路径。</small>
-      {error && (
-        <div className="danger" role="alert">
-          {error}
-        </div>
-      )}
+      <small className="agent-guide">请输入可执行文件的绝对路径。</small>
+      {error && <InlineError message={error} />}
     </form>
   )
 }

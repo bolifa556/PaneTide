@@ -1,5 +1,6 @@
 import { pageKey, draftKey, restoreDraft, type SavedDraft } from './drafts'
 import { Temporary } from './Environment'
+import { InlineError } from './Feedback'
 import { ChatAgent, WorkspaceOffline } from './ChatAgent'
 import { PaneInfo } from './Servers'
 import { CatalogContext } from './catalog'
@@ -8,7 +9,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactP
 import {
   Redo2,
   Server,
-  LoaderCircle,
+  History,
   ChevronDown,
   Columns2,
   Rows2,
@@ -415,10 +416,10 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
                 }
               >
                 {chat && <ChatAgent m={m} chat={chat} />}
-                {opening ? <LoaderCircle className="spin" /> : <Server />}
+                {opening ? <History aria-hidden /> : <Server />}
                 <b>
                   {opening
-                    ? '正在连接…'
+                    ? '正在恢复对话…'
                     : binding
                       ? '设备已离线'
                       : auth
@@ -427,10 +428,10 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
                           ? '连接失败'
                           : '连接已断开'}
                 </b>
-                <span>{m.servers.name(slot)}</span>
+                {!opening && <span>{m.servers.name(slot)}</span>}
                 {!opening && (
                   <>
-                    {issue && !auth && <small className="quiet">{issue}</small>}
+                    {issue && !auth && <InlineError message={issue} />}
                     <button
                       className="secondary"
                       onClick={() => void m.servers.connect(slot).catch(() => {})}

@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { UpdateLine, useUpdateLock } from './AppUpdate'
 import { flushDrafts } from './drafts'
 import { invoke } from '@tauri-apps/api/core'
@@ -19,7 +20,12 @@ export function PersonalSettings({ m, openKeys }: { m: Model; openKeys: () => vo
       .filter((x) => !x.c.direct && x.c.profile.instructions.trim())
       .map((x) => [x.c.profile.instructions, m.servers.name(x.id)]),
   )
-  if (!info) return <p className="quiet">{m.stations.error || '正在读取设置…'}</p>
+  if (!info)
+    return m.stations.error ? (
+      <InlineError message={m.stations.error} />
+    ) : (
+      <p className="quiet">正在读取设置…</p>
+    )
   const previous = info.instructions === null && legacy.size > 0
   const initial = info.instructions ?? (legacy.size === 1 ? [...legacy.keys()][0] : '')
   function edit(text: string) {
@@ -56,8 +62,8 @@ export function PersonalSettings({ m, openKeys }: { m: Model; openKeys: () => vo
         <h3 className="check-name">
           个人提示词
           <Explain label="个人提示词">
-            <b>新对话开始时提供一次</b>
-            <span>用于支持此功能的 Agent。已有对话保留原来的上下文，临时 SSH 终端不注入提示词。</span>
+            <b>适用范围</b>
+            <span>仅适用于支持提示词的 Agent，临时 SSH 终端除外。</span>
           </Explain>
         </h3>
         {!draft && (
@@ -70,11 +76,7 @@ export function PersonalSettings({ m, openKeys }: { m: Model; openKeys: () => vo
       {!draft ? (
         <button className="personal-preview" aria-label="个人提示词内容" onClick={() => edit(initial)}>
           {info.instructions || (
-            <span>
-              {previous
-                ? '当前沿用服务器原有提示词。点击设置一份通用提示词。'
-                : '例如，默认用中文回复，修改后运行测试。'}
-            </span>
+            <span>{previous ? '当前使用服务器提示词。' : '例如，默认用中文回复，修改后运行测试。'}</span>
           )}
         </button>
       ) : (
@@ -122,11 +124,7 @@ export function PersonalSettings({ m, openKeys }: { m: Model; openKeys: () => vo
               ))}
             </div>
           )}
-          {error && (
-            <div role="alert" className="danger">
-              {error}
-            </div>
-          )}
+          {error && <InlineError message={error} />}
           {info.modified !== draft.expected && (
             <div className="previous-prompts">
               其他设备已更新提示词
@@ -152,9 +150,7 @@ export function PersonalSettings({ m, openKeys }: { m: Model; openKeys: () => vo
         </form>
       )}
       <p className="quiet">
-        {info.instructions === null && previous
-          ? '设置通用提示词后，原有内容仍保留在各自的服务器上。'
-          : '用于新建的对话。修改后，已有对话不受影响。'}
+        {info.instructions === null && previous ? '各服务器仍保留原提示词。' : '仅对新对话生效。'}
       </p>
       <h3>通用</h3>
       <div className="remote-card">
@@ -265,13 +261,9 @@ function LocalAccount({ m }: { m: Model }) {
                 <PasswordField old={false} />
               </>
             ) : (
-              <p>退出将断开本机连接并返回登录页。</p>
+              <p>退出后将断开本机连接。</p>
             )}
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
+            {error && <InlineError message={error} />}
             <div className="connection-actions">
               <button type="button" disabled={busy} className="secondary" onClick={cancel}>
                 取消
@@ -384,11 +376,7 @@ function Uninstall({ device, trash }: { device: string; trash: string }) {
                 同时移除本机设置、草稿、插件和登录信息
               </label>
             )}
-            {error && (
-              <div className="form-failure" role="alert">
-                {error}
-              </div>
-            )}
+            {error && <InlineError className="form-failure" message={error} />}
             <div className="connection-actions">
               <button autoFocus type="button" disabled={busy} className="secondary" onClick={cancel}>
                 取消

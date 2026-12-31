@@ -47,23 +47,6 @@
 .thread-state button {
   color: var(--accent);
 }
-.pt-notice {
-  flex-wrap: wrap;
-  row-gap: 2px;
-  color: var(--sub);
-}
-.pt-notice span {
-  flex: 1 1 11em;
-  overflow-wrap: anywhere;
-}
-.pt-notice button {
-  min-height: 26px;
-  padding: 2px 7px;
-  border-radius: 7px;
-}
-.pt-notice button:hover {
-  background: var(--hover);
-}
 .thread-view pre {
   display: block;
   overflow: auto;
@@ -2453,57 +2436,6 @@
 }
 .pt-response:has([data-state='open']) .pt-message-actions {
   opacity: 1;
-}
-
-.pt-session-info {
-  flex: 1 0 100%;
-  max-width: 100%;
-  text-align: left;
-}
-.pt-session-info > button {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--sub);
-  margin-inline-start: -6px;
-  font-size: 12px;
-}
-.pt-empty-error .pt-session-info {
-  flex: none;
-  text-align: center;
-}
-.pt-session-detail {
-  position: relative;
-  margin: 4px 0 6px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--hover);
-  text-align: left;
-  font-size: 12px;
-}
-.pt-session-detail dl {
-  margin: 0;
-}
-.pt-session-detail dl > div {
-  display: grid;
-  grid-template-columns: 5.4em minmax(0, 1fr);
-  gap: 6px;
-}
-.pt-session-detail dd {
-  margin: 0;
-  color: var(--fg);
-  overflow-wrap: anywhere;
-}
-.pt-session-detail dl > div:first-child {
-  padding-right: 26px;
-}
-.pt-session-detail button {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  display: grid;
-  place-items: center;
-  color: var(--muted);
 }
 
 .pt-render-error {

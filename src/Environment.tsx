@@ -1,3 +1,4 @@
+import { InlineError, ErrorDetails } from './Feedback'
 import { Components, RuntimeDirectory, selectedDirectory } from './RuntimeDirectory'
 import { onHost, agentTitle } from './agents'
 import { cleanFailure } from './InstallFeedback'
@@ -195,11 +196,7 @@ export function Environment({ m, onReady }: { m: Model; onReady: () => void }) {
                 </SettingLine>
               ))}
               {m.c.target.launcher && <SettingLine name="启动器">{m.c.target.launcher}</SettingLine>}
-              {diagnosis && (
-                <p className="env-error" role="alert">
-                  {cleanFailure(diagnosis)}
-                </p>
-              )}
+              {diagnosis && <InlineError className="env-error" message={cleanFailure(diagnosis)} />}
             </>
           )
         }
@@ -258,9 +255,7 @@ export function Environment({ m, onReady }: { m: Model; onReady: () => void }) {
         ) : null}
       </RuntimePanel>
       {!expandable && diagnosis && !busy && !issue && (
-        <p className="env-error" role="alert">
-          {cleanFailure(diagnosis)}
-        </p>
+        <InlineError className="env-error" message={cleanFailure(diagnosis)} />
       )}
       {expandable && (
         <RuntimeDirectory
@@ -286,17 +281,15 @@ export function Environment({ m, onReady }: { m: Model; onReady: () => void }) {
             />
           )}
           {issue ? (
-            <div className="env-error" role="alert">
-              {issue}
-            </div>
+            <InlineError
+              className="env-error"
+              message={issue}
+              details={detail && <ErrorDetails message={detail} />}
+            />
           ) : (
-            <p>
-              {manual
-                ? 'tmux 由服务器系统包管理器安装。'
-                : possible
-                  ? '仅在上方目录安装缺少的依赖。'
-                  : '请先在服务器安装 tmux。'}
-            </p>
+            (manual || !possible) && (
+              <p>{manual ? 'tmux 由服务器系统包管理器安装。' : '请先在服务器安装 tmux。'}</p>
+            )
           )}
           {manual && (
             <Disclosure key={issue ? 'issue' : 'plan'} title="安装命令" defaultOpen={!!issue}>
@@ -317,11 +310,6 @@ export function Environment({ m, onReady }: { m: Model; onReady: () => void }) {
                   {copied ? <Check /> : <Copy />}
                 </button>
               </div>
-            </Disclosure>
-          )}
-          {detail && (
-            <Disclosure title="错误详情">
-              <code>{detail}</code>
             </Disclosure>
           )}
         </div>

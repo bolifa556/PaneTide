@@ -157,6 +157,7 @@ pub struct Connection {
 }
 #[derive(Clone)]
 pub struct Auth {
+    initial_quotas: std::collections::HashMap<Uuid, Value>,
     pub(crate) sync_stamp: Option<(u64, std::collections::HashMap<Uuid, String>)>,
     pub peer_key: zeroize::Zeroizing<[u8; 32]>,
     pub conn: Connection,
@@ -165,6 +166,8 @@ pub struct Auth {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Remote {
+    #[serde(default)]
+    host_quotas: std::collections::HashMap<String, Value>,
     #[serde(default)]
     host_agents: Vec<Publication>,
     #[serde(default)]
@@ -214,6 +217,8 @@ struct Candidate {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Probe {
+    #[serde(default, skip_serializing)]
+    quota_snapshot: std::collections::HashMap<String, Value>,
     #[serde(default)]
     public_agents: Vec<Publication>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,7 +314,11 @@ fn probe_programs(
             "root":if native!=options.native {"auto"}else{&options.root}});
         let command = t.inside(&format!(
             "python3 -I -c {}",
-            quote(agent_script!("publications.py", "probe.py"))
+            quote(agent_script!(
+                "publications.py",
+                "quota_cache.py",
+                "probe.py"
+            ))
         ));
         let output = t.run(&command, body.to_string().into_bytes())?;
         let mut result: Probe = serde_json::from_str(output.lines().last().unwrap_or_default())
@@ -329,6 +338,7 @@ fn probe_programs(
     let mut probe = match read(t, options.native) {
         Ok(result) => result,
         Err(error) if listing => Probe {
+            quota_snapshot: Default::default(),
             public_agents: vec![],
             runtime_error: Some(error),
             runtime_home: "~".into(),
@@ -380,18 +390,29 @@ pub fn device_id(dir: &Path) -> Result<Uuid, String> {
 }
 pub fn local_name() -> String {
     #[cfg(target_os = "macos")]
-    if let Ok(out) = std::process::Command::new("/usr/sbin/scutil")
-        .args(["--get", "ComputerName"])
-        .output()
     {
-        if out.status.success() {
-            return String::from_utf8_lossy(&out.stdout)
-                .trim()
-                .chars()
-                .take(60)
-                .collect();
-        }
+        static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        NAME
+            .get_or_init(|| {
+                extern "C" {
+                    fn panetide_computer_name(dst: *mut u8, len: usize) -> bool;
+                }
+                let mut name = [0u8; 512];
+                // The function copies a UTF-8 string into this live, bounded buffer.
+                if unsafe { panetide_computer_name(name.as_mut_ptr(), name.len()) } {
+                    String::from_utf8_lossy(&name)
+                        .trim_end_matches('\0')
+                        .trim()
+                        .chars()
+                        .take(60)
+                        .collect()
+                } else {
+                    "macOS".into()
+                }
+            })
+            .clone()
     }
+    #[cfg(not(target_os = "macos"))]
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| std::env::consts::OS.to_string())
@@ -453,7 +474,7 @@ fn data_cmd(target: &Target, mut request: Value) -> Result<String, String> {
     request["index"] = true.into();
     request["compressed"] = true.into();
     let io = if request["discover"] == true {
-        agent_script!("publications.py", "profile_io.py")
+        agent_script!("publications.py", "quota_cache.py", "profile_io.py")
     } else {
         include_str!("profile_io.py")
     };
@@ -892,7 +913,32 @@ fn activate_inner(
     if !recovered {
         fs::write(dir.join("last.json"), last.to_string()).map_err(|e| e.to_string())?;
     }
+    // Match full registrations in the correct runtime only after the profile
+    // write succeeds. The UI receives UUIDs, never cache paths or raw records.
+    let mut host_quotas = remote.host_quotas;
+    let mut initial_quotas = std::collections::HashMap::new();
+    for (id, agent_kind, path) in profile.programs() {
+        if unavailable.contains(&id) || (signed_out && id == instance) {
+            continue;
+        }
+        let native = profile.on_host(id);
+        let cached = if native == options.native {
+            &mut env.quota_snapshot
+        } else if native {
+            &mut host_quotas
+        } else {
+            continue;
+        };
+        let key = format!("{}:{path}", format!("{agent_kind:?}").to_ascii_lowercase());
+        if let Some(data) = cached.remove(&key) {
+            let value = crate::quota::display(data);
+            if value["meters"].is_array() {
+                initial_quotas.insert(id, value);
+            }
+        }
+    }
     Ok(Auth {
+        initial_quotas,
         sync_stamp: None,
         peer_key,
         storage,
@@ -1057,6 +1103,7 @@ impl Auth {
             }],
         };
         Self {
+            initial_quotas: Default::default(),
             sync_stamp: None,
             peer_key: Default::default(),
             storage: target.clone(),
@@ -1083,6 +1130,14 @@ impl Auth {
     }
 }
 impl Auth {
+    pub fn connection_reply(&mut self) -> Value {
+        let mut reply = json!(self.visible());
+        if !self.initial_quotas.is_empty() {
+            reply["quotaSnapshot"] = json!(std::mem::take(&mut self.initial_quotas));
+        }
+        reply
+    }
+
     pub fn visible(&self) -> Connection {
         let mut c = self.conn.clone();
         self.conn.limit_chats(&mut c.profile);

@@ -1,3 +1,4 @@
+import { FieldError } from '../Feedback'
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { ContextMenu, Dialog, DropdownMenu } from 'radix-ui'
 import { Copy, GitFork, LoaderCircle, MoreHorizontal, Paperclip, Pencil, Quote } from 'lucide-react'
@@ -123,9 +124,10 @@ function InlineEditor({ item, draft }: { item: Entry; draft: Revision }) {
         }}
       />
       {(issue || unsupported || draft.error) && (
-        <div className="pt-edit-fault" role="alert">
-          {issue || (unsupported ? '当前模型不支持图片，请移除图片或切换模型' : draft.error)}
-        </div>
+        <FieldError
+          className="pt-edit-fault"
+          message={issue || (unsupported ? '当前模型不支持图片，请移除图片或切换模型' : draft.error)}
+        />
       )}
       <div className="pt-revision-buttons">
         {(actions.files || actions.images) && (

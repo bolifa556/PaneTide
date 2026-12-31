@@ -254,6 +254,7 @@ fn check_desktop(root: &Path, id: &str) -> Result<Vec<Uuid>, String> {
                     | "installed-signing.sha256"
                     | "device-id"
                     | "accounts.json"
+                    | "window.json"
                     | "network-source"
                     | "last.json"
                     | "index.db"

@@ -69,6 +69,7 @@ fn main() {
         println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
         println!("cargo:rerun-if-changed=src/window.m");
         println!("cargo:rerun-if-changed=src/notifications.m");
+        println!("cargo:rustc-link-lib=framework=SystemConfiguration");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
         for name in ["desktop.m", "desktop_capture.h", "desktop_front.h"] {
             println!("cargo:rerun-if-changed=src/{name}");

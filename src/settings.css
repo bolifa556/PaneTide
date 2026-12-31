@@ -1124,10 +1124,10 @@
 .key-list kbd {
   color: var(--sub);
 }
-.offline-pane > .quiet {
-  max-width: 85%;
-  text-align: center;
-  overflow-wrap: anywhere;
+.offline-pane > .feedback {
+  max-width: min(85%, 400px);
+  max-height: 35%;
+  overflow: auto;
 }
 .offline-pane > svg {
   width: 24px;
@@ -1166,6 +1166,13 @@
 }
 .host-fields > * + * {
   border-top: 1px solid var(--line);
+}
+.host-fields :is(label, .login-group):has(.field-feedback) {
+  padding-block: 12px;
+  row-gap: 6px;
+}
+.host-fields .field-feedback {
+  grid-column: 2;
 }
 .host-fields .field {
   height: 36px;

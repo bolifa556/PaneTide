@@ -5,12 +5,11 @@ import { CatalogContext, useModelImages } from '../catalog'
 import { AgentDirectory } from './Agents'
 import type { ComposePage } from '../newChat'
 import { useCompose } from '../ComposePane'
-import { Connecting } from '../Connecting'
 import { useThreadFind } from './Find'
 import { MessageNavigation } from './MessageNavigation'
 import { WorkStatus, PersistentStatus } from './WorkStatus'
 import { ChatAgent, WorkspaceOffline, executionLocation } from '../ChatAgent'
-import { cleanFailure } from '../InstallFeedback'
+import { InlineError } from '../Feedback'
 import { ChatView, Folds } from './viewState'
 import { useReading } from './reading'
 import { useMemo, useContext, useEffect, useReducer, useLayoutEffect, useRef } from 'react'
@@ -348,13 +347,34 @@ export function RoomView({
   const opening = offline && model.servers.loading.includes(slot)
   const issue = offline && model.servers.errors[slot]
   const auth = issue && issue.includes('需要验证')
-  const reason = opening ? '正在连接设备…' : auth ? '需要验证身份' : issue || r.notice
+  const resuming =
+    !page &&
+    !preview &&
+    !waitingTerminal &&
+    !locked &&
+    !inlineError &&
+    (opening || r.phase === 'opening') &&
+    transport < 4 &&
+    (!r.modelWait || r.modelWait === 'loading')
+  const reason = resuming ? '' : auth ? '需要验证身份' : issue || r.notice
+  const inTranscript = inlineError || (!empty && r.phase === 'closed' && !!r.issue)
   const notice = reason && !locked && (
-    <div className={'thread-state pt-notice' + (empty ? ' pt-empty-error' : '')} role="status">
-      <span>
-        {r.previewOnly && r.phase === 'closed' ? '本机近期记录 · ' : ''}
-        {cleanFailure(reason)}
-      </span>
+    <InlineError
+      message={reason}
+      quiet={reason === '已关闭连接' || !!auth}
+      className={'thread-state pt-notice' + (empty ? ' pt-empty-error' : '')}
+      details={
+        r.issue &&
+        r.phase === 'closed' && (
+          <SessionDetails
+            issue={r.issue}
+            agent={agent}
+            device={execution?.host || ''}
+            reason={r.notice}
+          />
+        )
+      }
+    >
       {r.needsSetup && (
         <button
           onClick={() => {
@@ -368,16 +388,15 @@ export function RoomView({
         </button>
       )}
       {r.phase === 'closed' && !opening && (
-        <button onClick={retry}>{auth ? '继续连接' : issue ? '重试' : '重新连接'}</button>
+        <button onClick={retry}>
+          {auth ? '继续连接' : issue || r.issue?.code === 81 ? '重试' : '重新连接'}
+        </button>
       )}
       {issue && !opening && !auth && (
         <button onClick={() => model.showDevice({ kind: 'server', id: slot })}>查看详情</button>
       )}
       {inlineError && compose?.editor.canSend && <button onClick={() => compose.send()}>重试</button>}
-      {r.issue && r.phase === 'closed' && (
-        <SessionDetails issue={r.issue} agent={agent} device={execution?.host || ''} reason={r.notice} />
-      )}
-    </div>
+    </InlineError>
   )
   return (
     <div className={side ? 'thread-companion' : 'thread-main'} data-room={r.key}>
@@ -456,7 +475,7 @@ export function RoomView({
                       </RevisionContext.Provider>
                     </AgentDirectory.Provider>
                   </Folds.Provider>
-                  {inlineError && notice}
+                  {inTranscript && notice}
                   {waitingTerminal ? (
                     <PendingMessage item={r} />
                   ) : launch && !r.sending && !entries.length ? (
@@ -479,6 +498,7 @@ export function RoomView({
                     room={r}
                     agent={agent}
                     starting={launching || waitingTerminal}
+                    resuming={resuming}
                     transport={transport}
                     device={execution?.host || ''}
                     retry={retry}
@@ -491,9 +511,6 @@ export function RoomView({
           <div className="pt-response-space" aria-hidden />
         </div>
         {!inlineError && compose?.greeting}
-        {!r.modelWait && !transport && !page && !preview && r.phase === 'opening' && !entries.length && (
-          <Connecting text={'正在连接 ' + agent} />
-        )}
         {empty && notice}
       </div>
       <SelectionTools log={log} quote={quote} />
@@ -562,18 +579,18 @@ export function RoomView({
             )}
           </div>
         )}
-        {external && !locked && (
+        {external && !locked && !resuming && (
           <div className="thread-state" role="status">
             {external}
           </div>
         )}
-        {!empty && !inlineError && notice}
+        {!empty && !inTranscript && notice}
         {locked && r.phase !== 'opening' ? (
           <section className="pt-lock" role="status">
             <LockKeyhole size={17} />
             <div>
               <strong>已在另一个应用中打开</strong>
-              <p>请先在那边关闭会话，才能在这里继续。</p>
+              <p>请先在另一个应用中关闭此对话。</p>
             </div>
             <footer>
               <button onClick={retry}>重试</button>

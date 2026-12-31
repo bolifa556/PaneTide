@@ -41,6 +41,18 @@ fn write(dir: &Path, program: &Path, icon: &Path) -> io::Result<Entry> {
     Ok(Entry { path, contents })
 }
 pub fn register() {
+    // On desktops without a DRM render node, setting up DMA-BUF only causes
+    // an EGL fallback and a blank first frame. Leave hardware and user
+    // overrides alone. Set this before GTK starts any worker threads.
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+        && !std::fs::read_dir("/dev/dri").is_ok_and(|nodes| {
+            nodes
+                .flatten()
+                .any(|e| e.file_name().as_encoded_bytes().starts_with(b"renderD"))
+        })
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     let Some(dir) = dirs::data_dir() else { return };
     let root = super::root();
     if let Ok(entry) = write(

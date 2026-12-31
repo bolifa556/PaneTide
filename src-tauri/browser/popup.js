@@ -28,13 +28,13 @@ async function update(type = 'status') {
   q('status').textContent = state.connected ? '已连接' : state.connecting ? '连接中' : '未连接'
   q('status').dataset.connected = String(state.connected)
   q('note').textContent = state.paused
-    ? '请先在网页中完成验证，继续后重新读取页面。'
+    ? '请在网页完成验证，再点「已处理，继续」。'
     : state.shared
-      ? '这个标签页已共享，随时可以停止。'
+      ? '当前标签页已共享。'
       : !state.connected
         ? '在本机打开 PaneTide 并安装浏览器控制。'
         : site
-          ? '共享后，Codex 可读取、浏览和填写此网页。'
+          ? '共享后，Agent 可读取、浏览和填写此网页。'
           : '请切换到要共享的 HTTPS 网页。'
   q('main').textContent = !state.connected
     ? '连接 PaneTide'

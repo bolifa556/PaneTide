@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { parentPath } from './devicePath'
 import { Channel } from '@tauri-apps/api/core'
 import { preferences } from './desktopStore'
@@ -71,16 +72,16 @@ function Action({
         {link ? <AppWindow /> : installed ? <LogIn /> : <Download />}
         {text}
       </button>
-      <Explain label={name + ' ' + text}>
-        <b>{link ? '使用已安装的应用' : text}</b>
-        <span>
-          {link
-            ? '选择 Agent 应用或其所在文件夹，沿用其登录信息。'
-            : installed
-              ? '登录已安装的 Agent，即可开始使用。'
-              : '选择安装位置，下载完成后登录 Agent。'}
-        </span>
-      </Explain>
+      {(link || !installed) && (
+        <Explain label={name + ' ' + text}>
+          {link && <b>使用已安装的应用</b>}
+          <span>
+            {link
+              ? '选择 Agent 应用或其所在文件夹，沿用其登录信息。'
+              : '选择安装位置，下载后登录 Agent。'}
+          </span>
+        </Explain>
+      )}
     </span>
   )
 }
@@ -116,7 +117,7 @@ function InstallMenu({
           type="button"
           disabled={disabled}
           className="remote-action danger"
-          title={job.error}
+          title={cleanFailure(job.error)}
           onClick={() => void prepare(kind)}
         >
           安装失败 ›
@@ -278,8 +279,7 @@ export function AgentCatalog(props: Props) {
             )}
           </div>
           {error && failed?.kind === k && (
-            <p role="alert" className="catalog-error">
-              {error}
+            <InlineError className="catalog-error" message={error}>
               {environmentName(failed.destination.runtime) && (
                 <button
                   className="remote-action"
@@ -294,7 +294,7 @@ export function AgentCatalog(props: Props) {
                   切换到{environmentName(failed.destination.runtime, !failed.destination.native)}
                 </button>
               )}
-            </p>
+            </InlineError>
           )}
         </Fragment>
       ))}
@@ -345,6 +345,7 @@ function Install({
   const current = useRef(false)
   const name = agentNames[kind]
   const Login = kind === 'codex' ? CodexSignIn : SignIn
+  const backgroundFailure = name + ' 安装失败，可在「添加 Agent」查看详情'
   const input = useRef<HTMLInputElement>(null)
   function request<T>(action: string, p?: Partial<Plan>, secret?: string) {
     const channel = new Channel<DownloadProgress>()
@@ -399,6 +400,7 @@ function Install({
   }
   useEffect(() => {
     current.current = true
+    if (job?.error && m.toast === backgroundFailure) m.setToast('')
     const saved = preferences.getItem(jobKey)
     void inspect(initial || job?.paths || (saved ? { directory: saved } : undefined), true)
     return () => {
@@ -467,7 +469,7 @@ function Install({
         progress: lastStep.current,
         paths: { directory: plan.directory, environment: plan.environment },
       })
-      if (!current.current) m.setToast(name + ' 安装失败，可在「添加 Agent」查看详情')
+      if (!current.current) m.setToast(backgroundFailure)
       handle(e)
     }
   }

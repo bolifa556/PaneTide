@@ -1,4 +1,13 @@
 #import <WebKit/WebKit.h>
+#import <SystemConfiguration/SystemConfiguration.h>
+
+bool panetide_computer_name(unsigned char *dst, size_t length) {
+    CFStringRef name = SCDynamicStoreCopyComputerName(NULL, NULL);
+    if (!name) return false;
+    bool ok = CFStringGetCString(name, (char *)dst, length, kCFStringEncodingUTF8);
+    CFRelease(name);
+    return ok;
+}
 #import <objc/runtime.h>
 #include <unistd.h>
 
@@ -64,6 +73,8 @@ static NSApplicationTerminateReply beforeQuit(id delegate, SEL cmd, NSApplicatio
     void (^finish)(BOOL) = ^(BOOL ready) {
         if (answered) return;
         answered = YES;
+        if (ready) [view.window orderOut:nil];
+        else [view.window makeKeyAndOrderFront:nil];
         [app replyToApplicationShouldTerminate:ready];
     };
     [view callAsyncJavaScript:@"return (await window.panetideFlush?.()) === false ? -1 : (window.panetideJobs || 0)"

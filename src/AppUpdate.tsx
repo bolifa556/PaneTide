@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { useEffect, useSyncExternalStore } from 'react'
 import { Dialog } from 'radix-ui'
 import { invoke } from '@tauri-apps/api/core'
@@ -28,6 +29,7 @@ type Status = {
   open?: boolean
   received?: number
   confirm?: boolean
+  displayReady?: boolean
 }
 let state: Status = { phase: 'idle' }
 const subscribers = new Set<() => void>()
@@ -57,7 +59,11 @@ async function check() {
   notify({ phase: 'checking' })
   try {
     const offer = await invoke<Offer | null>('update_check')
-    notify(offer ? { phase: 'offer', open: true, offer } : { phase: 'current' })
+    const displayReady =
+      !offer &&
+      document.documentElement.dataset.platform === 'windows' &&
+      (await invoke<boolean>('check_component'))
+    notify(offer ? { phase: 'offer', open: true, offer } : { phase: 'current', displayReady })
   } catch (e) {
     notify({ phase: 'failed', error: message(e) })
   }
@@ -129,7 +135,7 @@ function cancel() {
 const labels: Record<Phase, string> = {
   idle: '检查更新',
   checking: '正在检查',
-  current: '最新版',
+  current: '已是最新版',
   offer: '查看更新',
   downloading: '正在下载',
   verifying: '正在验证',
@@ -146,17 +152,15 @@ export function UpdateLine({ disabled }: { disabled: boolean }) {
   const s = useSyncExternalStore(subscribe, snapshot)
   const { phase } = s
   const note =
-    phase === 'current'
-      ? '当前已经是最新版本'
+    phase === 'current' && s.displayReady
+      ? '显示组件已更新，下次启动生效'
       : phase === 'failed'
         ? s.error
-        : phase === 'ready'
-          ? '更新已准备就绪'
-          : phase === 'offer'
-            ? '可更新至 ' + s.offer!.version
-            : phase === 'downloading'
-              ? format(s.received || 0) + ' / ' + format(s.offer!.size)
-              : ''
+        : phase === 'offer'
+          ? '可更新至 ' + s.offer!.version
+          : phase === 'downloading'
+            ? format(s.received || 0) + ' / ' + format(s.offer!.size)
+            : ''
   return (
     <div className="setting-line app-version">
       <div>
@@ -173,7 +177,8 @@ export function UpdateLine({ disabled }: { disabled: boolean }) {
           disabled={disabled || phase === 'checking' || phase === 'installing'}
           data-current={phase === 'current' || undefined}
           onClick={check}
-          aria-label={phase === 'current' ? '再次检查更新' : undefined}
+          aria-label={phase === 'current' ? '已是最新版，再次检查更新' : undefined}
+          title={phase === 'current' ? '再次检查更新' : undefined}
         >
           {wait(phase) ? (
             <LoaderCircle size={14} className="spin" />
@@ -182,14 +187,19 @@ export function UpdateLine({ disabled }: { disabled: boolean }) {
           ) : phase === 'failed' ? (
             <RefreshCw size={14} />
           ) : null}
-          {labels[phase]}
+          <span role="status">{labels[phase]}</span>
           {phase === 'downloading' ? ' ' + percent(s) : ''}
         </button>
       </div>
-      {note && (
-        <small role="status" className="app-version-note" data-error={phase === 'failed' || undefined}>
-          {note}
-        </small>
+      {phase === 'failed' && !s.open ? (
+        <InlineError className="app-version-note" message={note} />
+      ) : (
+        note &&
+        phase !== 'failed' && (
+          <small role="status" className="app-version-note">
+            {note}
+          </small>
+        )
       )}
     </div>
   )
@@ -295,7 +305,7 @@ export function AppUpdate({ model }: { model: Model }) {
               {s.confirm || jobs
                 ? (jobs ? '还有 ' + jobs + ' 个对话正在工作或等待确认。' : '仍有任务正在运行。') +
                   '立即重启将中断任务。'
-                : '重启后使用新版本，草稿和设置会保留。'}
+                : '重启后保留草稿和设置。'}
             </p>
           ) : (
             <div className="app-release">
@@ -322,11 +332,7 @@ export function AppUpdate({ model }: { model: Model }) {
               </button>
             </div>
           )}
-          {s.error && (
-            <p className="app-update-error" role="alert">
-              {s.error}
-            </p>
-          )}
+          {s.error && <InlineError className="app-update-error" message={s.error} />}
           {!installing && (
             <div className="connection-actions">
               {busy ? (

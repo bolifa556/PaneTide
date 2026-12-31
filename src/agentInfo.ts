@@ -66,6 +66,23 @@ export class AgentInfo<T> {
     this.rows.set(id, { choice, value, until: now + freshness, observed: now })
     this.changed()
   }
+  // Seed the first online frame from the server without restarting its TTL.
+  // A reconnect can race with a fresher live turn or an in-flight refresh.
+  prime(id: string, choice: string, snapshot: T) {
+    const now = Date.now()
+    const age = this.age?.(snapshot) ?? 0
+    const prior = this.rows.get(id)
+    if (prior?.pending || (prior?.observed ?? 0) >= now - age) return
+    const value = this.merge ? this.merge(snapshot, now, prior?.value, prior?.observed) : snapshot
+    this.rows.set(id, {
+      choice,
+      value,
+      observed: this.sampled?.(value) ?? now - age,
+      until: now + Math.max(0, freshness - age),
+      stale: age >= freshness,
+    })
+    this.changed()
+  }
   private changed() {
     this.version++
     for (const notify of this.listeners) notify()
@@ -180,7 +197,7 @@ export function mergeMeters(groups: Meter[][]) {
   return Array.from(byWindow.values())
 }
 
-const ageOf = (q: Quota) => Math.min(freshness, Math.max(0, q.ageMs || 0))
+const ageOf = (q: Quota) => Math.max(0, q.ageMs || 0)
 function observedAt(q: Quota) {
   const times = quotaMeters(q).map((m) => m.observed || 0)
   return Math.max(0, ...times) || undefined

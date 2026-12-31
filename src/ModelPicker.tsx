@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import {
   useContext,
   useMemo,
@@ -375,8 +376,7 @@ export function ModelSurface({
                       读取可用模型…
                     </div>
                   ) : (
-                    <div className="model-error">
-                      <span>{error || '无法获取模型列表'}</span>
+                    <InlineError className="model-error" message={error || '无法获取模型列表'}>
                       {(native || retry) && (
                         <button
                           type="button"
@@ -388,7 +388,7 @@ export function ModelSurface({
                           {native ? '打开原生菜单' : '重新读取'}
                         </button>
                       )}
-                    </div>
+                    </InlineError>
                   )
                 ) : view === 'list' || view === 'speed' ? (
                   <div

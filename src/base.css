@@ -112,12 +112,26 @@ svg {
 .code {
   font-family: var(--mono);
 }
-.splash {
+.launch-error {
   height: 100%;
   display: grid;
   place-content: center;
-  justify-items: center;
-  gap: 24px;
+}
+.launch-error section {
+  display: grid;
+  gap: 16px;
+  width: min(390px, 86vw);
+  padding: 24px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.launch-error h1 {
+  font-size: 17px;
+  font-weight: 600;
+}
+.launch-error .primary {
+  justify-self: end;
 }
 .icon {
   width: 28px;
@@ -247,7 +261,7 @@ svg {
 :root[data-surface='image'] :is(.workspace-backdrop, .theme-preview)::before {
   background-image: var(--local-wall, none);
 }
-.surface :is(.splash, .login-page) {
+.surface :is(.launch-error, .login-page) {
   background: var(--view-alpha);
 }
 .wordmark {
@@ -266,9 +280,6 @@ svg {
 .intro .brand-mark {
   width: 42px;
   margin: auto;
-}
-.splash .brand-mark {
-  width: 52px;
 }
 .brand-home::before,
 .brand-mark {

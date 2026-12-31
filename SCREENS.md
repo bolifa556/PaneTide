@@ -1,6 +1,28 @@
 # PaneTide 工作台
 
-[首页](README.md) · [设备与连接](CONNECTION.md) · [本版验收记录](docs/0.37/CHECKS.md)
+[首页](README.md) · [设备与连接](CONNECTION.md) · [本版验收记录](docs/0.38/CHECKS.md)
+
+## 0.38.0 启动与提示
+
+| Windows 和 Ubuntu · 默认 | 鼠标悬停 |
+| --- | --- |
+| ![窗口按钮](docs/0.38/review/window-idle.png) | ![悬停在窗口按钮上](docs/0.38/review/window-hover.png) |
+
+Mac 沿用系统窗口按钮。三个平台都在[分屏](docs/0.38/review/header-split.png)时显示移出面板的叉号，[只有一个面板](docs/0.38/review/header-single.png)时隐藏。
+
+[恢复对话](docs/0.38/review/restore-empty.png) · [网络中断时保留输入](docs/0.38/review/transport-details.png) · [安装插件失败](docs/0.38/review/plugin-install-error.png) · [Ubuntu 重新打开工作台](docs/0.38/review/ubuntu-restored.png)
+
+以下是同一组 WinForms 控件的界面测试截图。在已有可用 WebView2 的 Windows 设备上，通常不会看到安装窗口。
+
+| 缺少显示组件 | 安装过程 |
+| --- | --- |
+| [![选择 WebView2 安装位置](docs/0.38/review/setup-light.png)](docs/0.38/review/setup-light.png) | [![查看下载进度](docs/0.38/review/setup-progress.png)](docs/0.38/review/setup-progress.png) |
+
+| 浅色 · 展开错误详情 | 深色 · 展开错误详情 |
+| --- | --- |
+| ![浅色](docs/0.38/review/details-light.png) | ![深色](docs/0.38/review/details-dark.png) |
+
+[晨雾](docs/0.38/review/details-mist.png) · [星云](docs/0.38/review/details-nebula.png) · [潮汐](docs/0.38/review/details-ocean.png)
 
 ## 0.37.0 桌面实测
 

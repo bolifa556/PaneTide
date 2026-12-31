@@ -50,7 +50,7 @@ function sources(m: Model) {
       const choice = serverChoice(slot, p.instance)
       if ((m.agentLogins[choice] ?? !p.signedOut) === false) continue
       out.push({
-        id: quotaId(m.profile.account, choice, p.path),
+        id: quotaId(m.servers.quotaOwner, choice, p.path),
         choice,
         device: m.servers.name(slot),
         kind: p.kind,
@@ -77,7 +77,7 @@ function sources(m: Model) {
       const choice = deviceChoice(d.id, p.key)
       if (m.agentLogins[choice] === false) continue
       out.push({
-        id: quotaId(m.profile.account, choice, p.path),
+        id: quotaId(m.servers.quotaOwner, choice, p.path),
         choice,
         device: programLocation(d.name, p),
         kind: p.kind,
@@ -246,7 +246,7 @@ function previous(key: string): string[] {
 }
 export function QuotaRail({ m }: { m: Model }) {
   const items = sources(m)
-  const key = 'panetide.quota-order.' + m.profile.account
+  const key = 'panetide.quota-order.' + (m.stations.snapshot?.username || m.profile.account)
   const used = items.map((a) => a.choice)
   const deps = JSON.stringify(items.map((a) => [a.id, a.route, a.restoring]))
   const inventory = JSON.stringify([

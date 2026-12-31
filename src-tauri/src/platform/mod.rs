@@ -5,6 +5,8 @@ pub mod alerts;
 pub mod bundle;
 #[cfg(not(target_os = "macos"))]
 pub mod desktop;
+#[cfg(any(windows, test))]
+mod display;
 #[cfg(windows)]
 pub mod dpapi;
 #[cfg(target_os = "linux")]

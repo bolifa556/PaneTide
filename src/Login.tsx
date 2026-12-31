@@ -1,3 +1,4 @@
+import { FieldError, InlineError, ErrorDetails } from './Feedback'
 import { environmentName } from './agents'
 import { Arrow, Reveal } from './Disclosure'
 import { RuntimeSetup, type Report } from './RuntimeSetup'
@@ -7,15 +8,7 @@ import { onServer } from './routes'
 import { directApi } from './direct'
 import { smoothList, motionEnabled } from './wheel'
 import { useState, useEffect, useLayoutEffect, type FormEvent } from 'react'
-import {
-  RefreshCw,
-  ArrowRight,
-  Check,
-  CircleAlert,
-  FolderOpen,
-  LoaderCircle,
-  Monitor,
-} from 'lucide-react'
+import { RefreshCw, ArrowRight, Check, FolderOpen, LoaderCircle, Monitor } from 'lucide-react'
 import { HostForm } from './HostForm'
 import type { Bootstrap, Connection, Host, Target, Agent, Probe, Scan } from './types'
 import { loginApi } from './api'
@@ -308,14 +301,17 @@ function AgentPicker({
         </div>
         <fieldset disabled={busy || loading}>
           {probe?.runtimeError && !host && (
-            <div className="runtime-unavailable" role="alert">
-              <span title={probe.runtimeError}>{environmentName(probe.runtime)} 暂不可用</span>
+            <InlineError
+              className="runtime-unavailable"
+              message={environmentName(probe.runtime) + ' 暂不可用'}
+              details={<ErrorDetails message={probe.runtimeError} />}
+            >
               {manual && (
                 <button type="button" className="remote-action" onClick={() => setHostLocation(true)}>
                   切换到服务器
                 </button>
               )}
-            </div>
+            </InlineError>
           )}
           {manual && !direct && (
             <AgentCatalog
@@ -365,7 +361,7 @@ function AgentPicker({
                   }}
                 />
               </div>
-              <p className="scan-note">填写可执行程序的绝对路径。</p>
+              <p className="scan-note">请输入可执行文件的绝对路径。</p>
             </>
           )}
           {loading ? (
@@ -466,12 +462,7 @@ function AgentPicker({
               </label>
             </Reveal>
           </div>
-          {error && (
-            <p role="alert" className="error">
-              <CircleAlert />
-              {error}
-            </p>
-          )}
+          {error && <FieldError message={error} />}
           {(!manual || direct) && (
             <button type="submit" className="submit">
               {busy

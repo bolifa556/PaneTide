@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check, Copy, Link2, LoaderCircle, Plus, X } from 'lucide-react'
@@ -167,11 +168,7 @@ export function Pairing({ m }: { m: Model }) {
               </time>
             </div>
           )}
-          {(error || pairing?.notice) && (
-            <div role="alert" className="danger">
-              {error || pairing?.notice}
-            </div>
-          )}
+          {(error || pairing?.notice) && <InlineError message={error || pairing?.notice} />}
           {!stations.snapshot?.privateNetwork &&
             pairing &&
             remain > 0 &&

@@ -2785,7 +2785,7 @@ dependencies = [
 
 [[package]]
 name = "panetide"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -2814,9 +2814,11 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "tauri-runtime",
  "tokio",
  "uuid",
  "wait-timeout",
+ "webview2-com",
  "windows",
  "windows-sys 0.61.2",
  "winreg 0.10.1",

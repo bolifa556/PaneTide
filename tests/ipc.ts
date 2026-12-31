@@ -222,18 +222,43 @@ export async function mockIpc(page: Page) {
             if (w.appRestartError) throw w.appRestartError
             w.appRestart = args
             return
+          case 'window_ready':
+            w.revealed = document.querySelector('.app, .account-gate, .launch-error')?.className
+            return
+          case 'plugin:window|is_maximized':
+            return !!w.windowMaximized
+          case 'plugin:window|minimize':
+          case 'plugin:window|toggle_maximize':
+          case 'plugin:window|close':
+            ;(w.windowOps ??= []).push([cmd, args.label])
+            if (cmd.endsWith('toggle_maximize')) {
+              w.windowMaximized = !w.windowMaximized
+              window.dispatchEvent(new Event('resize'))
+            }
+            return
+          case 'check_component':
+            w.displayChecks = (w.displayChecks || 0) + 1
+            return w.displayChanged
+          case 'remember_theme':
+            return
           case 'local_status':
-            return { active: !w.locked, known: args.username === 'dev' }
+            if (w.entryFailure) throw w.entryFailure
+            return {
+              active: !w.locked,
+              known: args.username === 'dev',
+              platform: w.desktopPlatform || device.platform,
+            }
           case 'local_account':
             if (args.action === 'enter' && args.username === 'dev' && args.password !== 'panetidesmoke')
               throw '密码不正确'
             w.locked = false
             return
           case 'desktop_info':
+            if (w.desktopBarrier) await w.desktopBarrier
             return {
               deviceId: device.id,
               deviceName: device.name,
-              platform: device.platform,
+              platform: w.desktopPlatform || device.platform,
               last: null,
             }
           case 'available_agents':
@@ -1260,6 +1285,7 @@ export async function mockIpc(page: Page) {
             return w.deviceMeters?.[args.key] ?? {}
           case 'server_quota':
             w.quotaLookups = (w.quotaLookups || 0) + 1
+            if (w.quotaBarrier) await w.quotaBarrier
             return w.quotaData ?? { email: 'alex@example.com', remaining: 86 }
           case 'usage_local':
           case 'usage_remote':

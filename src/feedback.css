@@ -1,0 +1,237 @@
+.feedback {
+  --alert-color: color-mix(in srgb, var(--danger) 85%, var(--fg));
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+  line-height: 1.55;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.feedback > svg {
+  margin-top: 0.21em;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--alert-color);
+}
+.feedback[data-quiet] > svg {
+  color: var(--sub);
+}
+.feedback-body {
+  min-width: 0;
+  flex: 1;
+}
+.feedback-line {
+  display: flex;
+  align-items: baseline;
+  gap: 3px 9px;
+  flex-wrap: wrap;
+}
+.feedback .feedback-line > span {
+  color: inherit;
+  font-size: inherit;
+  min-width: 0;
+  flex: 1 1 auto;
+  white-space: normal;
+  overflow: visible;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.feedback .feedback-line > button {
+  min-height: 23px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border-radius: 6px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+.feedback .feedback-line > button:hover,
+.feedback .failure-details button:hover {
+  background: var(--hover);
+}
+.feedback.field-feedback {
+  color: var(--alert-color);
+  font-size: 12px;
+  gap: 6px;
+}
+.field:has(input[aria-invalid='true']),
+.host-fields .field:has(input[aria-invalid='true']) {
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--line));
+}
+.feedback.field-feedback > svg {
+  width: 14px;
+  height: 14px;
+}
+.feedback-more {
+  min-width: 0;
+  width: 100%;
+  text-align: start;
+}
+.feedback-more > button.fold-label {
+  color: var(--sub);
+  display: flex;
+  gap: 3px;
+  font-size: 12px;
+  min-height: 24px;
+  padding: 0;
+  margin: 2px 0 0 -3px;
+}
+.feedback-more > button.fold-label:hover {
+  color: var(--fg);
+}
+.feedback-more .failure-details {
+  position: relative;
+  text-align: start;
+  margin-top: 5px;
+  padding: 10px 34px 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  font:
+    12px/1.6 system-ui,
+    sans-serif;
+  color: var(--fg);
+  max-height: min(22vh, 175px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.feedback-more .failure-details code {
+  display: block;
+  padding: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: transparent;
+  font: 12px/1.55 var(--mono, monospace);
+  color: var(--sub);
+}
+.failure-details dl {
+  margin: 0;
+}
+.failure-details dl + code {
+  margin-top: 7px;
+}
+.failure-details dl > div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: 6px;
+}
+.failure-details dt {
+  color: var(--sub);
+}
+.failure-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.feedback-more .failure-details button {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border-radius: 6px;
+  min-width: 24px;
+  min-height: 24px;
+  font-size: 11px;
+  color: var(--sub);
+}
+.feedback.toast {
+  position: fixed;
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(440px, calc(100% - 32px));
+  width: max-content;
+  max-height: calc(100% - 60px);
+  overflow: auto;
+  z-index: 1000;
+  padding: 9px 10px 9px 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow:
+    0 3px 12px #0000000d,
+    0 10px 30px #00000014;
+  border-radius: 13px;
+}
+.feedback.toast .feedback-line {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.feedback.toast button.icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0;
+  color: var(--sub);
+}
+.feedback.form-failure {
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--danger) 5%, transparent);
+  border-radius: 10px;
+  max-height: min(31vh, 225px);
+  overflow: auto;
+}
+.feedback.install-issue {
+  margin: 12px 0;
+}
+.feedback.pt-notice {
+  align-items: flex-start;
+  font-size: 13px;
+  color: var(--sub);
+}
+.thread-foot > .feedback {
+  max-height: min(34vh, 220px);
+  overflow: auto;
+}
+.pt-reading .feedback.pt-empty-error {
+  max-height: 95%;
+  overflow: auto;
+  flex-direction: row;
+}
+.feedback.pt-notice .feedback-line > span {
+  flex: 0 1 auto;
+}
+.feedback.pt-notice .feedback-line {
+  align-items: center;
+}
+.feedback.pt-notice .feedback-line > button {
+  padding-inline: 0;
+  color: var(--link);
+}
+.feedback.pt-notice .feedback-line > button:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+.feedback.pt-notice .feedback-more {
+  max-width: 460px;
+}
+.feedback.pt-notice .failure-details {
+  max-height: min(29vh, 205px);
+}
+.pt-reading .feedback.pt-empty-error {
+  text-align: left;
+  width: min(90%, 380px);
+}
+.pt-reading .feedback.pt-empty-error:not(:has([aria-expanded='true'])) {
+  width: fit-content;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion='true'] .feedback:not(.toast) {
+    animation: feedback-in 130ms ease-out;
+  }
+}
+@keyframes feedback-in {
+  from {
+    opacity: 0.78;
+  }
+}

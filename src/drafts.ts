@@ -227,6 +227,9 @@ export class DraftQueue {
   private ids = new WeakMap<File, string>()
   private saved = new Set<string>()
   private writing?: Promise<void>
+  // Only retain a live editor that failed its most recent write. A later
+  // quit/blur must retry that draft even if no further keystroke arrived.
+  private retry?: ReadonlyMap<string, DraftState>
   private moving?: Promise<void>
   private deferred?: {
     timer: ReturnType<typeof setTimeout>
@@ -237,7 +240,10 @@ export class DraftQueue {
   private changed = false
   private legacy = false
   private group: string
-  constructor(private key: string) {
+  constructor(
+    private key: string,
+    private recovered?: () => void,
+  ) {
     this.group = key + '.outbox'
   }
 
@@ -247,7 +253,7 @@ export class DraftQueue {
 
   release() {
     if (this.active) {
-      this.commit()
+      void this.commit().catch(() => window.dispatchEvent(new Event('panetide:save-failed')))
       activeQueues.delete(this.key)
     }
   }
@@ -295,7 +301,7 @@ export class DraftQueue {
   commit(): Promise<void> {
     if (this.moving) return this.moving.then(() => this.commit())
     const wait = this.deferred
-    if (!wait) return this.writing || Promise.resolve()
+    if (!wait) return this.writing ?? (this.retry ? this.save(this.retry) : Promise.resolve())
     clearTimeout(wait.timer)
     this.deferred = undefined
     wait.done(this.save(wait.rooms))
@@ -384,6 +390,11 @@ export class DraftQueue {
           this.changed = false
           await this.flush(rooms, task)
         }
+        if (this.retry && this.active && pending.get(this.group) === task) this.recovered?.()
+        this.retry = undefined
+      } catch (error) {
+        if (this.active && pending.get(this.group) === task) this.retry = rooms
+        throw error
       } finally {
         if (pending.get(this.group) === task) pending.delete(this.group)
         this.writing = undefined

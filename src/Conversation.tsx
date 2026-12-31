@@ -793,7 +793,7 @@ export default function Conversation({
       if (p.type === 'quota') {
         if (chat.agent === 'codex')
           receiveQuota(
-            live.current.profile.account,
+            live.current.servers.quotaOwner,
             choiceFor(chat, live.current.servers.get(slot)?.c),
             (p as Packet & { meters?: unknown }).meters,
           )

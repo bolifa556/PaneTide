@@ -97,7 +97,7 @@ test('pane drag across text inhibits selection and recovers on cancel, drop and 
   expect(await selected()).toContain('中这段')
 })
 
-test('one fixed close target for draft, live, split, expanded and narrow companion', async ({
+test('only a multi-pane workspace has a fixed remove target, independent of side chats', async ({
   page,
 }) => {
   await newChat(page)
@@ -108,14 +108,15 @@ test('one fixed close target for draft, live, split, expanded and narrow compani
       b = (await close.boundingBox())!
     return [a.x + a.width - b.x - b.width, b.y - a.y]
   }
-  const before = await right()
-  expect(before[0]).toBeLessThanOrEqual(12)
+  await expect(close).toHaveCount(0)
   await startChat(page)
   await expect(pane.locator('.pane-bar .thread-open-side')).toBeVisible()
-  expect(await right()).toEqual(before)
+  await expect(close).toHaveCount(0)
+  let splitPosition: number[] | undefined
   const stable = async () => {
     await expect(pane.locator('.pane-bar')).toHaveCSS('border-bottom-width', '0px')
-    expect(await right()).toEqual(before)
+    if (splitPosition) expect(await right()).toEqual(splitPosition)
+    else await expect(close).toHaveCount(0)
     const buttons = await pane
       .locator('.pane-actions button')
       .evaluateAll((els) => els.map((b) => b.getBoundingClientRect()))
@@ -136,7 +137,10 @@ test('one fixed close target for draft, live, split, expanded and narrow compani
   await page.setViewportSize({ width: 1410, height: 850 })
   await page.keyboard.press('Meta+Alt+ArrowDown')
   await expect(page.locator('.pane:visible')).toHaveCount(2)
+  await expect(page.locator('.pane:visible .close-pane')).toHaveCount(2)
   await startChat(page)
+  splitPosition = await right()
+  expect(splitPosition[0]).toBeLessThanOrEqual(12)
   await stable()
   await pane.getByLabel('对话面板', { exact: true }).click()
   await page.getByRole('button', { name: '新建侧边聊天' }).click()
@@ -146,6 +150,7 @@ test('one fixed close target for draft, live, split, expanded and narrow compani
   await shot(page, 'header-split')
   await close.click()
   await expect(page.locator('.pane:visible')).toHaveCount(1)
+  await expect(page.locator('.pane:visible .close-pane')).toHaveCount(0)
 })
 
 const visible = (page: Page) => page.locator('.pane:visible')
@@ -370,7 +375,7 @@ test('very narrow left pane has space for window and pane controls even after co
   await expect(page.locator('.model-anchor .model-strength')).toBeVisible()
   await page.keyboard.press('Escape')
 })
-test('closing the last running pane keeps its work and undo restores the same editor', async ({
+test('removing a single running pane from the menu keeps its work and undo restores the same editor', async ({
   page,
 }) => {
   await newChat(page)
@@ -382,7 +387,9 @@ test('closing the last running pane keeps its work and undo restores the same ed
   const editor = page.locator('.pane.active textarea')
   await editor.fill('继续写下去')
   const node = await editor.elementHandle()
-  await page.getByRole('button', { name: '移出面板', exact: true }).click()
+  await expect(page.getByRole('button', { name: '移出面板', exact: true })).toHaveCount(0)
+  await page.locator('.pane.active .handle').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '移出工作区' }).click()
   await expect(page.locator('.pane.active .new-chat')).toBeVisible()
   await expect(page.locator('.pane.active textarea')).toHaveValue('')
   await layout(page, '撤销布局')

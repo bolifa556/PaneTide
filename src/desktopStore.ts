@@ -120,12 +120,12 @@ async function migrate(dbName: string, table: string, prefix: string) {
     db.close()
   }
 }
-export async function prepareStore() {
+export async function prepareStore(primary?: boolean) {
   if (!(window as any).__TAURI_INTERNALS__?.metadata) return
   const data: Record<string, string> = JSON.parse(decoder.decode(await read('')))
   if (
     !data['panetide.migrated'] &&
-    (await invoke<{ primary?: boolean }>('local_status')).primary !== false
+    (primary ?? (await invoke<{ primary?: boolean }>('local_status')).primary) !== false
   ) {
     for (const k of Object.keys(localStorage).filter((k) => /^panetide[./]/.test(k))) {
       const value = localStorage.getItem(k)!

@@ -89,6 +89,7 @@
   padding: 4px;
 }
 .image-viewer footer,
+.image-viewer .preview-error,
 .image-viewer p {
   position: absolute;
   bottom: 18px;
@@ -100,6 +101,13 @@
 .image-viewer footer button:nth-child(2) {
   min-width: 56px;
 }
+.image-viewer .preview-error {
+  padding: 9px 12px;
+  max-width: calc(100% - 48px);
+  background: var(--panel);
+  border-radius: 11px;
+}
+.image-viewer .preview-error,
 .image-viewer p {
   bottom: 70px;
 }

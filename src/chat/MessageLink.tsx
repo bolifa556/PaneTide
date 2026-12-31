@@ -471,7 +471,7 @@ export function Link({ href, children }: { href?: string; children: ReactNode })
                   </button>
                 </div>
               )}
-              {doc ? <pre key={doc.offset}>{doc.text}</pre> : <p>此文件需要下载到本机后查看。</p>}
+              {doc ? <pre key={doc.offset}>{doc.text}</pre> : <p>请下载到本机查看。</p>}
               {feedback && <small role="status">{feedback}</small>}
               {doc && (
                 <footer>

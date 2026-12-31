@@ -130,6 +130,18 @@ export function fontStack(f: string) {
   )
 }
 export const wallpaperFilter = (blur: number) => (blur ? 'blur(var(--wall-blur))' : 'none')
+// The native Windows display installer consumes these same tokens before
+// WebView2 is available. Keep it independent of the DOM and user data.
+export function displayPalette(t: (typeof themes)[number]) {
+  return {
+    panel: t.surface,
+    fg: t.f,
+    sub: t.sub,
+    accent: t.accent,
+    'on-accent': 'message' in t ? t.p : t.light ? '#fff' : '#12121b',
+    danger: t.light ? '#b33131' : '#ff9b9e',
+  }
+}
 export function applyLook(p: Look, overrides: Overrides = savedOverrides()) {
   const s = document.documentElement.style,
     t = themes[p.theme] || themes[defaults.theme]
@@ -143,19 +155,14 @@ export function applyLook(p: Look, overrides: Overrides = savedOverrides()) {
     'code-bg': desktop?.code ?? '',
     selection: desktop?.selection ?? '',
     sidebar: t.s,
-    panel: t.surface,
+    ...displayPalette(t),
     'card-glaze': t.light ? '#ffffffae' : '#ffffff12',
     'card-rim': t.light ? '#0000001c' : '#ffffff21',
     'card-light': t.light ? '#ffffff8a' : '#ffffff09',
     input: t.surface,
     line: t.line,
-    fg: t.f,
-    sub: t.sub,
     muted: t.muted,
-    accent: t.accent,
     good: t.good,
-    danger: t.light ? '#b33131' : '#ff9b9e',
-    'on-accent': desktop?.p ?? (t.light ? '#fff' : '#12121b'),
     hover: t.light ? '#0000000c' : '#ffffff0e',
     soft: desktop
       ? 'color-mix(in srgb,var(--fg) 6%,transparent)'

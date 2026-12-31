@@ -42,6 +42,9 @@ pub fn focus(app: &AppHandle, focused: bool) {
     }
 }
 pub fn show(app: &AppHandle) {
+    if !crate::shell::ready(app) {
+        return;
+    }
     let Some(state) = app.try_state::<Desktop>() else {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.show();
@@ -88,7 +91,7 @@ fn visible(app: &AppHandle, enabled: bool) -> tauri::Result<()> {
                     crate::panetide_request_quit();
                 }
                 #[cfg(not(target_os = "macos"))]
-                app.exit(0)
+                crate::shell::request_quit(app)
             }
             _ => (),
         })

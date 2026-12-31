@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { useEffect, useState } from 'react'
 import { preferences } from './desktopStore'
 import { RuntimePicker } from './FolderPicker'
@@ -49,7 +50,7 @@ export function RuntimeDirectory({
         安装位置{' '}
         <Explain label="运行环境位置">
           <b>运行组件</b>
-          <span>新组件安装到这个目录。已安装的程序和系统环境保持原位。</span>
+          <span>更改位置不会迁移已安装的程序。</span>
         </Explain>
       </span>
       <button
@@ -182,7 +183,7 @@ export function LocalRuntime({ m, device }: { m: Model; device: Machine }) {
         help={
           <>
             <b>本机 Agent</b>
-            <span>检查已添加的程序及其依赖。添加新程序时按需准备组件。</span>
+            <span>检查已添加的程序及其依赖。</span>
           </>
         }
         details={
@@ -201,11 +202,7 @@ export function LocalRuntime({ m, device }: { m: Model; device: Machine }) {
                   <span className="danger">缺少组件</span>
                 </SettingLine>
               ))}
-              {error && (
-                <p className="env-error" role="alert">
-                  {error}
-                </p>
-              )}
+              {error && <InlineError className="env-error" message={error} />}
               {ok && current && !components.length && (
                 <p className="runtime-note">当前程序无需额外组件</p>
               )}

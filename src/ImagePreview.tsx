@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { useAnnotation, AnnotationLayer } from './chat/AnnotationLayer'
 import type { Annotation } from './chat/annotations'
 import { ScanLine } from 'lucide-react'
@@ -350,9 +351,9 @@ export function ImagePreview({
           )}
           {!file && !error && <p role="status">正在读取原图…</p>}
           {error && (
-            <p role="alert">
-              {error} {!file && <button onClick={() => retry((x) => x + 1)}>重试</button>}
-            </p>
+            <InlineError className="preview-error" message={error}>
+              {!file && <button onClick={() => retry((x) => x + 1)}>重试</button>}
+            </InlineError>
           )}
           {marking ? (
             editing.toolbar

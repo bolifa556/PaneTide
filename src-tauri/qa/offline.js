@@ -279,7 +279,9 @@
       await until(() => q('.app-uninstall form'), '本机卸载确认')
       if (q('.app-uninstall input') || !q('.app-uninstall form').textContent.includes('保留'))
         throw Error('A disposable data directory must not permit purge')
-      await click('.app-uninstall .secondary')
+      if (!q('.app-version button')?.disabled) throw Error('update enabled during uninstall')
+      await click('.app-uninstall form button[type="button"].secondary')
+      await until(() => !q('.app-uninstall form') && !q('.app-version button').disabled, '取消卸载')
       await emit('verified uninstall cannot purge nonstandard data, and cancel')
       return await emit('ok')
     }

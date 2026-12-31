@@ -89,6 +89,7 @@ export type Publication = {
   managed: boolean
 }
 export type Connection = {
+  quotaSnapshot?: Record<string, import('./agentInfo').Quota>
   unavailable?: string[]
   detectedAgents?: Candidate[]
   publicAgents?: Publication[]

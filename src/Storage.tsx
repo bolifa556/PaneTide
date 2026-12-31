@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { Explain } from './RuntimeChecks'
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
@@ -118,7 +119,7 @@ function UsageCard({
                 清理缓存
                 <Explain label="清理缓存">
                   <b>{remote ? '模型、版本与额度缓存' : '近期消息预览、Agent 检测与额度缓存'}</b>
-                  <span>仅清理可重新生成的数据。保留聊天、草稿、附件和项目。</span>
+                  <span>保留聊天、草稿、附件和项目。</span>
                 </Explain>
               </span>
             }
@@ -176,11 +177,7 @@ function UsageCard({
       </div>
       {peer && <p className="quiet">请在该设备上管理本机数据。</p>}
       {data?.shared && <p className="quiet">仅统计当前账号。共享组件由多个账号使用，已保留。</p>}
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
+      {error && <InlineError message={error} />}
     </section>
   )
 }

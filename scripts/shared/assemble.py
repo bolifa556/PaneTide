@@ -107,7 +107,11 @@ def bundle(stage, env, programs):
             + (tools / "server_scope.py").read_bytes()
         )
     shutil.copyfile(tools / "panetide_cli.py", worker / "pt")
-    shutil.copyfile(tools / "quota.py", worker / "quota.py")
+    (worker / "quota.py").write_bytes(
+        (tools / "quota_cache.py").read_bytes()
+        + b"\n"
+        + (tools / "quota.py").read_bytes()
+    )
 
 
 def render(config, registry, root, scan=False, include_assets=False):

@@ -241,17 +241,28 @@ else:
         else:
             print(text)
 
+    extra = {}
+    if request.get("discover") and launcher:
+        # The active program can live in a separate runtime. Include the host's
+        # cached windows in the existing login request, never in the user index.
+        host = publications(PT_AGENTS)  # noqa: F821 - included during login
+        profile = current or {}
+        disabled = set(profile.get("disabled", []))
+        programs = [
+            key[5:].split(":", 1)
+            for key, uid in profile.get("instances", {}).items()
+            if key.startswith("host/") and ":" in key and uid not in disabled
+        ]
+        programs.extend((p["kind"], p["path"]) for p in host)
+        extra = {
+            "hostAgents": host,
+            "hostQuotas": quota_snapshots(programs, host),  # noqa: F821
+        }
     respond(
         json.dumps(
             {
                 "hostHome": str(home),
-                # A single authentication round-trip also covers the SSH host
-                # when the selected private program runs behind a launcher.
-                **(
-                    {"hostAgents": publications(PT_AGENTS)}  # noqa: F821 - included during login
-                    if request.get("discover") and launcher
-                    else {}
-                ),
+                **extra,
                 "launcher": launcher,
                 "launcherMissing": bool(
                     request.get("discover")

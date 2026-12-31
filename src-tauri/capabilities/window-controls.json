@@ -1,0 +1,11 @@
+{
+  "identifier": "desktop-window-controls",
+  "description": "Control the local, undecorated main window.",
+  "windows": ["main"],
+  "platforms": ["windows", "linux"],
+  "permissions": [
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize"
+  ]
+}

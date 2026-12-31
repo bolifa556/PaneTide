@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import { shortLocation } from './agents'
 import { LocalRuntime } from './RuntimeDirectory'
 import { forgetProgram } from './newChat'
@@ -37,11 +38,14 @@ export function Stations({ m }: { m: Model }) {
     <>
       <Pairing m={m} />
       <div className="server-list machines">
-        {!info && (
-          <p className="quiet" role="status">
-            {stations.error || '正在读取设备…'}
-          </p>
-        )}
+        {!info &&
+          (stations.error ? (
+            <InlineError message={stations.error} />
+          ) : (
+            <p className="quiet" role="status">
+              正在读取设备…
+            </p>
+          ))}
         {stations.list.map((d) => {
           const self = d.id === info?.local.id
           const Icon = self ? Computer : d.platform === 'macos' ? Laptop : Monitor
@@ -237,11 +241,7 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
           )}
         </div>
         <div className="remote-card">
-          {self && updates.error && (
-            <p className="update-error danger" role="alert">
-              {updates.error}
-            </p>
-          )}
+          {self && updates.error && <InlineError className="update-error" message={updates.error} />}
           {self && !d.agents.length && <p className="quiet">尚未添加 Agent</p>}
           {!self && !d.agents.length && <p className="quiet">此设备未共享 Agent</p>}
           {d.agents.map((a) => (

@@ -656,7 +656,7 @@ pub async fn document_action(
     .await
 }
 
-pub(crate) fn sweep(root: &Path) {
+pub(crate) fn sweep(root: &Path, before: std::time::SystemTime) {
     let folder = root.join("previews");
     if folder.is_symlink() {
         return;
@@ -670,7 +670,8 @@ pub(crate) fn sweep(root: &Path) {
             .and_then(|s| s.to_str())
             .and_then(|s| s.strip_prefix("pt-"))
             .is_some_and(|s| Uuid::parse_str(s).is_ok())
-            && e.file_type().is_ok_and(|t| t.is_file())
+            && e.metadata()
+                .is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|t| t < before))
         {
             let _ = fs::remove_file(p);
         }
@@ -795,7 +796,15 @@ with tempfile.NamedTemporaryFile(mode='wb', prefix='pt-doc-', dir=Path.home(), d
         fs::write(&scratch, b"preview").unwrap();
         let original = dir.join("pt-archive.pdf");
         fs::write(&original, b"keep").unwrap();
-        sweep(&root);
+        sweep(&root, std::time::SystemTime::UNIX_EPOCH);
+        assert!(
+            scratch.exists(),
+            "a new preview must outlive the startup sweep"
+        );
+        sweep(
+            &root,
+            std::time::SystemTime::now() + std::time::Duration::from_secs(1),
+        );
         assert!(!scratch.exists() && original.exists());
         fs::remove_dir_all(root).unwrap()
     }

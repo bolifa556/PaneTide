@@ -46,6 +46,7 @@ mod native;
 mod runtime;
 mod server_sync;
 mod servers;
+mod shell;
 mod ssh;
 mod ssh_prompt;
 mod station;
@@ -141,16 +142,24 @@ impl Desktop {
         {
             return;
         }
-        if self.local.is_none() {
-            if let Some(node) = self.network.get() {
-                node.shutdown()
-            }
-        }
-        crate::network::account::disconnect(self);
         let (done, finished) = std::sync::mpsc::channel::<()>();
-        servers::drain(self, &done);
+        let root = self.clone();
+        let server_done = done.clone();
+        let active = self.pool.may_be_active()
+            || self.local.is_none()
+                && (self.network.get().is_some()
+                    || self.servers.try_lock().map_or(true, |s| !s.is_empty()));
+        std::thread::spawn(move || {
+            servers::drain(&root, &server_done);
+            if root.local.is_none() {
+                if let Some(node) = root.network.get() {
+                    node.shutdown()
+                }
+            }
+            crate::network::account::disconnect(&root);
+            drop(server_done)
+        });
         let pool = self.pool.clone();
-        let active = pool.in_use() || self.local.is_none() && self.network.get().is_some();
         let bridge = self.bridge.clone();
         let browser = self.local.is_none().then(|| self.browser.clone());
         let preview = self.preview.clone();
@@ -242,8 +251,8 @@ async fn bootstrap(
                 Err(reason) => boot["restoreError"] = reason.into(),
             }
         }
-        if let Some(auth) = active.as_ref() {
-            boot["connection"] = serde_json::json!(auth.visible());
+        if let Some(auth) = active.as_mut() {
+            boot["connection"] = auth.connection_reply();
             if let Some(control) = auth.conn.target.control.as_ref() {
                 boot["connection"]["viaDevice"] = serde_json::json!(control.via);
             }
@@ -318,15 +327,17 @@ async fn open_agent(
         let mut pending = desktop.pending.lock().unwrap();
         let server = pending.clone().filter(|p| p.id == id).ok_or("请重新登录")?;
         profile::remember::provision(&desktop.data, desktop.tools())?;
-        let auth = profile::activate(&desktop.data, server, options.clone())?;
+        let mut auth = profile::activate(&desktop.data, server, options.clone())?;
         #[cfg(all(debug_assertions, feature = "ui-tests", target_os = "macos"))]
-        let auth = qa::terminal_history(auth)?;
+        {
+            auth = qa::terminal_history(auth)?;
+        }
         if active.is_some() {
             network::account::disconnect(&desktop);
             desktop.pool.close_all();
             desktop.bridge.shutdown();
         }
-        let mut conn = serde_json::json!(auth.visible());
+        let mut conn = auth.connection_reply();
         if let Some(control) = auth.conn.target.control.as_ref() {
             conn["viaDevice"] = serde_json::json!(control.via);
         }
@@ -542,10 +553,14 @@ fn main() {
     }
     updater::starting();
     #[cfg(windows)]
-    if let Err(reason) = platform::webview::initialize() {
-        platform::webview::error(&reason);
-        return;
-    }
+    let display = match platform::webview::initialize() {
+        Ok(Some(display)) => display,
+        Ok(None) => return,
+        Err(reason) => {
+            platform::webview::error(&reason);
+            return;
+        }
+    };
     #[cfg(target_os = "linux")]
     platform::launcher::register();
     let builder = tauri::Builder::default();
@@ -556,32 +571,45 @@ fn main() {
         let ui = app.clone();
         let _ = app.run_on_main_thread(move || background::show(&ui));
     }));
-    builder
+    let context = tauri::generate_context!();
+    #[cfg(not(target_os = "macos"))]
+    let context = {
+        // The local webview owns the controls on Windows and Linux. Keep
+        // AppKit's native buttons on macOS and avoid a second title bar.
+        let mut context = context;
+        let main = &mut context.config_mut().app.windows[0];
+        main.decorations = false;
+        // Build during setup on Windows so a stale WebView2 can be repaired.
+        #[cfg(windows)]
+        {
+            main.create = false;
+        }
+        context
+    };
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            #[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
-            let data = storage::init(&app.path().app_local_data_dir()?)
-                .map_err(|e| format!("无法准备 PaneTide 数据目录 · {e}"))?;
+        .setup(move |app| {
+            #[cfg(windows)]
+            if !display.open(app.handle()) {
+                app.handle().exit(1);
+                return Ok(());
+            }
             #[cfg(all(debug_assertions, feature = "ui-tests", target_os = "macos"))]
             let data = qa::install(app)?;
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
                 window.with_webview(|view| unsafe { panetide_observe_resize(view.inner()) })?;
             }
-            #[cfg(not(target_os = "macos"))]
-            if let Some(window) = app.get_webview_window("main") {
-                if let (Ok(Some(monitor)), Ok(outer)) =
-                    (window.current_monitor(), window.outer_size())
-                {
-                    let area = monitor.work_area().size;
-                    if outer.width > area.width || outer.height > area.height {
-                        let _ = window.maximize();
-                    }
-                }
-            }
             let _ = APP.set(app.handle().clone());
             #[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
-            accounts::setup(app.handle(), data)?;
+            {
+                let root = storage::location().unwrap_or_default();
+                // A bad local profile must still have a visible retry path.
+                shell::install(app.handle(), &root);
+                accounts::prepare(app.handle());
+            }
+            #[cfg(all(debug_assertions, feature = "ui-tests", target_os = "macos"))]
+            shell::install(app.handle(), &data);
             #[cfg(all(debug_assertions, feature = "ui-tests", target_os = "macos"))]
             app.manage(Desktop {
                 data,
@@ -590,6 +618,14 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_)
+                )
+            {
+                shell::changed(window.app_handle());
+            }
             if window.try_state::<Desktop>().is_none() {
                 return;
             }
@@ -631,6 +667,8 @@ fn main() {
                 bridge::visual::control_badge,
                 bridge::decide,
                 updater::update_health,
+                #[cfg(windows)]
+                platform::webview::check_component,
                 updater::update_check,
                 updater::update_download,
                 updater::update_restart,
@@ -644,6 +682,10 @@ fn main() {
                 network::direct::rtc_close,
                 network::internet::network_plugin,
                 network::stream::network_check,
+                shell::window_ready,
+                shell::remember_theme,
+                #[cfg(not(target_os = "macos"))]
+                shell::quit_after_save,
                 accounts::local_status,
                 accounts::local_account,
                 quota::server_quota,
@@ -719,7 +761,7 @@ fn main() {
                 }
                 if !matches!(
                     invoke.message.command(),
-                    "local_status" | "local_account" | "update_health"
+                    "window_ready" | "local_status" | "local_account" | "update_health"
                 ) && invoke
                     .message
                     .webview_ref()
@@ -732,24 +774,37 @@ fn main() {
                 handler(invoke)
             }
         })
-        .build(tauri::generate_context!())
-        .expect("PaneTide could not start")
-        .run(|app, event| {
-            #[cfg(target_os = "macos")]
-            if matches!(event, tauri::RunEvent::Reopen { .. }) {
-                background::show(app);
+        .build(context);
+    #[cfg(windows)]
+    let Ok(app) = app
+    else {
+        platform::webview::error("无法启动 PaneTide，请重新打开或重新解压完整程序。");
+        return;
+    };
+    #[cfg(not(windows))]
+    let app = app.expect("PaneTide could not start");
+    app.run(|app, event| {
+        #[cfg(target_os = "macos")]
+        if matches!(event, tauri::RunEvent::Reopen { .. }) {
+            background::show(app);
+        }
+        if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.hide();
             }
-            if matches!(event, tauri::RunEvent::Exit) {
-                #[cfg(not(target_os = "macos"))]
-                crate::platform::desktop::close();
-                #[cfg(target_os = "linux")]
-                crate::platform::launcher::unregister();
-                updater::update_cancel();
-                if let Some(state) = app.try_state::<Desktop>() {
-                    state.quit();
-                }
+            shell::finishing(app);
+        }
+        if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(not(target_os = "macos"))]
+            crate::platform::desktop::close();
+            #[cfg(target_os = "linux")]
+            crate::platform::launcher::unregister();
+            updater::update_cancel();
+            if let Some(state) = app.try_state::<Desktop>() {
+                state.quit();
             }
-        });
+        }
+    });
 }
 
 #[cfg(test)]
@@ -770,6 +825,20 @@ mod quit_tests {
         });
         let result = rx.recv_timeout(Duration::from_millis(300));
         drop(session);
+        assert!(result.is_ok());
+    }
+    #[test]
+    fn stalled_server_registry_cannot_block_exit_indefinitely() {
+        let d = Desktop::default();
+        let list = d.servers.lock().unwrap();
+        let copy = d.clone();
+        let (done, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            copy.quit();
+            let _ = done.send(());
+        });
+        let result = rx.recv_timeout(Duration::from_millis(1000));
+        drop(list);
         assert!(result.is_ok());
     }
 }

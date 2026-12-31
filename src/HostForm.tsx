@@ -1,3 +1,4 @@
+import { InlineError, FieldError } from './Feedback'
 import { preferences } from './desktopStore'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
@@ -50,6 +51,7 @@ export function HostForm({
   const [more, expand] = useState(false)
   const [fault, fail] = useState('')
   const [selected, select] = useState('')
+  const invalid = !fault ? undefined : /私钥|公钥/.test(fault) ? 'key' : 'address'
   const password = useRef<HTMLInputElement>(null)
   const used = (h: Host) => connections.some((c) => c.target.alias === h.alias)
   const recent = preferences.getItem('panetide.lastHost')
@@ -145,11 +147,7 @@ export function HostForm({
                 </button>
               ))}
             </div>
-            {selected && error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
+            {selected && error && <InlineError message={error} />}
           </section>
         )}
         <section>
@@ -161,6 +159,8 @@ export function HostForm({
                 <input
                   readOnly={editing}
                   aria-label="地址"
+                  aria-invalid={invalid === 'address' || undefined}
+                  aria-describedby={invalid === 'address' ? 'host-error' : undefined}
                   spellCheck={false}
                   autoCapitalize="none"
                   required
@@ -175,12 +175,16 @@ export function HostForm({
                   <button
                     type="button"
                     className="remote-action"
-                    onClick={() => setRaw(boot.localUser + '@' + raw)}
+                    onClick={() => {
+                      reset()
+                      setRaw(boot.localUser + '@' + raw)
+                    }}
                   >
                     {boot.localUser}
                   </button>
                 )}
               </div>
+              {invalid === 'address' && <FieldError id="host-error" message={fault} />}
             </label>
             <div className="login-group">
               登录方式
@@ -224,6 +228,8 @@ export function HostForm({
                   <span className="identity-path" data-selected={!!identity}>
                     <input
                       aria-label="私钥文件"
+                      aria-invalid={invalid === 'key' || undefined}
+                      aria-describedby={invalid === 'key' ? 'host-error' : undefined}
                       autoComplete="off"
                       spellCheck={false}
                       title={identity}
@@ -263,6 +269,7 @@ export function HostForm({
                     <FolderOpen />
                   </button>
                 </div>
+                {invalid === 'key' && <FieldError id="host-error" message={fault} />}
               </div>
             ) : (
               <label>
@@ -291,11 +298,7 @@ export function HostForm({
             )}
           </div>
           {editing && <p className="quiet">私钥更改在下次连接时生效。</p>}
-          {(fault || (!selected && error)) && (
-            <p className="error" role="alert">
-              {fault || error}
-            </p>
-          )}
+          {!fault && !selected && error && <InlineError message={error} />}
           <button className="submit" type="submit">
             {busy && !selected ? (
               <>
@@ -351,7 +354,7 @@ export function SSHVerification() {
           {q.fingerprint ? (
             <>
               <code className="host-fingerprint">SHA256:{q.fingerprint}</code>
-              <p>首次连接此服务器。请从可信来源确认指纹一致后再继续。</p>
+              <p>首次连接，请通过可信渠道核对服务器指纹。</p>
               <div className="ssh-buttons">
                 <Dialog.Close type="button">取消</Dialog.Close>
                 <button type="button" className="primary" onClick={() => reply('yes')}>

@@ -1,3 +1,4 @@
+import { InlineError } from './Feedback'
 import {
   directorySession,
   programInventory,
@@ -464,11 +465,7 @@ export function FolderPicker({
                     {runtime && <em>{native ? '服务器' : runtime.label}</em>}
                   </button>
                 ))}
-                {error && (
-                  <div className="form-failure" role="alert">
-                    {error}
-                  </div>
-                )}
+                {error && <InlineError className="form-failure" message={error} />}
               </div>
             )}
             <div className="folder-toolbar">
@@ -741,9 +738,7 @@ export function FolderPicker({
               )}
             </div>
             {error ? (
-              <div className="folder-info danger" role="alert">
-                {error}
-              </div>
+              <InlineError className="folder-info danger" message={error} />
             ) : (
               <div className="folder-info" title={opening || destination}>
                 {program && !selected

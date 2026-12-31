@@ -17,10 +17,10 @@ test.beforeEach(async ({ page }) => {
   await page.evaluate(() => {
     const w = window as any
     w.appRelease = {
-      version: '0.37.0',
+      version: '0.39.0',
       published: '2026-12-31T01:05:00Z',
       size: 8200102,
-      link: 'https://github.com/bolifa556/PaneTide/releases/tag/v0.37.0',
+      link: 'https://github.com/bolifa556/PaneTide/releases/tag/v0.39.0',
       body: '## 本次更新\n- 优化主聊天和侧聊的滚动体验\n- 断线后保留工作进度和输入内容\n- 支持在图片上标注位置',
     }
   })
@@ -35,7 +35,7 @@ test('manual application update keeps progress, cancels and requires approval fo
   expect(await page.evaluate(() => (window as any).checksPane)).toBeUndefined()
   await line.getByText('检查更新').click()
   const panel = page.locator('.app-update')
-  await expect(panel).toContainText('0.37.0')
+  await expect(panel).toContainText('0.39.0')
   await expect(panel).toContainText('7.8 MB')
   await panel.getByText('下载并更新').click()
   const progress = () =>
@@ -119,9 +119,15 @@ test('check failure is inline, newest version feedback and command palette share
     w.updateError = undefined
   })
   await line.getByText('重试').click()
-  await expect(line).toContainText('当前已经是最新版本')
+  await expect(line.getByRole('button', { name: /再次检查更新/ })).toHaveText('已是最新版')
+  await expect(line.locator('.app-version-note')).toHaveCount(0)
   await expect(page.locator('.app-update')).toHaveCount(0)
   await shot(page, 'current')
+  await page.evaluate(() => {
+    ;(window as any).updateError = '无法连接 GitHub'
+  })
+  await line.getByRole('button', { name: /再次检查更新/ }).click()
+  await expect(line.getByRole('alert')).toHaveText('无法连接 GitHub')
 })
 test('application update row and release notes fit each appearance', async ({ page }) => {
   test.setTimeout(60000)

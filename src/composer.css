@@ -256,7 +256,7 @@
   border-radius: 12px;
 }
 .composer-file button,
-.compose-error button {
+.compose-error .feedback-line > button {
   width: 20px;
   height: 20px;
   border-radius: 50%;
@@ -270,7 +270,7 @@
   top: 4px;
 }
 .composer-file button svg,
-.compose-error button svg {
+.compose-error .feedback-line > button svg {
   width: 13px;
   height: 13px;
 }

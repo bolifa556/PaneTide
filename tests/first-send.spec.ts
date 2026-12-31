@@ -27,6 +27,38 @@ async function connect(page: Page) {
   await page.getByRole('button', { name: '进入', exact: true }).click()
   await expect(page.locator('.agent-picker')).toHaveCount(0)
 }
+test('quit retries a failed draft even without another keystroke and never sends it', async ({
+  page,
+}) => {
+  await connect(page)
+  await open(page)
+  await expect(field(page)).toBeEditable()
+  await page.evaluate(() => {
+    const w = window as any
+    w.failDraft = true
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (w.failDraft && String(key).endsWith('.outbox'))
+        throw new DOMException('full', 'QuotaExceededError')
+      return put.call(this, value, key)
+    }
+  })
+  await field(page).fill('保留这条草稿')
+  await expect(page.getByText('草稿或待发送消息未保存')).toBeVisible()
+  expect(await page.evaluate(() => (window as any).panetideFlush())).toBe(false)
+  await expect(field(page)).toHaveValue('保留这条草稿')
+  expect(
+    await page.evaluate(() => {
+      const w = window as any
+      w.failDraft = false
+      return w.panetideFlush()
+    }),
+  ).toBe(true)
+  await expect(page.getByText('草稿或待发送消息未保存')).toHaveCount(0)
+  await page.reload()
+  await expect(field(page)).toHaveValue('保留这条草稿')
+  expect(await calls(page)).toEqual([])
+})
 test('one local draft per project, an independent split and no launches before first submit', async ({
   page,
 }) => {

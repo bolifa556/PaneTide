@@ -1,3 +1,4 @@
+import { InlineError, ErrorDetails } from './Feedback'
 import { ServerStatus } from './Servers'
 import { forgetProgram } from './newChat'
 import { CheckUpdates, useAgentUpdates } from './AgentUpdates'
@@ -43,7 +44,7 @@ function Agents({ m, add }: { m: Model; add: () => void }) {
     if (!program.instance) return ''
     const choice = serverChoice(scope, program.instance)
     if (m.agentLogins[choice] === false) return ''
-    const info = quotas.peek(quotaId(m.profile.account, choice, program.path))
+    const info = quotas.peek(quotaId(m.servers.quotaOwner, choice, program.path))
     return (
       [info?.name, info?.email].filter(Boolean).join(' · ') ||
       (!info && !program.signedOut ? prior[registrations.indexOf(program)]?.accountLabel || '' : '')
@@ -119,11 +120,7 @@ function Agents({ m, add }: { m: Model; add: () => void }) {
         </button>
       </div>
       <div className="remote-card">
-        {canUpdate && updates.error && (
-          <p className="update-error danger" role="alert">
-            {updates.error}
-          </p>
-        )}
+        {canUpdate && updates.error && <InlineError className="update-error" message={updates.error} />}
         {rows.map((a, i) => (
           <AgentEditor
             m={m}
@@ -178,6 +175,7 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
   const [fault, fail] = useState('')
   const busy = servers.loading.includes(scope)
   const reason = !busy && servers.errors[scope]?.replace(/^Error: /, '')
+  const launcherError = reason && /^(bash|sh|zsh):|No such file or directory/i.test(reason)
   async function act(fn: () => Promise<unknown>) {
     try {
       fail('')
@@ -207,9 +205,7 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
                   自动连接
                   <Explain label="自动连接">
                     <b>自动连接</b>
-                    <span>
-                      打开 PaneTide 时自动连接这台服务器。需要验证码时会提示你输入。关闭后可手动连接。
-                    </span>
+                    <span>启动时自动连接，必要时提示输入验证码。</span>
                   </Explain>
                 </span>
               }
@@ -255,11 +251,7 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
           )}
           {active && !c.direct && !c.station && (
             <>
-              {b.fault && (
-                <p role="alert" className="plugin-error">
-                  {b.fault}
-                </p>
-              )}
+              {b.fault && <InlineError className="plugin-error" message={b.fault} />}
               {b.caps.online && b.caps.installed.browser && <Preview m={m} b={b} />}
             </>
           )}
@@ -268,13 +260,18 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
       {!active && (
         <>
           <div className="server-heading">
-            {reason && /^(bash|sh|zsh):|No such file or directory/i.test(reason) ? (
-              <details className="server-diagnostic">
-                <summary>启动环境不可用 · 查看详情</summary>
-                <code>{reason}</code>
-              </details>
+            {reason ? (
+              <InlineError
+                className="server-diagnostic"
+                message={launcherError ? '启动环境不可用' : reason}
+                details={
+                  launcherError && (
+                    <ErrorDetails key={reason} message={reason} headline="启动环境不可用" />
+                  )
+                }
+              />
             ) : (
-              <small className="quiet">{reason}</small>
+              <span />
             )}
             <button
               className="primary"
@@ -353,11 +350,7 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
           </button>
         </div>
       )}
-      {fault && (
-        <p className="error" role="alert">
-          {fault}
-        </p>
-      )}
+      {fault && <InlineError message={fault} />}
       {!saved?.direct && (
         <Storage
           slot={scope}

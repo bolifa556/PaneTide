@@ -1,5 +1,6 @@
+import { InlineError } from '../Feedback'
 import { SessionDetails } from './SessionDetails'
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, useEffect } from 'react'
 import {
   Infinity as InfinityIcon,
   Bot,
@@ -7,13 +8,13 @@ import {
   FilePenLine,
   FileText,
   Globe,
+  History,
   Image,
   RefreshCw,
   Search,
   Sparkles,
   Square,
   Upload,
-  CircleAlert,
   TerminalSquare,
   Wrench,
 } from 'lucide-react'
@@ -70,20 +71,17 @@ function Status({
   title,
   icon: Icon = Sparkles,
   style = '',
-  children,
 }: {
   title: string
   icon?: typeof Sparkles
   style?: string
-  children?: ReactNode
 }) {
   return (
     <div className={'thread-state pt-work ' + style} role="status">
       <Icon size={15} aria-hidden />
-      <span className={children ? undefined : 'pt-shine'} title={title}>
+      <span className="pt-shine" title={title}>
         {title}
       </span>
-      {children}
     </div>
   )
 }
@@ -94,6 +92,7 @@ type PhaseProps = {
   room: Room
   agent: string
   starting: boolean
+  resuming: boolean
   transport: number
   device: string
   retry: () => void
@@ -117,48 +116,72 @@ function BriefGap({ entry }: { entry: Entry }) {
   }, [entry.id])
   return settled ? <Status title="正在思考" /> : null
 }
+// A warm reattach can finish in one paint. A transition from reconnecting
+// the device to loading history must not remount or reset this delay.
+function ResumeStatus() {
+  const [visible, show] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => show(true), 160)
+    return () => clearTimeout(timer)
+  }, [])
+  return visible ? <Status icon={History} title="正在恢复对话…" style="pt-restoring" /> : null
+}
 export function WorkStatus({
   room: r,
   agent,
   starting,
+  resuming,
   transport,
   device,
   retry,
   retryModels,
 }: PhaseProps) {
   const restoring = 'pt-restoring'
+  if (resuming) return <ResumeStatus />
   if (transport) {
     if (transport < 4)
       return <Status icon={RefreshCw} title={'正在重新连接… ' + transport + '/3'} style={restoring} />
     return (
-      <Status icon={CircleAlert} title="连接中断，任务可能仍在运行" style={restoring + ' pt-notice'}>
+      <InlineError
+        className="thread-state pt-restoring pt-notice"
+        message="连接中断，任务可能仍在运行"
+        details={
+          <SessionDetails
+            issue={{ stage: '连接设备' }}
+            agent={agent}
+            device={device}
+            headline="连接中断，任务可能仍在运行"
+            reason="SSH 通道恢复失败"
+          />
+        }
+      >
         <button onClick={retry}>重新连接</button>
-        <SessionDetails
-          issue={{ stage: '连接设备' }}
-          agent={agent}
-          device={device}
-          reason="无法恢复 SSH 通道"
-        />
-      </Status>
+      </InlineError>
     )
   }
   if (r.modelWait) {
     if (r.modelWait === 'loading')
       return <Status icon={RefreshCw} title="正在获取模型列表…" style={restoring} />
     return (
-      <Status icon={CircleAlert} title="暂时无法获取模型列表" style={restoring + ' pt-notice'}>
+      <InlineError
+        className="thread-state pt-restoring pt-notice"
+        message="暂时无法获取模型列表"
+        details={
+          <SessionDetails
+            issue={{ stage: '获取模型列表' }}
+            agent={agent}
+            device={device}
+            headline="暂时无法获取模型列表"
+            reason="会话已建立，尚未收到可用模型"
+          />
+        }
+      >
         {r.modelWait === 'restart' ? (
           <button onClick={retry}>重新连接</button>
         ) : (
           <button onClick={retryModels}>重试</button>
         )}
-        <SessionDetails
-          issue={{ stage: '获取模型列表' }}
-          agent={agent}
-          device={device}
-          reason="会话已建立，尚未收到可用模型"
-        />
-      </Status>
+      </InlineError>
     )
   }
   if (r.stopping) return <Status icon={Square} title="正在停止" />
@@ -166,14 +189,6 @@ export function WorkStatus({
   if (r.sending && r.progress.startsWith('正在上传'))
     return <Status icon={Upload} title={r.progress} style={starting ? 'pt-starting' : ''} />
   if (starting && !r.busy) return <Status title={'正在启动 ' + agent} style="pt-starting" />
-  if (r.phase === 'opening' && r.transcript.size)
-    return (
-      <Status
-        icon={RefreshCw}
-        title={(r.previewOnly ? '本机近期记录 · ' : '') + '正在恢复 ' + agent + '…'}
-        style={restoring}
-      />
-    )
   if (!r.busy || r.approvals.size) return null
   const last = r.transcript.blocks.at(-1)?.items.at(-1)
   const summary = r.thinking?.text.split('\n')[0].replace(/^[#*\s]+|[*\s]+$/g, '')

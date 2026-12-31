@@ -1,6 +1,7 @@
-import { useState, useSyncExternalStore } from 'react'
-import { CircleAlert, Copy, Check, LoaderCircle } from 'lucide-react'
-import { Disclosure } from './Disclosure'
+import { useSyncExternalStore } from 'react'
+import { LoaderCircle } from 'lucide-react'
+import { InlineError, ErrorDetails } from './Feedback'
+export { cleanFailure } from './feedbackText'
 import { agentTitle, type AgentKind } from './agents'
 export type Report = {
   component: AgentKind | 'node'
@@ -69,22 +70,6 @@ export function Progress({ value, brief = false }: { value: Report; brief?: bool
     </div>
   )
 }
-export function cleanFailure(e: unknown) {
-  return String(e)
-    .replace(/^Error: /, '')
-    .replace(/-----BEGIN [^\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY-----|$)/gi, '•••')
-    .replace(
-      /((?:authorization|proxy-authorization|cookie|set-cookie)["']?[ \t]*[:=][ \t]*)[^\r\n]+/gi,
-      '$1•••',
-    )
-    .replace(
-      /(bearer[ \t]+|(?:secret|api[_-]?key|token|password|passwd)["']?[ \t]*[:=][ \t]*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,
-      '$1•••',
-    )
-    .replace(/(https?:\/\/)[^\s/]+@/gi, '$1•••@')
-    .replace(/(https?:\/\/[^\s?#]+)[?#]\S+/gi, '$1')
-    .slice(0, 3000)
-}
 export const locationProblem = (error: string) =>
   /目录不可|无法写入|磁盘空间不足|目录已有|permission denied|no space left|read-only file system|EACCES|ENOSPC/i.test(
     error,
@@ -102,8 +87,6 @@ export function Failure({
   stage?: string
   location?: string
 }) {
-  const [copied, set] = useState(false)
-  const message = cleanFailure(error)
   const stages: Record<string, string> = {
     download: '下载安装包',
     verify: '校验安装包',
@@ -112,39 +95,22 @@ export function Failure({
     validate: '启动验证',
     update: '检查或更新程序',
   }
-  const details = [
-    device && '设备  ' + device,
-    component && '组件  ' + component,
-    stage && '阶段  ' + (stages[stage] || stage),
-    location && '位置  ' + location,
-    message,
-  ]
-    .filter(Boolean)
-    .map(cleanFailure)
-    .join('\n')
   return (
-    <div className="install-issue">
-      <CircleAlert size={16} />
-      <div>
-        <strong role="alert">{message.split('\n')[0].slice(0, 170)}</strong>
-        <Disclosure title="查看详细信息">
-          <div className="failure-details">
-            <code>{details}</code>
-            <button
-              className="remote-action"
-              onClick={() =>
-                void navigator.clipboard
-                  .writeText(details)
-                  .then(() => set(true))
-                  .catch(() => set(false))
-              }
-            >
-              {copied ? <Check /> : <Copy />}
-              {copied ? '已复制' : '复制详情'}
-            </button>
-          </div>
-        </Disclosure>
-      </div>
-    </div>
+    <InlineError
+      message={error}
+      className="install-issue"
+      details={
+        <ErrorDetails
+          key={error}
+          message={error}
+          rows={[
+            ['设备', device],
+            ['组件', component],
+            ['阶段', stage && (stages[stage] || stage)],
+            ['位置', location],
+          ]}
+        />
+      }
+    />
   )
 }

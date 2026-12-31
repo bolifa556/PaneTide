@@ -387,9 +387,12 @@ test('server row shows only SSH user and shares failure state with offline detai
   await row.click()
   const detail = page.locator('.remote-detail')
   await expect(detail.locator('[data-status=failed]')).toHaveText('连接失败')
-  await expect(detail.locator('details code')).not.toBeVisible()
-  await detail.getByText('启动环境不可用 · 查看详情').click()
-  await expect(detail.locator('details code')).toContainText('/old/bin/enter')
+  await expect(detail.locator('.server-diagnostic .failure-details code')).not.toBeVisible()
+  await expect(detail.locator('.server-diagnostic')).toContainText('启动环境不可用')
+  await detail.getByText('查看详细信息').click()
+  await expect(detail.locator('.server-diagnostic .failure-details code')).toContainText(
+    '/old/bin/enter',
+  )
   await expect(detail.locator('.dormant')).toContainText('Codex')
   await expect(detail.locator('.dormant button').first()).toBeDisabled()
   await snap(page, 'offline-server')
@@ -564,6 +567,8 @@ test('server draft cancellation, rescan, manual validation and back', async ({ p
   await page.getByLabel('地址', { exact: true }).fill('discard.example.com:88888')
   await page.getByText('开始连接').click()
   await expect(page.getByRole('alert')).toContainText('端口范围')
+  await expect(page.getByLabel('地址', { exact: true })).toHaveAttribute('aria-invalid', 'true')
+  await snap(page, 'address-invalid')
   await page.locator('.quick-host').first().click()
   await page.evaluate(() => {
     ;(window as any).scanError = '检测超时'
@@ -769,6 +774,7 @@ test('connection rings stay at the right edge and vertically centered for both r
   await page.getByRole('button', { name: '进入', exact: true }).click()
   await openFirst(page)
   await expect(page.locator('.screen > .opening')).toBeVisible()
+  await expect(page.locator('.screen > .opening')).toHaveText('正在恢复对话…')
   await page.keyboard.press('Meta+n')
   await startChat(page, false)
   await expect(page.locator('.current .activity-ring')).toBeVisible()
