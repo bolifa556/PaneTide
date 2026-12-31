@@ -43,7 +43,7 @@ fn ensure(c: &Connection, p: &mut Project) -> Result<(), String> {
     Ok(())
 }
 pub fn push(c: &Connection, change: &Change, next: &mut Account) -> Result<(), String> {
-    if c.agent != Agent::Codex {
+    if c.instance.is_nil() || c.agent != Agent::Codex {
         return Ok(());
     }
     let prior = |id: Uuid| c.profile.projects.iter().find(|p| p.id == id);

@@ -418,7 +418,7 @@ pub async fn environment_setup(
             if let Some(a) = active.as_ref() {
                 (
                     a.conn.target.clone(),
-                    Some(a.conn.agent),
+                    (!a.conn.instance.is_nil()).then_some(a.conn.agent),
                     a.conn.device.route,
                 )
             } else {

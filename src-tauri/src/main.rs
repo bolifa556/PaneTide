@@ -10,6 +10,7 @@ mod accounts;
 mod agent_setup;
 mod background;
 mod bridge;
+mod choices;
 mod desktop_store;
 mod direct;
 mod endpoint;
@@ -82,7 +83,6 @@ struct Desktop {
     controller: local_tools::desktop::Controller,
     preview: preview::Preview,
     data: PathBuf,
-    pending: Arc<Mutex<Option<profile::Pending>>>,
     session: Arc<Mutex<Option<Auth>>>,
 }
 // macOS can send Destroyed and Exit for the same quit. Never wait on a
@@ -173,7 +173,6 @@ impl Desktop {
             drop(links);
         });
         let session = self.session.clone();
-        let pending = self.pending.clone();
         let handshake = self.ssh_handshake.clone();
         let ssh = done.clone();
         std::thread::spawn(move || {
@@ -191,7 +190,6 @@ impl Desktop {
                 }
                 drop(auth);
             }
-            pending.lock().unwrap().take();
             handshake.lock().unwrap().take();
             drop(ssh);
         });
@@ -229,7 +227,7 @@ async fn bootstrap(
         }
         let mut boot = serde_json::json!({});
         let mut active = desktop.session.lock().map_err(|_| "登录状态不可用")?;
-        if active.is_none() && desktop.pending.lock().unwrap().is_none() {
+        if active.is_none() {
             match ssh_prompt::scoped(quiet.unwrap_or(false), None, || {
                 profile::remember::restore(&desktop.data, Some(&desktop))
             }) {
@@ -276,10 +274,13 @@ async fn bootstrap(
     .await
 }
 #[tauri::command]
-async fn login(state: crate::servers::Scope, mut request: Login) -> Result<uuid::Uuid, String> {
+async fn login(
+    state: crate::servers::Scope,
+    mut request: Login,
+) -> Result<serde_json::Value, String> {
     let desktop = state.inner().clone();
     blocking(move || {
-        let active = desktop.session.lock().map_err(|_| "登录状态不可用")?;
+        let mut active = desktop.session.lock().map_err(|_| "登录状态不可用")?;
         if active.is_some() || desktop.direct.lock().unwrap().is_some() {
             return Err("请先退出当前入口".into());
         }
@@ -290,52 +291,13 @@ async fn login(state: crate::servers::Scope, mut request: Login) -> Result<uuid:
             .config()
             .username
             .ok_or("请先登录本机账户")?;
-        let pending = profile::authenticate(request)?;
-        let id = pending.id;
-        *desktop.pending.lock().unwrap() = Some(pending);
-        Ok(id)
-    })
-    .await
-}
-#[tauri::command]
-async fn detect_agents(
-    state: crate::servers::Scope,
-    id: uuid::Uuid,
-    options: profile::Options,
-) -> Result<profile::Probe, String> {
-    let pending = state.pending.clone();
-    blocking(move || {
-        let server = pending
-            .lock()
-            .unwrap()
-            .clone()
-            .filter(|p| p.id == id)
-            .ok_or("请重新登录")?;
-        server.detect(&options).map(|(_, probe)| probe)
-    })
-    .await
-}
-#[tauri::command]
-async fn open_agent(
-    state: crate::servers::Scope,
-    id: uuid::Uuid,
-    options: profile::Options,
-) -> Result<serde_json::Value, String> {
-    let desktop = state.inner().clone();
-    blocking(move || {
-        let mut active = desktop.session.lock().unwrap();
-        let mut pending = desktop.pending.lock().unwrap();
-        let server = pending.clone().filter(|p| p.id == id).ok_or("请重新登录")?;
+        let options = profile::Options::server(&request.target);
+        let server = profile::authenticate(request)?;
         profile::remember::provision(&desktop.data, desktop.tools())?;
         let mut auth = profile::activate(&desktop.data, server, options.clone())?;
         #[cfg(all(debug_assertions, feature = "ui-tests", target_os = "macos"))]
         {
             auth = qa::terminal_history(auth)?;
-        }
-        if active.is_some() {
-            network::account::disconnect(&desktop);
-            desktop.pool.close_all();
-            desktop.bridge.shutdown();
         }
         let mut conn = auth.connection_reply();
         if let Some(control) = auth.conn.target.control.as_ref() {
@@ -363,7 +325,6 @@ async fn open_agent(
                 conn["loginWarning"] = reason.into();
             }
         }
-        pending.take();
         *active = Some(auth);
         drop(active);
         if let Ok(n) = desktop.node() {
@@ -388,12 +349,10 @@ async fn update_profile(state: crate::servers::Scope, change: Change) -> Result<
 }
 #[tauri::command]
 async fn logout(state: crate::servers::Scope) -> Result<(), String> {
-    let pending = state.pending.clone();
     blocking(move || {
         if state.session.lock().unwrap().is_some() {
             return Err("请在服务器详情中断开连接".into());
         }
-        pending.lock().unwrap().take();
         state.ssh_handshake.lock().unwrap().take();
         Ok(())
     })
@@ -418,7 +377,7 @@ async fn diagnose(state: crate::servers::Scope) -> Result<serde_json::Value, Str
             return servers::program_check(&target, &target.root);
         };
         let folder = t.profile.default_workspace.clone();
-        if t.agent != profile::Agent::Codex {
+        if t.instance.is_nil() || t.agent != profile::Agent::Codex {
             return servers::program_check(&t.target, &folder);
         }
         let cmd = t.target.inside(&format!(
@@ -606,6 +565,8 @@ fn main() {
                 let root = storage::location().unwrap_or_default();
                 // A bad local profile must still have a visible retry path.
                 shell::install(app.handle(), &root);
+                #[cfg(windows)]
+                let _ = background::install(app.handle());
                 accounts::prepare(app.handle());
             }
             #[cfg(all(debug_assertions, feature = "ui-tests", target_os = "macos"))]
@@ -627,6 +588,15 @@ fn main() {
                 shell::changed(window.app_handle());
             }
             if window.try_state::<Desktop>().is_none() {
+                #[cfg(windows)]
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if window.label() == "main"
+                        && background::install(window.app_handle()).is_ok()
+                        && window.hide().is_ok()
+                    {
+                        api.prevent_close();
+                    }
+                }
                 return;
             }
             if let tauri::WindowEvent::Focused(focused) = event {
@@ -702,11 +672,11 @@ fn main() {
                 background::task_alert,
                 servers::available_agents,
                 profile::change_ssh_key,
+                profile::server_launcher,
                 profile::remove_program,
                 bootstrap,
                 ssh_prompt::ssh_reply,
                 ssh_prompt::dropped_key,
-                direct::direct_probe,
                 direct::direct_open,
                 environment::environment_setup,
                 environment::program_environment,
@@ -728,8 +698,6 @@ fn main() {
                 window_opacity,
                 drag_window,
                 login,
-                detect_agents,
-                open_agent,
                 logout,
                 update_profile,
                 runtime::browse_directory,
@@ -761,7 +729,12 @@ fn main() {
                 }
                 if !matches!(
                     invoke.message.command(),
-                    "window_ready" | "local_status" | "local_account" | "update_health"
+                    "window_ready"
+                        | "local_status"
+                        | "local_account"
+                        | "update_health"
+                        | "quit_after_save"
+                        | "remember_theme"
                 ) && invoke
                     .message
                     .webview_ref()

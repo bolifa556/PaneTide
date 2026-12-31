@@ -11,6 +11,8 @@ import type { DesktopInfo } from './useServers'
 import './base.css'
 import './motion.css'
 
+document.documentElement.dataset.platform = localOS()
+
 function Ready({ failed = false, platform = localOS() }: { failed?: boolean; platform?: string }) {
   const [rolledBack, set] = useState(false)
   useEffect(() => {

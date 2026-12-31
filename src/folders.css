@@ -223,7 +223,7 @@
   color: var(--muted);
 }
 .folder-info.danger {
-  font: 12px system-ui;
+  font: 12px var(--ui);
   white-space: normal;
   overflow-wrap: anywhere;
   max-height: 74px;

@@ -565,7 +565,7 @@ export function RoomView({
           </section>
         </div>
       )}
-      <div className="thread-column thread-foot">
+      {!compose?.noAgent && <div className="thread-column thread-foot">
         {!goal && !r.key && r.draftGoal && (
           <DraftGoal rooms={rooms} disabled={launching || !!r.delivery.pending} />
         )}
@@ -712,7 +712,7 @@ export function RoomView({
             </div>
           </>
         )}
-      </div>
+      </div>}
     </div>
   )
 }

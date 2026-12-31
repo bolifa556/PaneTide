@@ -253,7 +253,6 @@ mod tests {
             &resolve(&root, Some(&key)).unwrap().session,
             &slot.session
         ));
-        assert!(!Arc::ptr_eq(&slot.pending, &root.pending));
         assert!(resolve(&root, Some("")).is_err());
         root.servers.lock().unwrap().clear();
         assert!(resolve(&root, Some(&key)).is_err());

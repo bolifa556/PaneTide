@@ -67,9 +67,6 @@
         opacity 0.125s ease-out,
         visibility 0s 0.125s;
     }
-    .agent-picker {
-      view-transition-name: entry-card;
-    }
     .entry-fields form {
       animation: form-in 0.21s var(--glide);
     }

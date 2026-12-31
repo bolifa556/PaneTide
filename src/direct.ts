@@ -1,14 +1,11 @@
 import type { Connection, Target, Probe, Scan, Chat } from './types'
 import { onServer } from './routes'
-import { loginApi } from './api'
 
 // A direct connection has no account profile. Keep its terminal labels in
 // memory only, and never call the managed history or account endpoints.
 export function directApi(slot: string, target: Target) {
   const invoke = onServer(slot)
   return {
-    ...loginApi(slot),
-    detect: (_: string, options: Scan) => invoke<Probe>('direct_probe', { target, options }),
     enter: async (_: string, options: Scan): Promise<Connection> => {
       const { workspace, root, agents } = await invoke<Probe & { workspace: string }>('direct_open', {
         target,
@@ -19,7 +16,7 @@ export function directApi(slot: string, target: Target) {
         agent: options.kind,
         id: crypto.randomUUID(),
         projectId: null,
-        name: agents[0].name,
+        name: agents[0]?.name ?? '',
         cwd: root,
         created: now,
         updated: now,
@@ -28,7 +25,7 @@ export function directApi(slot: string, target: Target) {
       return {
         direct: true,
         agent: options.kind,
-        target: { ...target, root, codex: options.path!, launcher: '' },
+        target: { ...target, root, codex: options.path ?? '', launcher: '' },
         workspace,
         runtimeHome: root,
         hostHome: root,
@@ -38,7 +35,7 @@ export function directApi(slot: string, target: Target) {
           account: workspace,
           version: 1,
           projects: [],
-          chats: [chat],
+          chats: options.path ? [chat] : [],
           devices: [],
           defaultWorkspace: root,
           instructions: '',

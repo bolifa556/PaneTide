@@ -35,7 +35,7 @@ export function WindowControls() {
   const act = async (name: 'close' | 'minimize' | 'toggleMaximize', title: string) => {
     try {
       // close emits CloseRequested just like Alt+F4. The backend decides
-      // whether to park the workspace or actually close a signed-out window.
+      // how to handle the request on each platform.
       await getCurrentWindow()[name]()
       fail('')
     } catch {

@@ -20,6 +20,7 @@ import { stationChange } from './useServers'
 import { Retention } from './chat/retention'
 import { forgetChatView } from './chat/viewState'
 import { discardDraft, pageKey, draftKey, writeText, restoreDraft } from './drafts'
+import { useSharedChoices } from './sharedChoices'
 import { useStations } from './useStations'
 import { useServers } from './useServers'
 import { raw, local, slotOf, wireSlot } from './routes'
@@ -223,6 +224,7 @@ export function useWorkspace(
   wallpaper: ReturnType<typeof useWallpaper>,
   key: string,
 ) {
+  const [adding, setAdding] = useState<string>()
   const settingsScroll = useRef(new Map<string, number>())
   const stations = useStations()
   const servers = useServers(machine, key, stations.snapshot, hidden)
@@ -328,6 +330,7 @@ export function useWorkspace(
   }, [view])
   const [preview, setPreview] = useState<Look | null>(null)
   const [toast, setToast] = useState(c.loginWarning ?? '')
+  const shared = useSharedChoices(stations, servers, setToast, saved)
   useEffect(() => {
     const warn = () => setToast('本机数据保存失败，请检查磁盘空间与目录权限')
     window.addEventListener('panetide:save-failed', warn)
@@ -415,12 +418,16 @@ export function useWorkspace(
     setActive(id)
     focusInput(id)
   }
-  const patch = (p: Partial<Local>) => setSaved((s) => ({ ...s, ...p }))
+  const patch = (p: Partial<Local>) => {
+    if ('defaultAgent' in p) shared.select(p.defaultAgent)
+    setSaved((s) => ({ ...s, ...p }))
+  }
   const prefs = (p: Partial<Look>) => {
     setPreview(null)
     setSaved((s) => ({ ...s, look: { ...s.look, ...p } }))
   }
   const showView = (v: View | null) => {
+    setAdding(undefined)
     setPopup(null)
     setPreview(null)
     const next = v === view ? null : v
@@ -669,6 +676,7 @@ export function useWorkspace(
         .change({ type: 'reference', id: raw(id), data: p?.device ? { project: p.id } : null })
         .catch((e) => setToast(String(e)))
     }
+    if (p && agent) shared.select(agent, p.id)
     setSaved((old) => {
       const bindings = { ...old.bindings }
       if (workspace) bindings[id] = { project: p?.id ?? '', workspace }
@@ -692,11 +700,10 @@ export function useWorkspace(
     const slot = servers.editor?.id
     if (!servers.enter(connection) || slot === undefined) return
     servers.inspect(null)
-    if (connection.direct) select(local(slot, connection.profile.chats[0].id))
-    else if (!servers.saved.length) {
+    if (!servers.saved.length) {
       patch({ folded: connection.profile.projects.slice(1).map((p) => local(slot, p.id)) })
-      setView(null)
     }
+    setView('remote')
   }
   const relayout = (next: Tree, animate = true) => {
     if (next === tree || view || home) return
@@ -1060,7 +1067,11 @@ export function useWorkspace(
       explicit ??
       other?.choice ??
       (source && choiceFor(source, servers.get(slotOf(source.id))?.c)) ??
-      (projectId ? saved.projectAgents[projectId] : saved.defaultAgent)
+      shared.resolve(
+        choices,
+        projectId ? saved.projectAgents[projectId] : saved.defaultAgent,
+        projectId || undefined,
+      )
     const host = project && !project.device ? slotOf(project.id) : destination
     const option = selected
       ? choices.find((a) => a.key === selected)
@@ -1534,6 +1545,7 @@ export function useWorkspace(
     servers,
     stations,
     programs,
+    shared,
     agentLogins,
     reportLogin,
     page,
@@ -1571,6 +1583,12 @@ export function useWorkspace(
     workspaceName,
     workspaceOnline,
     showDevice,
+    adding,
+    setAdding,
+    addProgram(kind: 'device' | 'server', id: string) {
+      showDevice({ kind, id })
+      setAdding(kind + ':' + id)
+    },
     undoLayout: layoutStep(journal.past, journal.future),
     redoLayout: layoutStep(journal.future, journal.past),
     relayout,

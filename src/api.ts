@@ -1,14 +1,12 @@
 import { open } from '@tauri-apps/plugin-dialog'
 import { homeDir, join } from '@tauri-apps/api/path'
-import type { Bootstrap, Connection, LoginParams, Scan, Probe } from './types'
+import type { Bootstrap, Connection, LoginParams } from './types'
 import { slotOf, raw, onServer } from './routes'
 export const loginApi = (slot = '') => {
   const invoke = onServer(slot)
   return {
     bootstrap: (quiet = false, formOnly = false) => invoke<Bootstrap>('bootstrap', { quiet, formOnly }),
-    login: (request: LoginParams) => invoke<string>('login', { request }),
-    detect: (id: string, options: Scan) => invoke<Probe>('detect_agents', { id, options }),
-    enter: (id: string, options: Scan) => invoke<Connection>('open_agent', { id, options }),
+    login: (request: LoginParams) => invoke<Connection>('login', { request }),
     chooseKey: async () => {
       const defaultPath = await homeDir()
         .then((home) => join(home, '.ssh'))
@@ -21,6 +19,7 @@ export const loginApi = (slot = '') => {
 export const api = loginApi()
 import type { Account, Chat, Project } from './types'
 export type Change =
+  | import('./sharedChoices').Preferences
   | { type: 'removeProject'; id: string; native?: boolean }
   | { type: 'project'; project: Project }
   | { type: 'chat'; chat: Chat }

@@ -142,24 +142,9 @@
       await click('.host-form .server-heading button')
     const alias = await until(quick, 'SSH alias')
     alias.click()
-    const program = await until(
-      () => all('.agent-list button').find((el) => el.querySelector('b')?.textContent === kind),
-      'SSH program listing',
-      45000,
-    )
-    await emit(
-      'programs ' +
-        all('.agent-list button')
-          .map((b) => b.querySelector('b').textContent + ' ' + (b.disabled ? 'unavailable' : 'ready'))
-          .join(', '),
-    )
-    await shot('agents')
-    const starts = all('.agent-list button b').map((b) => b.getBoundingClientRect().left)
-    if (Math.max(...starts) - Math.min(...starts) > 1) throw Error('misaligned agent rows')
-    if (program.disabled) throw Error('program unavailable')
-    program.click()
-    await wait(80)
-    await click('.agent-picker .submit')
+    await until(() => q('.server-row') && !q('.server-entry'), 'SSH server listing', 45000)
+    await shot('server-added')
+    await click('.settings-title .back')
     await until(() => q('.empty h1') && !q('.login-box'), 'server session', 50000)
     if (q('[data-chat]')) throw Error('nonempty QA profile')
     openMenu(q('.choose-agent'))

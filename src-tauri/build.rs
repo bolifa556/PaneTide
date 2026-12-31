@@ -18,6 +18,26 @@ fn main() {
         println!("cargo:rerun-if-changed={path}");
     }
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        for path in [
+            "src/tray_windows.c",
+            "../scripts/display-theme.mjs",
+            "../src/appearance.ts",
+        ] {
+            println!("cargo:rerun-if-changed={path}");
+        }
+        let palette = std::process::Command::new("node")
+            .arg("../scripts/display-theme.mjs")
+            .arg("--tray")
+            .output()
+            .unwrap();
+        assert!(palette.status.success());
+        std::fs::write(out.join("tray_colors.h"), palette.stdout).unwrap();
+        cc::Build::new()
+            .include(&out)
+            .file("src/tray_windows.c")
+            .compile("panetide_tray");
+    }
     let packed = std::process::Command::new("node")
         .arg("../scripts/pack-session.mjs")
         .arg(out.join("session.cjs.gz"))

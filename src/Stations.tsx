@@ -263,7 +263,7 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
                 remove={async () => {
                   await stations.change({ type: 'removeProgram', key: a.key })
                   forgetProgram(deviceChoice(d.id, a.key))
-                  if (m.saved.defaultAgent === deviceChoice(d.id, a.key))
+                  if (m.shared.resolve(m.programs(), m.saved.defaultAgent) === deviceChoice(d.id, a.key))
                     m.patch({ defaultAgent: undefined })
                   const slot = m.servers.list.find(
                     (s) => s.c.station?.device === d.id && s.c.station.program === a.key,
@@ -420,7 +420,7 @@ export function programItems(
 function NewChatChoices({ m }: { m: Model }) {
   const groups = agentGroups(m)
   const all = groups.flatMap((g) => g.agents)
-  const selected = m.saved.defaultAgent
+  const selected = m.shared.resolve(m.programs(), m.saved.defaultAgent)
   const missing = !!selected && !all.some((a) => a.key === selected)
   const favorite = (key?: string) => m.patch({ defaultAgent: key })
   return (

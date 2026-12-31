@@ -190,7 +190,8 @@ function ProjectRow({
   const [choosing, choose] = useState(false)
   const groups = agentGroups(m, p)
   const options = groups.flatMap((g) => g.agents)
-  const last = options.find((o) => o.key === m.saved.projectAgents[p.id])
+  const selected = m.shared.resolve(options, m.saved.projectAgents[p.id], p.id)
+  const last = options.find((o) => o.key === selected)
   const start = () => {
     if (!options.length || m.saved.pages.some((v) => v.projectId === p.id && !v.separate)) m.create(p.id)
     else if (last || options.length === 1) (last || options[0]).select()

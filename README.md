@@ -2,15 +2,15 @@
 
 把本机、其他个人设备和 SSH 服务器上的编程 Agent 放进同一个工作台。你可以在左边检查本机改动，右边让服务器跑测试，再开一条侧聊核对结果。每个面板独立保留草稿、进度和阅读位置。
 
-## 下载 0.38.0
+## 下载 0.39.0
 
 | 系统 | 下载 ZIP | 解压后打开 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.38.0/PaneTide-0.38.0-macOS-arm64.zip) | `PaneTide.app` |
-| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.38.0/PaneTide-0.38.0-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
-| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.38.0/PaneTide-0.38.0-Linux-x64.zip) | `PaneTide/PaneTide` |
+| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.0/PaneTide-0.39.0-macOS-arm64.zip) | `PaneTide.app` |
+| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.0/PaneTide-0.39.0-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
+| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.0/PaneTide-0.39.0-Linux-x64.zip) | `PaneTide/PaneTide` |
 
-[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.38.0) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
+[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.39.0) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
 
 将整个压缩包解压到有写入权限的本地目录。移动时保留完整文件夹，应用数据随系统账号保存。请从本仓库的 Release 下载，核对校验值并保留系统安全保护。
 
@@ -22,7 +22,7 @@
 
 ## 从第一条对话开始
 
-1. **登录本机。** 首次输入用户名和密码会创建本机账户。打开「设备管理」，选择本机或添加 SSH 服务器。
+1. **登录本机。** 输入用户名即可登录。相同用户名连接同一服务器账户或配对个人设备后可同步配置。打开「设备管理」，选择本机或添加 SSH 服务器。
 2. **添加 Agent。** 进入「添加 Agent」，点相应行的「添加」。已登录过的程序可选「使用已安装的应用」，选择应用或所在目录。也可以选「下载并授权」，按厂商提示完成登录。
 3. **发送问题。** 在「新建对话」右侧选择程序，可用星标设为默认。新页面先保存草稿，首次发送时才启动会话。新建项目时可以单独选择工作区。
 
@@ -63,7 +63,7 @@
 | 在当前聊天中查找 | ⌘F | Ctrl+F |
 | 跳到下一条需要处理的对话 | ⌘⇧J | Ctrl+Shift+J |
 | 在主聊天和侧聊间切换输入焦点 | ⌘⌥1 / 2 | Ctrl+Alt+1 / 2 |
-| 紧急停止电脑控制 | ⌘⇧Esc | 控制提示或托盘菜单 |
+| 紧急停止电脑控制 | ⌘⇧Esc | Windows 使用控制提示，Ubuntu 也可使用托盘菜单 |
 
 ## 连接、权限与数据
 

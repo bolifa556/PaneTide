@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type RefObject } from 'react'
 import { DropdownMenu as Menu } from 'radix-ui'
-import { ChevronDown, ChevronRight, LockKeyhole, LockKeyholeOpen, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Plus, LockKeyhole, LockKeyholeOpen, Trash2 } from 'lucide-react'
 import { agentGroups, programItems } from './Stations'
+import { serverPrograms, serverChoice, deviceChoice } from './agents'
 import { AgentIcon } from './AgentEditor'
 import { SplitMenu, HidePane } from './ConversationMenu'
 import type { Model } from './useWorkspace'
@@ -110,9 +111,10 @@ export function useCompose(
   const scope = programScope(page.choice, m.profile.account, project, current)
   const cache = useKnown(scope)
   const menuState = useMenuStatus(page.choice)
-  const prior = useMemo(
-    () => (draft ? lastSelection(scope) : {}),
-    [id, scope.choice, scope.account, scope.version, scope.scope],
+  const synced = m.shared.settings(page.choice)
+  const prior = useMemo<ReturnType<typeof lastSelection>>(
+    () => (draft ? (synced ?? lastSelection(scope)) : {}),
+    [id, scope.choice, scope.account, scope.version, scope.scope, synced],
   )
   const menu = useMemo(
     () => (draft ? draftMenu(scope, current) : null),
@@ -176,7 +178,7 @@ export function useCompose(
   useLayoutEffect(() => {
     if (draft && active && ready && !m.popup && !document.querySelector('[role=menu],[role=dialog]'))
       input()?.focus({ preventScroll: true })
-  }, [ready, active])
+  }, [ready, active, current?.key])
   if (!draft) return
   function configure(key: string) {
     if (waiting || page.choice === key) return
@@ -236,6 +238,7 @@ export function useCompose(
       m.showDevice({ kind: 'device', id: page.choice.split(':')[1] })
     else manage()
   }
+  const noAgent = !waiting && !dirty && !page.dirty && !programs.length && !(page.projectId && !project)
   const name = current?.name || page.label || '选择 Agent'
   const target =
     !project || !current
@@ -299,7 +302,9 @@ export function useCompose(
       </Menu.Root>
     </div>
   )
-  const greeting = (
+  const greeting = noAgent ? (
+    <AgentGuide m={m} />
+  ) : (
     <>
       {!waiting && current && (!page.projectId || project) && (
         <DraftGreeting
@@ -416,7 +421,8 @@ export function useCompose(
       : undefined,
   }
   return {
-    stamp,
+    stamp: noAgent ? null : stamp,
+    noAgent,
     greeting,
     editor,
     menu,
@@ -425,6 +431,86 @@ export function useCompose(
     waiting,
     terminal: mode === 'terminal',
   }
+}
+
+function AgentGuide({ m }: { m: Model }) {
+  const local = m.localDevice
+  const servers = m.servers.list.filter((s) => !s.c.station)
+  const pending = !m.stations.snapshot || m.servers.loading.length > 0
+  if (pending) return <DraftGreeting kind="custom" message="正在连接设备…" />
+  const offline = m.servers.saved.find(
+    (s) => !s.station && !m.servers.get(s.id) && s.details?.agents.length,
+  )
+  if (offline && !servers.length)
+    return (
+      <DraftGreeting kind="custom" message="设备未连接">
+        <button
+          className="secondary"
+          onClick={() => void m.servers.connect(offline.id).catch((e) => m.setToast(String(e)))}
+        >
+          重新连接
+        </button>
+      </DraftGreeting>
+    )
+  const inactive = servers.flatMap((s) =>
+    serverPrograms(s.c)
+      .filter(
+        (p) => p.signedOut || (p.instance && m.agentLogins[serverChoice(s.id, p.instance)] === false),
+      )
+      .map((p) => ({ s, p })),
+  )[0]
+  if (inactive)
+    return (
+      <DraftGreeting kind={inactive.p.kind} message={inactive.p.name + ' 尚未登录'}>
+        <button
+          className="secondary"
+          onClick={() => m.showDevice({ kind: 'server', id: inactive.s.id })}
+        >
+          查看授权
+        </button>
+      </DraftGreeting>
+    )
+  const own = m.stations.snapshot?.local.agents.find(
+    (a) => m.agentLogins[deviceChoice(local.id, a.key)] === false,
+  )
+  if (own)
+    return (
+      <DraftGreeting kind={own.kind} message={own.name + ' 尚未登录'}>
+        <button className="secondary" onClick={() => m.showDevice({ kind: 'device', id: local.id })}>
+          查看授权
+        </button>
+      </DraftGreeting>
+    )
+  const addHere = () => m.addProgram('device', local.id)
+  const label = (
+    <>
+      <Plus size={15} />
+      添加 Agent
+    </>
+  )
+  return (
+    <DraftGreeting kind="custom" message="添加 Agent 以开始对话">
+      {!servers.length ? (
+        <button className="secondary" onClick={addHere}>
+          {label}
+        </button>
+      ) : (
+        <Menu.Root modal={false}>
+          <Menu.Trigger className="secondary">{label}</Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Content className="menu" sideOffset={6} collisionPadding={10}>
+              <Menu.Item onSelect={addHere}>本机</Menu.Item>
+              {servers.map((s) => (
+                <Menu.Item key={s.id} onSelect={() => m.addProgram('server', s.id)}>
+                  {m.servers.name(s.id)}
+                </Menu.Item>
+              ))}
+            </Menu.Content>
+          </Menu.Portal>
+        </Menu.Root>
+      )}
+    </DraftGreeting>
+  )
 }
 
 function DraftChoices({

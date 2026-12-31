@@ -191,13 +191,14 @@ export default function Conversation({
     const project = m.profile.projects.find((p) => p.id === chat.projectId)
     const program = m.programs(project).find((a) => a.key === key)
     if (!program || (chat.projectId && !project)) return
-    rememberSelection(
+    const stored = rememberSelection(
       programScope(key, m.profile.account, project, program),
       id,
       created.current,
       main.settings,
       main.controls,
     )
+    if (stored) m.shared.remember(key, stored, created.current)
     created.current = undefined
   }
   const applied = useRef(new Set<string>())

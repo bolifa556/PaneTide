@@ -235,7 +235,7 @@
   border-radius: 5px;
   background: color-mix(in srgb, currentColor 7%, transparent);
   color: var(--sub);
-  font: 500 11px/1 system-ui;
+  font: 500 11px/1 var(--ui);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.25px;
   visibility: hidden;
@@ -434,7 +434,7 @@
   background: linear-gradient(142deg, color-mix(in srgb, var(--accent) 64%, var(--fg)), var(--accent));
   color: var(--on-accent);
   flex-shrink: 0;
-  font: 500 9px system-ui;
+  font: 500 9px var(--ui);
 }
 .project-info {
   background: var(--panel);

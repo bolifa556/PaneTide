@@ -87,21 +87,6 @@ pub fn available(target: &Target) -> Result<Value, String> {
     )
 }
 #[tauri::command]
-pub async fn direct_probe(
-    state: Scope,
-    mut target: Target,
-    options: Options,
-) -> Result<Value, String> {
-    if state.local.is_none() {
-        return Err("请从添加服务器进入".into());
-    }
-    blocking(move || {
-        state.prepare_ssh(&mut target)?;
-        probe(&target, &options)
-    })
-    .await
-}
-#[tauri::command]
 pub async fn direct_open(
     state: Scope,
     mut target: Target,
@@ -112,14 +97,13 @@ pub async fn direct_open(
     }
     blocking(move || {
         state.prepare_ssh(&mut target)?;
-        let path = options.path.as_ref().ok_or("未选择程序")?;
         let result = probe(&target, &options)?;
-        if result["agents"][0]["path"].as_str() != Some(path.as_str()) {
+        if options.path.as_deref() != result["agents"][0]["path"].as_str() {
             return Err("程序路径不可用".into());
         }
         target.launcher.clear();
         target.root = result["root"].as_str().ok_or("无效目录")?.into();
-        target.codex = path.clone();
+        target.codex = options.path.unwrap_or_default();
         let active = state.session.lock().unwrap();
         let mut direct = state.direct.lock().unwrap();
         if active.is_some()

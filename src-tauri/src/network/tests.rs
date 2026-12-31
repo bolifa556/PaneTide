@@ -73,7 +73,13 @@ async fn wait(ok: impl Fn() -> bool) {
     .expect("state transition timed out")
 }
 pub(super) async fn establish(a: &Temp, b: &Temp) {
+    establish_mode(a, b, false).await
+}
+async fn establish_mode(a: &Temp, b: &Temp, personal: bool) {
     pair(a, b);
+    for n in [a, b] {
+        n.pair.lock().unwrap().as_mut().unwrap().personal = personal;
+    }
     let client = a.0.clone();
     let server = b.0.clone();
     let task = tokio::spawn(async move { connect(&client, &server, PathKind::Lan, true).await });
@@ -1366,4 +1372,31 @@ for line in sys.stdin:
             .unwrap(),
         "fixture-id"
     );
+}
+
+#[tokio::test]
+async fn choices_sync_between_paired_accounts() {
+    let a = Temp::new();
+    let b = Temp::new();
+    for n in [&a, &b] {
+        n.station
+            .update(|s| {
+                s.username = Some("alice".into());
+                Ok(())
+            })
+            .unwrap();
+    }
+    let data = |at| {
+        serde_json::from_value::<crate::choices::Choices>(
+            serde_json::json!({"default":{"at":at,"author":a.station.id,"program":"ssh:abc"}}),
+        )
+        .unwrap()
+    };
+    a.receive_choices(data(10)).unwrap();
+    establish_mode(&a, &b, true).await;
+    wait(|| *b.station.config().choices == data(10)).await;
+    b.receive_choices(data(11)).unwrap();
+    wait(|| *a.station.config().choices == data(11)).await;
+    a.receive_choices(data(9)).unwrap();
+    assert_eq!(*a.station.config().choices, data(11));
 }

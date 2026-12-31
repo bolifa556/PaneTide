@@ -57,16 +57,6 @@ impl Destination {
             t.launcher.clear();
             return Ok(Some(t));
         }
-        if let Some(p) = state
-            .pending
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|p| p.id == self.route)
-        {
-            let t = p.runtime_for(self.launcher.as_deref().unwrap_or("auto"))?;
-            return Ok(Some(if self.native { t.host_runtime()? } else { t }));
-        }
         if state.pool.owner() == self.route {
             if let Some((t, _)) = state.direct.lock().unwrap().as_ref() {
                 return Ok(Some(t.clone()));

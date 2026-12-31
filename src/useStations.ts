@@ -30,6 +30,7 @@ export type PairState = {
   waiting?: boolean
 }
 export type Snapshot = {
+  choices?: import('./sharedChoices').Choices
   references?: Record<string, { data: Project | { project: string } | null }>
   username?: string
   privateNetwork?: boolean
@@ -53,6 +54,7 @@ export type Snapshot = {
   }
 }
 type Edit =
+  | import('./sharedChoices').Preferences
   | { type: 'reference'; id: string; data: Project | { project: string } | null }
   | { type: 'network'; private: boolean }
   | { type: 'transit'; enabled: boolean }

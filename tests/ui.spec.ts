@@ -1,13 +1,14 @@
 import { test, expect, type Page, type Locator } from '@playwright/test'
 import { mockIpc, startChat, splitLegacy } from './ipc'
 const errors: Error[] = []
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, info) => {
   errors.length = 0
   page.on('pageerror', (e) => errors.push(e))
   await mockIpc(page)
   await page.goto('/')
   await page.locator('.welcome-add').click()
-  await page.locator('.quick-host:enabled').first().click()
+  if (!/^(login, key selection|server draft cancellation|connection setup stays)/.test(info.title))
+    await page.locator('.quick-host:enabled').first().click()
 })
 test.afterEach(() => expect(errors.map((e) => e.message)).toEqual([]))
 async function chooseApp(page: Page, label: string, app: string) {
@@ -20,7 +21,7 @@ async function reconnect(page: Page) {
   await page.locator('.quick-host:enabled').first().click()
 }
 async function enter(page: Page) {
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await expect(page.locator('.app')).toBeVisible()
 }
 async function openFirst(page: Page) {
@@ -68,7 +69,6 @@ async function finishLayout(page: Page) {
 }
 test('login, key selection, creation confirmation and safe failure', async ({ page }) => {
   await snap(page, 'login')
-  await page.getByText('切换服务器').click()
   await snap(page, 'servers')
   await page.getByLabel('地址', { exact: true }).fill('dev@dev.example.com')
   await page.getByLabel('指定 SSH 私钥').click()
@@ -76,9 +76,9 @@ test('login, key selection, creation confirmation and safe failure', async ({ pa
   await snap(page, 'manual')
   await page.getByText('开始连接').click()
   await expect(page.getByPlaceholder('入口账号')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '进入', exact: true })).toBeVisible()
+  await expect(page.locator('.server-row')).toBeVisible()
   await snap(page, 'agents')
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await expect(page.locator('.app')).toBeVisible()
 })
 test('sidebar aligns the project and chat text with Desktop spacing', async ({ page }) => {
@@ -278,7 +278,7 @@ test('routing retries do not replay input and another writer needs explicit take
   await page.evaluate(() => {
     ;(window as any).startupExits = [74, 74, 72]
   })
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await openFirst(page)
   await expect(page.getByText('接管此会话')).toBeVisible()
   await snap(page, 'takeover')
@@ -407,7 +407,7 @@ test('failed automatic login preserves an offline panel until the user reconnect
   await page.getByText('重试', { exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('登录信息已失效')
   await page.locator('.quick-host:enabled').first().click()
-  await expect(page.locator('.agent-picker')).toBeVisible()
+  await expect(page.locator('.server-row').first()).toBeVisible()
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
   await login(page)
 })
@@ -561,61 +561,16 @@ test('nine terminals, nested drags, Esc cancel, bounded live PTY fits', async ({
     .poll(() => page.evaluate(() => (window as any).stats.resize))
     .toBeGreaterThan(initialResize)
 })
-test('server draft cancellation, rescan, manual validation and back', async ({ page }) => {
-  await expect(page.locator('.agent-picker')).toBeVisible()
-  await page.getByText('切换服务器').click()
+test('server draft cancellation, manual validation and back', async ({ page }) => {
+  await expect(page.locator('.host-form')).toBeVisible()
   await page.getByLabel('地址', { exact: true }).fill('discard.example.com:88888')
   await page.getByText('开始连接').click()
   await expect(page.getByRole('alert')).toContainText('端口范围')
   await expect(page.getByLabel('地址', { exact: true })).toHaveAttribute('aria-invalid', 'true')
   await snap(page, 'address-invalid')
-  await page.locator('.quick-host').first().click()
-  await page.evaluate(() => {
-    ;(window as any).scanError = '检测超时'
-  })
-  await page.getByLabel('重新检测', { exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('检测超时')
-  await page.evaluate(() => {
-    ;(window as any).scanError = ''
-    ;(window as any).agents = []
-  })
-  await page.getByLabel('重新检测', { exact: true }).click()
-  await expect(page.locator('.catalog-row')).toHaveCount(6)
-  await page.evaluate(() => {
-    delete (window as any).agents
-  })
-
-  await page.getByRole('button', { name: '添加 Codex', exact: true }).click()
-  await page.getByRole('button', { name: '关联已有应用 Codex', exact: true }).click()
-  await expect(page.locator('.folder-picker')).toBeVisible()
-  await page.getByLabel('关闭目录选择器').click()
-  await page.getByLabel('重新检测', { exact: true }).click()
-  await expect(page.locator('.agent-list')).toContainText('Codex')
-  await page.getByText('启动设置').click()
-  await page.locator('.agent-picker .code').last().fill('/tmp')
-  await expect(page.locator('.agent-list')).toHaveCount(0)
-  await page.getByText('切换服务器').click()
-  await expect(page.locator('.quick-host').first()).toBeVisible()
+  await page.getByLabel('取消添加服务器').click()
+  await expect(page.locator('.welcome-add')).toBeVisible()
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
-})
-test('select another installed terminal with no Codex tools', async ({ page }) => {
-  await page.evaluate(() => {
-    ;(window as any).agents = [
-      { kind: 'codex', name: 'Codex', version: '0.180.0', path: '/usr/bin/codex', problem: '未登录' },
-      { kind: 'claude', name: 'Claude Code', version: '2.0.0', path: '/opt/claude', problem: '' },
-      { kind: 'qoder', name: 'Qoder', version: '1.0.0', path: '/opt/qoder', problem: '' },
-    ]
-  })
-  await page.getByLabel('重新检测', { exact: true }).click()
-  await expect(page.locator('.agent-list button').first()).toBeDisabled()
-  await expect(page.locator('.agent-list [aria-pressed=true]')).toContainText('Claude Code')
-  await page.getByText('Qoder', { exact: true }).click()
-  await expect(page.locator('.agent-list [aria-pressed=true]')).toContainText('Qoder')
-  await page.getByRole('button', { name: '进入', exact: true }).click()
-  await openFirst(page)
-  await expect(page.locator('.termhost')).toBeVisible()
-  await expect(page.getByText('插件管理')).toBeVisible()
-  await expect(page.locator('.compose-input')).toHaveCount(0)
 })
 test('server picker creation, navigation, hidden folders, defaults and split snapshots', async ({
   page,
@@ -771,7 +726,7 @@ test('connection rings stay at the right edge and vertically centered for both r
   await page.evaluate(() => {
     ;(window as any).keepOpening = true
   })
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await openFirst(page)
   await expect(page.locator('.screen > .opening')).toBeVisible()
   await expect(page.locator('.screen > .opening')).toHaveText('正在恢复对话…')
@@ -1396,7 +1351,7 @@ test('one shared server menu survives pane switches, account changes and refresh
   await page.getByText('清除 SSH 登录凭据', { exact: true }).click()
   await page.locator('.dialog [type=submit]').click()
   await reconnect(page)
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await openFirst(page)
   await expect(page.locator('.active .compose-input')).toBeEditable()
   await open()
@@ -2355,11 +2310,12 @@ test('connection setup stays within settings through agent detection', async ({ 
   await expect(page.locator('.entry-surface,.entry-mark,[role=dialog]')).toHaveCount(0)
   const heading = await title.elementHandle()
   await snap(page, 'account-inline')
+  await page.locator('.quick-host:enabled').first().click()
 
-  await expect(page.locator('.agent-picker')).toBeVisible()
-  expect(await heading!.evaluate((node) => node.isConnected)).toBe(true)
-  await snap(page, 'agent-inline')
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await expect(page.locator('.server-entry')).toHaveCount(0)
+  expect(await heading!.evaluate((node) => node.isConnected)).toBe(false)
+  await snap(page, 'server-added')
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await expect(page.locator('.empty')).toBeVisible()
   await expect(page.locator('.splash,.server-entry')).toHaveCount(0)
 })
@@ -4060,7 +4016,7 @@ test('multi-server split, hover, namespace and independent disconnect', async ({
   await expect(page.locator('.quick-host').first()).toContainText('work')
   await snap(page, 'server-add')
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await expect(page.locator('.server-row')).toHaveCount(2)
   await page.getByRole('button', { name: 'work', exact: true }).click()
   await page.getByLabel('重命名服务器').click()
@@ -4145,11 +4101,19 @@ test('direct SSH opens a native PTY without enrolling a server account', async (
   })
   await page.locator('.quick-host:enabled').first().click()
   await expect(page.locator('input[type=password]')).toHaveCount(0)
+  await page.locator('.server-row').filter({ hasText: '临时模式' }).click()
+  await page.getByRole('button', { name: '添加 Agent', exact: true }).click()
   await page.getByLabel('程序路径').fill('/usr/bin/codex')
-  await page.getByText('验证路径').click()
+  await page.locator('.path-editor').getByRole('button', { name: '添加', exact: true }).click()
+  await page.getByLabel('返回服务器列表').click()
   await snap(page, 'server-direct')
-  await expect(page.locator('.agent-picker')).toBeVisible()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await expect(page.locator('.server-row').first()).toBeVisible()
+  await page.getByLabel('返回工作区', { exact: true }).click()
+  await page
+    .locator('[data-chat]')
+    .filter({ hasText: /^Codex$/ })
+    .first()
+    .click()
   await expect(page.locator('.pane.active .handle')).toContainText('Codex')
   await page.locator('.pane.active').getByLabel('对话操作').click()
   await expect(page.getByRole('menu')).not.toContainText(/切换为|始终保持运行|结束终端/)
@@ -4163,7 +4127,7 @@ test('direct SSH opens a native PTY without enrolling a server account', async (
     )
     .toBe(2)
   const calls = await page.evaluate(() => (window as any).routed.map((r: any) => r.cmd))
-  for (const cmd of ['login', 'open_agent', 'update_profile', 'model_catalog', 'input_history'])
+  for (const cmd of ['login', 'update_profile', 'model_catalog', 'input_history'])
     expect(calls).not.toContain(cmd)
   await page.reload()
   await expect(page.locator('.app')).toBeVisible()

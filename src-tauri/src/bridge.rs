@@ -916,6 +916,7 @@ pub fn plugin_stop(state: crate::servers::Scope, id: Option<Uuid>) {
     }
     stop_operation(&state.bridge, id);
 }
+#[cfg(not(windows))]
 pub(crate) fn stop_all(root: &Desktop) {
     for d in crate::servers::entries(root) {
         stop_operation(&d.bridge, None)

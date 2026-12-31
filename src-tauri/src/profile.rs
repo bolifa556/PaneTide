@@ -2,10 +2,6 @@ mod programs;
 use programs::{registration, HOST};
 pub mod remember;
 use crate::ssh::{check_path, quote, Target};
-use argon2::{
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
-    Argon2,
-};
 use rand_core::OsRng;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
@@ -117,6 +113,10 @@ pub struct Account {
     #[serde(default, rename = "defaultWorkspace")]
     pub default_workspace: String,
     pub chats: Vec<Chat>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub choices: crate::choices::Choices,
+    #[serde(default)]
+    pub prompt_at: u64,
     pub instructions: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -188,9 +188,19 @@ pub struct Options {
     root: String,
     kind: Agent,
     path: Option<String>,
-    preferred: Option<String>,
     #[serde(default)]
     native: bool,
+}
+impl Options {
+    pub fn server(t: &Target) -> Self {
+        Self {
+            launcher: t.launcher.clone(),
+            root: "auto".into(),
+            kind: Agent::Codex,
+            path: None,
+            native: false,
+        }
+    }
 }
 include!(concat!(env!("OUT_DIR"), "/agents.rs"));
 #[derive(Clone, Serialize, Deserialize)]
@@ -232,7 +242,6 @@ pub struct Probe {
 #[derive(Clone)]
 pub struct Pending {
     peer_key: zeroize::Zeroizing<[u8; 32]>,
-    pub id: Uuid,
     target: Target,
     account: String,
     remote: Remote,
@@ -267,7 +276,7 @@ impl Pending {
         } else {
             default.clone()
         };
-        let mut probe = probe_programs(&target, registry, options)?;
+        let mut probe = probe_programs(&target, registry, options, options.path.is_none())?;
         // Selecting a program inside a private launcher still makes published
         // programs from the SSH host available. Use the login snapshot rather
         // than probing the other runtime again on every selection.
@@ -292,6 +301,7 @@ fn probe_programs(
     t: &Target,
     registry: Option<&Account>,
     options: &Options,
+    inventory: bool,
 ) -> Result<Probe, String> {
     check_path(&options.root)?;
     if let Some(path) = &options.path {
@@ -310,7 +320,7 @@ fn probe_programs(
                     .filter_map(|(s, _)| s.split_once(':').map(|(_, p)| p))
             })
             .collect();
-        let body = json!({"kind":options.kind,"path":options.path,"registered":registered,"hidden":hidden,
+        let body = json!({"kind":options.kind,"path":options.path,"registered":registered,"hidden":hidden,"inventory":inventory,
             "root":if native!=options.native {"auto"}else{&options.root}});
         let command = t.inside(&format!(
             "python3 -I -c {}",
@@ -367,9 +377,9 @@ pub(crate) fn available(c: &Connection) -> Result<Value, String> {
             root: "auto".into(),
             kind: c.agent,
             path: None,
-            preferred: None,
             native: false,
         },
+        false,
     )?;
     serde_json::to_value(result).map_err(|_| "无法读取 Agent 列表".into())
 }
@@ -392,25 +402,24 @@ pub fn local_name() -> String {
     #[cfg(target_os = "macos")]
     {
         static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        NAME
-            .get_or_init(|| {
-                extern "C" {
-                    fn panetide_computer_name(dst: *mut u8, len: usize) -> bool;
-                }
-                let mut name = [0u8; 512];
-                // The function copies a UTF-8 string into this live, bounded buffer.
-                if unsafe { panetide_computer_name(name.as_mut_ptr(), name.len()) } {
-                    String::from_utf8_lossy(&name)
-                        .trim_end_matches('\0')
-                        .trim()
-                        .chars()
-                        .take(60)
-                        .collect()
-                } else {
-                    "macOS".into()
-                }
-            })
-            .clone()
+        NAME.get_or_init(|| {
+            extern "C" {
+                fn panetide_computer_name(dst: *mut u8, len: usize) -> bool;
+            }
+            let mut name = [0u8; 512];
+            // The function copies a UTF-8 string into this live, bounded buffer.
+            if unsafe { panetide_computer_name(name.as_mut_ptr(), name.len()) } {
+                String::from_utf8_lossy(&name)
+                    .trim_end_matches('\0')
+                    .trim()
+                    .chars()
+                    .take(60)
+                    .collect()
+            } else {
+                "macOS".into()
+            }
+        })
+        .clone()
     }
     #[cfg(not(target_os = "macos"))]
     std::env::var("COMPUTERNAME")
@@ -556,28 +565,6 @@ fn write_remote(
     }
     Ok(Some(a))
 }
-pub(super) fn verifier(password: &str) -> Result<String, String> {
-    Argon2::default()
-        .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
-        .map(|h| h.to_string())
-        .map_err(|e| e.to_string())
-}
-pub(super) fn verify(password: &str, hash: &str) -> Result<(), String> {
-    let parsed = PasswordHash::new(hash).map_err(|_| "无效的密码记录")?;
-    // Remote records are untrusted. Limit the work factor to our own writer's format.
-    let params = argon2::Params::try_from(&parsed).map_err(|_| "无效的密码参数")?;
-    if parsed.algorithm.as_str() != "argon2id"
-        || params.m_cost() != argon2::Params::DEFAULT_M_COST
-        || params.t_cost() != argon2::Params::DEFAULT_T_COST
-        || params.p_cost() != argon2::Params::DEFAULT_P_COST
-    {
-        return Err("不支持的密码参数".into());
-    }
-    Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .map_err(|_| "密码不正确".into())
-}
-
 fn account_key(remote: &Remote, account: &str) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
     let mut key = zeroize::Zeroizing::new([0u8; 32]);
     if let Some(stored) = remote.profile.as_ref() {
@@ -607,7 +594,6 @@ pub fn authenticate(request: Login) -> Result<Pending, String> {
     let peer_key = account_key(&remote, &request.account)?;
     Ok(Pending {
         peer_key,
-        id: Uuid::new_v4(),
         target,
         account: request.account.clone(),
         remote,
@@ -629,7 +615,6 @@ fn test_login(dir: &Path, request: Login) -> Result<Auth, String> {
         root: pending.target.root.clone(),
         kind: Agent::Codex,
         path: std::env::var("PANETIDE_QA_PROGRAM").ok(),
-        preferred: None,
         native: false,
     };
     let (_, probe) = pending.detect(&options)?;
@@ -673,7 +658,7 @@ fn restore_host(
         .as_ref()
         .ok_or("服务器账号不可用")?
         .profile;
-    let mut probe = probe_programs(&host, Some(account), options)?;
+    let mut probe = probe_programs(&host, Some(account), options, true)?;
     let unavailable = choose_host(account, options, &mut probe);
     Ok((host, probe, unavailable))
 }
@@ -723,17 +708,34 @@ fn activate_inner(
     mut options: Options,
     restoring: bool,
 ) -> Result<Auth, String> {
-    if options.path.is_none() && !restoring {
-        return Err("请选择 Agent".into());
-    }
+    let inventory = options.path.is_none();
     let runtime_launcher = pending.runtime_for(&options.launcher)?.launcher;
     let missing = pending.remote.launcher_missing && runtime_launcher == pending.remote.launcher;
-    let detected = if restoring && (options.path.is_none() || missing) {
+    let detected = if missing && pending.remote.profile.is_some() {
         None
     } else {
         Some(pending.detect(&options))
     };
     let (mut target, mut env, unavailable, recovered) = match detected {
+        Some(Ok((mut target, mut env))) if inventory => {
+            // A server owns the connection. A compatible program is only an
+            // optional native index anchor, never a prerequisite for login.
+            if env.runtime_error.is_some() {
+                target = target.host_runtime()?;
+                options.native = true;
+                env.runtime_home.clone_from(&pending.remote.host_home);
+                env.root.clone_from(&pending.remote.host_home);
+            }
+            let unavailable = if let Some(stored) = &pending.remote.profile {
+                choose_host(&stored.profile, &mut options, &mut env)
+            } else {
+                let chosen = env.agents.iter().position(|a| a.native == options.native);
+                let anchor = chosen.map(|i| env.agents.swap_remove(i));
+                env.agents = anchor.into_iter().collect();
+                vec![]
+            };
+            (target, env, unavailable, false)
+        }
         Some(Ok((target, env)))
             if !restoring
                 || env
@@ -767,7 +769,7 @@ fn activate_inner(
         if !agent.problem.is_empty() && !returning && !needs_login {
             return Err(agent.problem.clone());
         }
-    } else if !recovered {
+    } else if !recovered && !inventory {
         return Err("未找到 Agent".into());
     }
     let kind = agent.as_ref().map_or(options.kind, |a| a.kind);
@@ -830,6 +832,8 @@ fn activate_inner(
             devices: vec![],
             projects: vec![],
             chats: vec![],
+            choices: Default::default(),
+            prompt_at: 0,
             instructions: String::new(),
             default_workspace: initial.clone(),
         });
@@ -957,6 +961,7 @@ fn activate_inner(
             device,
             catalog: startup.catalog,
             codex_version: agent
+                .filter(|a| !a.version.is_empty())
                 .map(|a| format!("{} {}", a.name, a.version))
                 .unwrap_or_default(),
             workspace: remote.workspace,
@@ -1008,6 +1013,10 @@ pub enum Change {
     Split {
         chat: Chat,
         source: Uuid,
+    },
+    Preferences {
+        choices: crate::choices::Choices,
+        prompt: Option<(u64, String)>,
     },
     Instructions {
         text: String,
@@ -1081,6 +1090,8 @@ impl Auth {
             projects: vec![],
             instances: Default::default(),
             disabled: vec![],
+            choices: Default::default(),
+            prompt_at: 0,
             instructions: String::new(),
             default_workspace: "/tmp".into(),
             chats: vec![Chat {
@@ -1408,6 +1419,21 @@ impl Auth {
                         a.chats.push(chat)
                     }
                 }
+                Change::Preferences { choices, prompt } => {
+                    crate::choices::merge(&mut a.choices, choices)?;
+                    if let Some((at, text)) = prompt {
+                        if *at > now() + 300000
+                            || text.chars().count() > 1900
+                            || text.contains('\0')
+                        {
+                            return Err("个人提示词无效".into());
+                        }
+                        if (*at, text) > (a.prompt_at, &a.instructions) {
+                            a.prompt_at = *at;
+                            a.instructions = text.clone();
+                        }
+                    }
+                }
                 Change::Instructions { text } => a.instructions = text.to_owned(),
                 Change::RenameDevice { id, name } => {
                     let name = name.trim();
@@ -1515,7 +1541,6 @@ mod tests {
             path: None,
             native: true,
             kind: Agent::Codex,
-            preferred: None,
         };
         let mut probe: Probe = serde_json::from_value(json!({
             "root":"/tmp", "runtimeHome":"/tmp", "agents":[
@@ -1648,17 +1673,11 @@ mod tests {
         assert_eq!(c.target_for(private).unwrap().launcher, "/usr/bin/enter");
     }
     #[test]
-    fn credentials_and_names() {
+    fn valid_account_names() {
         assert!(valid_name("设计-A_1"));
         assert!(!valid_name("../root"));
         assert!(!valid_name(""));
         assert!(!valid_name("a;b"));
-        let pw = "example-password";
-        let v = verifier(pw).unwrap();
-        assert!(!v.contains(pw));
-        verify(pw, &v).unwrap();
-        assert!(verify("other", &v).is_err());
-        assert!(verify(pw, "not-a-hash").is_err())
     }
 }
 
@@ -1847,7 +1866,6 @@ impl Options {
             root: "auto".into(),
             launcher: "auto".into(),
             path: Some(c.target.codex.clone()),
-            preferred: None,
             native: false,
         }
     }
@@ -1886,9 +1904,9 @@ pub async fn register_program(
                 root: "auto".into(),
                 kind,
                 path: Some(path.clone()),
-                preferred: None,
                 native,
             },
+            false,
         )?;
         let program = probe
             .agents
@@ -1926,25 +1944,21 @@ pub(crate) fn refresh_anchor(state: &crate::Desktop, auth: &mut Auth) -> Result<
     if let Some(id) = next {
         auth.conn.select_program(id)?;
         auth.sync_stamp = None;
-        let options = Options {
-            launcher: auth.conn.runtime_launcher.clone(),
-            root: auth.conn.target.root.clone(),
-            kind: auth.conn.agent,
-            path: Some(auth.conn.target.codex.clone()),
-            preferred: None,
-            native: auth.conn.profile.on_host(id),
-        };
-        remember::save(&state.data, auth, options)?;
-        let file = state.data.join("last.json");
-        if let Ok(raw) = fs::read(&file) {
-            if let Ok(mut last) = serde_json::from_slice::<Value>(&raw) {
-                last["target"]["codex"] = json!(auth.conn.target.codex);
-                last["target"]["launcher"] = json!(auth.conn.runtime_launcher);
-                last["native"] = json!(auth.conn.profile.on_host(id));
-                last["agent"] = json!(auth.conn.agent);
-                fs::write(file, last.to_string()).map_err(|_| "无法更新启动配置")?;
-            }
-        }
+    } else {
+        auth.conn.instance = Uuid::nil();
+        auth.conn.target.codex.clear();
+        auth.conn.codex_version.clear();
+        auth.conn.catalog = None;
+        auth.conn.signed_out = false;
+        auth.sync_stamp = None;
+    }
+    let file = state.data.join("last.json");
+    if file.exists() {
+        let mut last: Value = crate::station::read(&file)?;
+        last["target"]["codex"] = json!(auth.conn.target.codex);
+        last["native"] = json!(auth.conn.profile.on_host(auth.conn.instance));
+        last["agent"] = json!(auth.conn.agent);
+        crate::station::save(&file, &last)?;
     }
     Ok(())
 }
@@ -1999,8 +2013,7 @@ pub async fn change_ssh_key(
             kind: active.conn.agent,
             root: saved.root,
             launcher: saved.launcher,
-            path: Some(saved.codex),
-            preferred: None,
+            path: (!saved.codex.is_empty()).then_some(saved.codex),
             native: active.conn.profile.on_host(active.conn.instance),
         };
         let mut updated = active.clone();
@@ -2025,6 +2038,45 @@ pub async fn change_ssh_key(
             let _ = fs::remove_file(temp);
         }
         result
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn server_launcher(
+    state: crate::servers::Scope,
+    route: Uuid,
+    value: Option<String>,
+) -> Result<String, String> {
+    crate::blocking(move || {
+        let guard = state.session.lock().unwrap();
+        let active = guard
+            .as_ref()
+            .filter(|a| a.conn.device.route == route)
+            .ok_or("连接已变化")?;
+        let file = state.data.join("last.json");
+        let mut last: Value = crate::station::read(&file)?;
+        let old: Target =
+            serde_json::from_value(last["target"].clone()).map_err(|_| "连接记录无效")?;
+        let Some(next) = value else {
+            return Ok(old.launcher);
+        };
+        if next != "auto" && !next.is_empty() {
+            check_path(&next)?;
+            if !next.starts_with('/') && !next.starts_with("~/") {
+                return Err("请输入绝对路径或以 ~/ 开头的路径".into());
+            }
+        }
+        let previous = Options::server(&old);
+        let mut options = previous.clone();
+        options.launcher = next.clone();
+        last["target"]["launcher"] = json!(next);
+        remember::save(&state.data, active, options)?;
+        if let Err(e) = crate::station::save(&file, &last) {
+            remember::save(&state.data, active, previous)?;
+            return Err(e);
+        }
+        Ok(next)
     })
     .await
 }

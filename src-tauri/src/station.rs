@@ -48,6 +48,7 @@ pub struct Settings {
     pub program_keys: BTreeMap<String, String>,
     pub instructions: Option<String>,
     pub modified: u64,
+    pub choices: std::sync::Arc<crate::choices::Choices>,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -788,6 +789,10 @@ pub enum Edit {
         key: String,
     },
     Scan,
+    Preferences {
+        choices: crate::choices::Choices,
+        prompt: Option<(u64, String)>,
+    },
     Instructions {
         text: String,
         expected: u64,
@@ -940,6 +945,12 @@ pub async fn station_edit(app: tauri::AppHandle, change: Edit) -> Result<(), Str
                 st.scan(true, None);
             }
             Edit::Scan => st.scan(true, None),
+            Edit::Preferences { choices, prompt } => {
+                if let Some((at, text)) = prompt {
+                    node.receive_prompt(at, text)?
+                }
+                return node.receive_choices(choices);
+            }
             Edit::Instructions { text, expected } => {
                 if text.chars().count() > 1900 || text.contains('\0') {
                     return Err("个人提示词过长或包含无效字符".into());

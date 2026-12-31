@@ -48,7 +48,7 @@
   color: var(--sub);
 }
 .login-box label em {
-  font: 12px system-ui;
+  font: 12px var(--ui);
   color: var(--muted);
 }
 .field {
@@ -94,9 +94,6 @@
 .advanced span {
   margin-left: auto;
   color: var(--muted);
-}
-.agent-tools + .fold-region label {
-  margin-top: 14px;
 }
 .submit {
   width: 100%;
@@ -152,8 +149,7 @@
   width: 146px;
   margin-top: 14px;
 }
-.server-line span,
-.agent-list code {
+.server-line span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -187,9 +183,7 @@
   font-size: 18px;
 }
 .ssh-buttons,
-.server-line,
-.agent-tools,
-.agent-title {
+.server-line {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -200,11 +194,7 @@
   margin-top: 18px;
   color: var(--sub);
 }
-.agent-picker {
-  padding-top: 22px;
-}
-.server-line,
-.agent-tools {
+.server-line {
   font-size: 12px;
   gap: 9px;
   color: var(--sub);
@@ -218,96 +208,11 @@
   flex-shrink: 0;
   margin-left: 4px;
 }
-.server-line button,
-.agent-tools button:last-child {
+.server-line button {
   color: var(--accent);
   flex-shrink: 0;
   margin-left: auto;
 }
-.agent-title {
-  margin: 23px 0 16px;
-}
-.agent-title h1 {
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.5px;
-}
-.agent-list {
-  display: grid;
-  gap: 9px;
-  max-height: 36vh;
-  overflow: auto;
-  padding: 3px;
-  margin: -3px;
-}
-.agent-list button,
-.scan-note {
-  padding: 17px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  text-align: left;
-  gap: 14px;
-  background: var(--panel);
-  border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
-  border-radius: 12px;
-}
-.agent-list button > span:not(.agent-glyph) {
-  flex: 1 1 auto;
-}
-.agent-list button:hover {
-  border-color: var(--muted);
-}
-.agent-list button[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--panel) 90%, var(--accent));
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--soft);
-}
-.agent-list button > svg {
-  color: var(--accent);
-  width: 21px;
-  height: 21px;
-}
-.agent-list button > svg:last-child {
-  margin-left: auto;
-  width: 17px;
-}
-.agent-list span {
-  min-width: 0;
-}
-.agent-list b {
-  font-size: 15px;
-  font-weight: 560;
-}
-.agent-list small,
-.scan-note {
-  color: var(--sub);
-  font-size: 12px;
-}
-.agent-list code {
-  display: block;
-  color: var(--muted);
-  margin-top: 6px;
-  font: 12px var(--mono);
-}
-.agent-list .provider-place {
-  display: block;
-  margin-top: 3px;
-}
-.agent-list button:disabled {
-  opacity: 0.86;
-}
-.agent-list em {
-  display: block;
-  color: var(--danger);
-  font: 12px system-ui;
-  margin-top: 6px;
-  user-select: text;
-}
-.agent-tools {
-  margin-bottom: 6px;
-}
-.agent-tools button:hover,
 .server-line button:hover {
   color: var(--fg);
 }
@@ -324,18 +229,36 @@
   margin-inline: -6px;
   padding-inline: 6px;
 }
-@media (max-height: 675px) {
-  .agent-picker {
-    padding-top: 14px;
-  }
-}
 .account-gate .login-box {
   width: min(326px, 92%);
 }
 .account-gate fieldset {
   gap: 12px;
 }
-.account-gate fieldset :is(p, .field-feedback) {
+.account-help svg {
+  width: 14px;
+  height: 14px;
+}
+.account-help {
+  color: var(--muted);
+}
+.account-help:is(:hover, :focus-visible) {
+  color: var(--fg);
+}
+.account-tip {
+  z-index: 300;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 4px 18px #0001;
+}
+.account-gate fieldset .field-feedback {
   min-height: 18px;
   margin: 0 2px;
   font-size: 12px;

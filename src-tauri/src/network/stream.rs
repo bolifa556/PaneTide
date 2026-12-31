@@ -37,6 +37,7 @@ pub struct Link {
     pub(super) tunnel_flow: bool,
     pub(super) session_flow: bool,
     pub(super) control_cards: bool,
+    pub(super) choices: bool,
     tx: mpsc::Sender<Vec<u8>>,
     stop: watch::Sender<bool>,
     rtt: Arc<AtomicU64>,
@@ -82,6 +83,7 @@ pub(super) enum Message {
         id: String,
         item: personal::Record,
     },
+    Choices(crate::choices::Choices),
     Servers(Vec<station::Program>),
     Prompt {
         modified: u64,
@@ -428,6 +430,7 @@ impl Node {
         let tunnel_flow = incoming.tunnel_flow;
         let session_flow = incoming.session_flow;
         let control_cards = incoming.control_cards;
+        let choices = incoming.choices;
         let peer = incoming.info.id.clone();
         if expected.is_some_and(|id| id != peer) {
             return Err("目标设备不匹配".into());
@@ -529,6 +532,7 @@ impl Node {
             tunnel_flow,
             session_flow,
             control_cards,
+            choices,
             tx,
             stop,
             rtt: Default::default(),
@@ -699,6 +703,11 @@ impl Node {
                     }
                     Message::Reference { id, item } => self.receive_reference(&link, id, item)?,
                     Message::Servers(items) => self.receive_servers(&link, items)?,
+                    Message::Choices(rows) => {
+                        if link.choices && self.station.config().members.contains(&link.peer) {
+                            self.receive_choices(rows)?;
+                        }
+                    }
                     Message::Prompt { modified, text } => {
                         let cfg = self.station.config();
                         if cfg.username.is_none() || cfg.members.contains(&link.peer) {
@@ -763,6 +772,7 @@ mod selection_tests {
             tunnel_flow: true,
             session_flow: true,
             control_cards: true,
+            choices: true,
             tx,
             stop,
             rtt: Arc::new(AtomicU64::new(milliseconds)),

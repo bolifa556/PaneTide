@@ -19,7 +19,31 @@
   align-items: center;
 }
 .settings-title {
-  margin-bottom: 23px;
+  position: sticky;
+  top: 15px;
+  z-index: 5;
+  min-height: 64px;
+  padding: 14px 0;
+  margin: -14px 0 9px;
+}
+.settings {
+  scroll-padding-block-start: 90px;
+}
+.app.collapsed .settings-title {
+  top: 42px;
+}
+.settings-title[data-scrolled]::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+  left: calc(50% - 50cqw + 4px);
+  width: calc(100cqw - 8px);
+  inset-block: -48px -9px;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  mask-image: linear-gradient(black calc(100% - 15px), transparent);
 }
 .settings-title h1 {
   min-width: 0;
@@ -29,7 +53,7 @@
   flex: 1;
   font-weight: 600;
   font-size: 24px;
-  letter-spacing: -0.7px;
+  letter-spacing: normal;
 }
 .settings-title .secondary {
   margin-left: auto;
@@ -39,23 +63,23 @@
 .settings-title .back {
   order: 3;
   flex: none;
-  height: 32px;
-  width: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   color: var(--sub);
 }
 .settings-title .back svg {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
 }
 .pref h3 {
-  font-weight: 590;
+  font-weight: 600;
   font-size: 15px;
   margin: 24px 0 12px;
 }
 .pref h2 {
   font-size: 21px;
-  letter-spacing: -0.45px;
+  letter-spacing: normal;
 }
 .pref .actions {
   margin-top: 15px;
@@ -140,7 +164,7 @@
   align-items: center;
   gap: 5px;
   color: var(--muted);
-  font: 11px system-ui;
+  font: 11px var(--ui);
   margin-bottom: 7px;
 }
 .sample-chrome i {
@@ -189,7 +213,7 @@
 }
 .themes button[aria-pressed='true'] {
   color: var(--fg);
-  font-weight: 550;
+  font-weight: 600;
 }
 .thumbnail {
   isolation: isolate;
@@ -269,7 +293,7 @@
   color: var(--message-fg, var(--fg));
   border-radius: 13px;
   padding: 4px 11px;
-  font: 13px system-ui;
+  font: 13px var(--ui);
 }
 .sample-entry {
   margin-top: 5px;
@@ -277,7 +301,7 @@
   align-items: center;
   gap: 7px;
   color: var(--muted);
-  font: 12px system-ui;
+  font: 12px var(--ui);
   background: var(--panel);
   border-radius: 12px;
   border: 1px solid var(--line);
@@ -546,7 +570,7 @@
   white-space: nowrap;
 }
 .device-desc b {
-  font-weight: 540;
+  font-weight: 500;
 }
 .device-desc small {
   font-size: 12px;
@@ -744,7 +768,7 @@
   flex: 1;
 }
 .control-job b {
-  font-weight: 550;
+  font-weight: 600;
 }
 .control-job small,
 .control-job span {
@@ -797,7 +821,7 @@
   margin: 0;
   font-size: 16px;
   letter-spacing: -0.2px;
-  font-weight: 590;
+  font-weight: 600;
   line-height: 1.45;
 }
 .dialog.approval p {
@@ -1002,7 +1026,7 @@
 }
 .access-head b,
 .grant-line b {
-  font-weight: 550;
+  font-weight: 600;
   font-size: 14px;
 }
 .access-head small,
@@ -1242,7 +1266,7 @@
 }
 .auth-choice button[aria-pressed='true'] {
   color: var(--fg);
-  font-weight: 550;
+  font-weight: 600;
 }
 .ssh-dialog p {
   color: var(--sub);
@@ -1312,7 +1336,7 @@
 }
 .editable-title .server-alias {
   font-size: 17px;
-  font-weight: 550;
+  font-weight: 600;
   height: 32px;
 }
 
@@ -1371,4 +1395,32 @@
 .app-uninstall .purge-choice {
   cursor: default;
   margin-top: 0;
+}
+
+.settings-title .secondary {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding-inline: 6px;
+  font-size: 13px;
+}
+.settings-title .secondary:hover {
+  color: var(--fg);
+}
+.settings-title .back:active {
+  transform: none;
+}
+@container (min-width: 972px) {
+  .settings-title .back {
+    position: absolute;
+    right: -56px;
+  }
+}
+
+.pref .remote-card > .quiet:only-child,
+.pref .server-list > .quiet:only-child {
+  margin: 0;
+  padding: 16px;
+  color: var(--sub);
+  font-size: 13px;
 }

@@ -185,10 +185,6 @@
   margin-top: 13px;
   min-height: 32px;
 }
-.agent-picker .agent-catalog,
-.agent-picker .agent-install {
-  margin-top: 6px;
-}
 @container (max-width:418px) {
   .catalog-row {
     gap: 6px;

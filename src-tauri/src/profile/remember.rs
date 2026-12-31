@@ -94,28 +94,17 @@ mod vault {
         let remote = read_remote(&storage, &account)?;
         let stored = remote.profile.as_ref().ok_or(INVALID)?;
         let peer_key = account_key(&remote, &account)?;
-        let removed = options
-            .path
-            .as_ref()
-            .and_then(|p| {
-                stored
-                    .profile
-                    .instances
-                    .get(&registration(options.kind, p, options.native))
-            })
-            .is_some_and(|id| stored.profile.disabled.contains(id));
         if stored.profile.account != account
             || !stored.profile.devices.iter().any(|d| d.id == device)
         {
             return Err(INVALID.into());
         }
         let mut options = options;
-        if removed {
-            options.path = None;
-        }
+        options.path = None;
+        options.native = false;
+        options.root = "auto".into();
         let pending = Pending {
             peer_key,
-            id: Uuid::new_v4(),
             target: storage,
             account,
             remote,
@@ -146,7 +135,6 @@ mod tests {
             kind: auth.conn.agent,
             root: "auto".into(),
             path: Some(auth.conn.target.codex.clone()),
-            preferred: None,
             native: false,
         };
         assert!(restore(&dir, None).unwrap().is_none());

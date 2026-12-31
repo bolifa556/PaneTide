@@ -245,12 +245,11 @@ export async function mockIpc(page: Page) {
             if (w.entryFailure) throw w.entryFailure
             return {
               active: !w.locked,
-              known: args.username === 'dev',
               platform: w.desktopPlatform || device.platform,
             }
           case 'local_account':
-            if (args.action === 'enter' && args.username === 'dev' && args.password !== 'panetidesmoke')
-              throw '密码不正确'
+            w.accountRequest = args
+            if (w.loginError) throw w.loginError
             w.locked = false
             return
           case 'desktop_info':
@@ -338,7 +337,7 @@ export async function mockIpc(page: Page) {
             w.lastInspection = { ...args.target, passwordSent: args.sshPassword === 'example' }
             w.inspectionsHost = (w.inspectionsHost || 0) + 1
             return {
-              direct: !!w.direct,
+              direct: !!w.direct && !w.installedEnv,
               setup: w.hostMissing
                 ? {
                     route: 'test-route',
@@ -451,15 +450,9 @@ export async function mockIpc(page: Page) {
           case 'plugin:event|unlisten':
             events.get(args.event)?.delete(args.eventId)
             return
-          case 'login': {
-            targets.set(slot, args.request.target)
-            if (!slot) w.server = args.request.target
-            profile.account = slot ? 'studio' : 'dev'
-            return 'test-id'
-          }
-          case 'direct_probe':
-          case 'direct_open':
-          case 'detect_agents': {
+          case 'server_launcher':
+            return (w.launcher = args.value ?? w.launcher ?? 'auto')
+          case 'direct_open': {
             if (w.scanError) throw w.scanError
             return {
               workspace: 'studio',
@@ -514,7 +507,24 @@ export async function mockIpc(page: Page) {
           case 'open_web_link':
             w.openedWebLink = args.url
             return
-          case 'open_agent': {
+          case 'login': {
+            targets.set(slot, args.request.target)
+            if (!slot) w.server = args.request.target
+            profile.account = slot ? 'studio' : 'dev'
+            if (w.serverError) throw w.serverError
+            const chosen = w.agents?.find((a: any) => !a.problem) ?? w.agents?.[0]
+            const empty = w.agents?.length === 0
+            if (empty) {
+              profile.chats = []
+              Object.assign(profile, { instances: {} })
+            }
+            if (w.mockInstances) Object.assign(profile, { instances: w.mockInstances })
+            if (w.sharedProfile) Object.assign(profile, w.sharedProfile)
+            const options = {
+              kind: chosen?.kind ?? 'codex',
+              path: empty ? '' : (chosen?.path ?? '/usr/bin/codex'),
+              native: chosen?.native,
+            }
             if (w.structuredHistory)
               Object.assign(profile.chats[0], {
                 agent: w.structuredHistory,
@@ -533,18 +543,18 @@ export async function mockIpc(page: Page) {
                 })
             }
             const connection = {
-              instance: slot || '00000000-0000-4000-a000-000000000005',
-              agent: args.options.kind,
+              detectedAgents: w.agents,
+              instance: empty ? undefined : slot || '00000000-0000-4000-a000-000000000005',
+              agent: options.kind,
               runtimeLauncher: w.mixed ? '/home/dev/Agent-remote/bin/enter' : undefined,
               target: {
                 ...targets.get(slot),
-                codex: args.options.path,
-                launcher:
-                  args.options.native || slot || w.directFolders ? '' : '~/Agent-remote/bin/enter',
+                codex: options.path,
+                launcher: options.native || slot || w.directFolders ? '' : '~/Agent-remote/bin/enter',
                 root: '/home/dev/Project',
               },
               device: { ...device, route: slot || device.route },
-              catalog: cached(),
+              catalog: empty ? undefined : cached(),
               personalWorkspace,
               profile: structuredClone(profile),
               workspace: slot ? 'studio' : 'dev',
@@ -1162,6 +1172,11 @@ export async function mockIpc(page: Page) {
           }
           case 'update_profile': {
             const c = args.change
+            if (c.type === 'preferences') {
+              Object.assign(profile, { choices: { ...(profile as any).choices, ...c.choices } })
+              if (c.prompt) Object.assign(profile, { prompt_at: c.prompt[0], instructions: c.prompt[1] })
+              w.sentChoices = c
+            }
             if (c.type === 'move') {
               const h = profile.chats.find((h) => h.id === c.id)!
               h.projectId = c.project
@@ -1324,10 +1339,15 @@ export async function mockIpc(page: Page) {
                 public: w.publicRelay,
               },
               instructions: w.instructions ?? null,
+              choices: w.choices || {},
               modified: w.modified || 0,
             }
           case 'station_edit': {
             const { type, value, text, path, kind, enabled } = args.change
+            if (type === 'preferences') {
+              w.choices = { ...w.choices, ...args.change.choices }
+              if (args.change.prompt) [w.modified, w.instructions] = args.change.prompt
+            }
             if (type === 'rename') localStorage.setItem('mock.station.name', value)
             if (type === 'directory') w.folder = value
             if (type === 'transit') w.transit = enabled

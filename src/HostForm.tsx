@@ -67,7 +67,14 @@ export function HostForm({
     await start(
       {
         ...h,
-        launcher: 'auto',
+        launcher:
+          last &&
+          last.host === h.host &&
+          last.user === h.user &&
+          last.port === h.port &&
+          last.alias === h.alias
+            ? last.launcher
+            : 'auto',
         codex: 'codex',
         root: 'auto',
         passwordLogin: secret !== undefined,

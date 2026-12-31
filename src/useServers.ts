@@ -233,7 +233,7 @@ function connectionLabel(c: Connection) {
         ? undefined
         : JSON.stringify([
             c.profile.account,
-            c.instance ?? c.agent,
+            'ssh',
             c.target.host || c.target.alias,
             c.target.port,
             c.workspace,
@@ -1048,6 +1048,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
             launcher: '',
           })
           connected(next, other)
+          if (!c.target.codex) await disconnect(id, true)
           inspect(next)
         } catch (e) {
           await close(next, false)

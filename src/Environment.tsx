@@ -78,7 +78,10 @@ export function Environment({ m, onReady }: { m: Model; onReady: () => void }) {
   const target = { route: m.c.device.route, native: onHost(m.c) }
   const details = check
     ? [
-        [agentTitle(m.c.agent), (check.program ?? check.codex) === false ? false : undefined],
+        [
+          agentTitle(m.c.agent),
+          m.c.target.codex && (check.program ?? check.codex) === false ? false : undefined,
+        ],
         ['工作区执行组件', check.executor],
         ['登录', check.login === false ? false : undefined],
         ['工作目录', check.directory],
@@ -123,7 +126,10 @@ export function Environment({ m, onReady }: { m: Model; onReady: () => void }) {
       void job.then((next) => {
         if (live) {
           set(next)
-          if (next.report && !next.report.missing.length) onReady()
+          if (next.report && !next.report.missing.length) {
+            test.refresh()
+            onReady()
+          }
         }
       })
     }
@@ -169,7 +175,10 @@ export function Environment({ m, onReady }: { m: Model; onReady: () => void }) {
     const next = await job
     if (jobs.get(jobKey) === job) jobs.delete(jobKey)
     clearInspection(m)
-    if (next.report && !next.report.missing.length) onReady()
+    if (next.report && !next.report.missing.length) {
+      test.refresh()
+      onReady()
+    }
     set(next)
   }
   return (
@@ -195,7 +204,7 @@ export function Environment({ m, onReady }: { m: Model; onReady: () => void }) {
                   {ok ? <Check size={15} className="good" /> : <span className="danger">未通过</span>}
                 </SettingLine>
               ))}
-              {m.c.target.launcher && <SettingLine name="启动器">{m.c.target.launcher}</SettingLine>}
+              <Launcher m={m} key={m.c.device.route} />
               {diagnosis && <InlineError className="env-error" message={cleanFailure(diagnosis)} />}
             </>
           )
@@ -315,5 +324,77 @@ export function Environment({ m, onReady }: { m: Model; onReady: () => void }) {
         </div>
       ) : null}
     </section>
+  )
+}
+
+function Launcher({ m }: { m: Model }) {
+  const route = m.c.device.route
+  const [value, set] = useState<string>()
+  const [draft, edit] = useState('')
+  const [saving, busy] = useState(false)
+  const [error, fail] = useState('')
+  const request = (value?: string) => onServer(m.scope)<string>('server_launcher', { route, value })
+  useEffect(() => {
+    let live = true
+    void request()
+      .then((v) => {
+        if (live) {
+          set(v)
+          edit(v)
+        }
+      })
+      .catch((e) => {
+        if (live) fail(String(e))
+      })
+    return () => {
+      live = false
+    }
+  }, [route])
+  return (
+    <>
+      <SettingLine name="启动器">
+        <form
+          className="launcher-form"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (saving || draft === value) return
+            busy(true)
+            fail('')
+            try {
+              const v = await request(draft.trim())
+              set(v)
+              edit(v)
+              m.setToast('启动器将在下次连接时生效')
+            } catch (e) {
+              fail(String(e))
+            } finally {
+              busy(false)
+            }
+          }}
+        >
+          <input
+            aria-label="服务器启动器"
+            placeholder="不使用启动器"
+            disabled={saving || value === undefined}
+            value={draft}
+            onChange={(e) => edit(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && draft !== value) {
+                e.stopPropagation()
+                edit(value ?? '')
+                fail('')
+              }
+            }}
+          />
+          {value !== undefined && draft !== value && (
+            <button disabled={saving} className="secondary">
+              保存
+            </button>
+          )}
+        </form>
+      </SettingLine>
+      <p className="quiet">auto 自动检测，也可填写启动器路径。留空使用服务器原生环境。</p>
+      {error && <InlineError message={error} />}
+    </>
   )
 }

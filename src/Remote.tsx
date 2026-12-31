@@ -147,7 +147,7 @@ function Agents({ m, add }: { m: Model; add: () => void }) {
               const next = await onServer(scope)<typeof c>('remove_program', { instance })
               forgetProgram(serverChoice(scope, instance))
               servers.refreshAgentList(scope, next)
-              if (m.saved.defaultAgent === serverChoice(scope, instance))
+              if (m.shared.resolve(m.programs(), m.saved.defaultAgent) === serverChoice(scope, instance))
                 m.patch({ defaultAgent: undefined })
             }}
             instance={registrations[i].instance}

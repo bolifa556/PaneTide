@@ -19,7 +19,7 @@ test('50 warm conversations retain drafts, then release their connections on exp
   await page.evaluate(() => {
     Object.assign(window, { compose: true, fullRows: true, resizeEcho: true })
   })
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await page.locator('[data-chat="chat0"]').first().click()
   const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null
   const report = async (label: string) => {

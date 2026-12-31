@@ -18,7 +18,7 @@ async function connect(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
 }
 async function shot(
   page: Page,
@@ -285,7 +285,7 @@ test('local file menu keeps file location through editor selection', async ({ pa
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await page.locator('.choose-agent').click()
   await page.locator('.agent-options [role=group] [role=menuitem]').last().click()
   await page.getByLabel('选择对话 Agent').click()
@@ -780,7 +780,7 @@ test('runtime detail groups checks, shared install directory and workspace witho
   await page.getByRole('button', { name: '返回设备管理', exact: true }).click()
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await page.getByRole('button', { name: '设备管理', exact: true }).click()
   await page.locator('.server-name').first().click()
   await page.getByRole('button', { name: '环境状态', exact: true }).click()

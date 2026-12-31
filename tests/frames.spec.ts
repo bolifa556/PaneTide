@@ -99,7 +99,7 @@ test('neither pane flashes or exposes the native divider across settings and fra
       sample()
     }
   })
-  await page.locator('.agent-picker .submit').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await page.locator('[data-chat="chat0"]').first().click()
   await splitLegacy(page)
   await expect(page.locator('.compose-input')).toHaveCount(2)

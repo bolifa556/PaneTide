@@ -1,3 +1,4 @@
+import { SettingsTitle } from './SettingsTitle'
 import { serverRuntime, onHost } from './agents'
 import { AgentCatalog } from './AgentCatalog'
 import { DirectProgram } from './AgentEditor'
@@ -10,7 +11,7 @@ import { Login } from './Login'
 import { smoothList } from './wheel'
 import { type CSSProperties, useCallback, useRef, useLayoutEffect, useState, useEffect } from 'react'
 
-import { ArrowLeft, Pencil, ImagePlus, Check, Trash2, RotateCcw } from 'lucide-react'
+import { Pencil, ImagePlus, Check, Trash2, RotateCcw } from 'lucide-react'
 import { type Model } from './useWorkspace'
 import {
   themes,
@@ -184,10 +185,7 @@ function Appearance({ m }: { m: Model }) {
   return (
     <>
       <div className="theme-preview">
-        <div
-          className="terminal-sample"
-          style={{ fontSize: m.look.size, fontFamily: fontStack(m.look.font), lineHeight: m.look.line }}
-        >
+        <div className="terminal-sample" style={{ fontSize: m.look.size, lineHeight: m.look.line }}>
           <div className="sample-chrome">
             <i />
             <i />
@@ -196,7 +194,10 @@ function Appearance({ m }: { m: Model }) {
           </div>
           <div className="sample-bubble">检查一下最近的改动</div>
           <div>
-            <span className="good">✓</span> 12 项测试全部通过
+            <span style={{ fontFamily: fontStack(m.look.font) }} className="good">
+              ✓
+            </span>{' '}
+            12 项测试全部通过
           </div>
           <div className="sample-entry">
             <span>＋</span>继续对话<span>↑</span>
@@ -407,7 +408,7 @@ export function Settings({ m, b }: { m: Model; b: Bridge }) {
   const detail =
     view === 'remote' && m.servers.detail !== null && m.servers.saved.some((x) => x.id === m.scope)
   const page = editor ? 'editor' : station ? 'station' : detail ? 'server' : keys ? 'keys' : view
-  const [adding, target] = useState<string>()
+  const { adding, setAdding: target } = m
   const destination = station ? 'device:' + station.id : detail ? 'server:' + m.scope : undefined
   const catalog = !!destination && destination === adding
   const scrollRef = useRef<HTMLElement | null>(null)
@@ -454,7 +455,7 @@ export function Settings({ m, b }: { m: Model; b: Bridge }) {
     const memory = m.settingsScroll.current
     el.scrollTop = catalog ? 0 : (memory.get(destination || page) ?? 0)
     return () => {
-      if (page === view) memory.set(page, el.scrollTop)
+      if (!catalog && el.isConnected) memory.set(destination || page, el.scrollTop)
     }
   }, [page, view, m.settingsScroll, catalog, destination])
   const back = () => {
@@ -469,18 +470,14 @@ export function Settings({ m, b }: { m: Model; b: Bridge }) {
       <section className="settings server-entry" aria-label="设备管理" ref={smoothList}>
         <div className="settings-drag" data-tauri-drag-region />
         <div className="pref">
-          <div className="settings-title" data-tauri-drag-region>
-            <button
-              className="icon back"
-              aria-label="取消添加服务器"
-              onClick={() => void m.servers.cancel().catch((e) => m.setToast(String(e)))}
-            >
-              <ArrowLeft />
-            </button>
+          <SettingsTitle
+            label="取消添加服务器"
+            back={() => void m.servers.cancel().catch((e) => m.setToast(String(e)))}
+          >
             <h1>
               {editor.boot.verified ? '连接完整工作区' : editor.boot.last ? '编辑连接' : '添加服务器'}
             </h1>
-          </div>
+          </SettingsTitle>
           {editor.boot.connection ? (
             <LiveEditor m={m} />
           ) : (
@@ -489,7 +486,6 @@ export function Settings({ m, b }: { m: Model; b: Bridge }) {
               slot={editor.id}
               connections={m.servers.list.map((x) => x.c)}
               boot={editor.boot}
-              prepare={() => {}}
               onLogin={m.enterServer}
             />
           )}
@@ -501,6 +497,10 @@ export function Settings({ m, b }: { m: Model; b: Bridge }) {
       key={catalog ? 'catalog-' + destination : destination || 'settings'}
       ref={ref}
       className="settings"
+      onScroll={(event) => {
+        if (!catalog && view !== 'plugins')
+          m.settingsScroll.current.set(destination || page, event.currentTarget.scrollTop)
+      }}
       aria-label="工作区设置"
     >
       <div className="settings-drag" data-tauri-drag-region />
@@ -508,24 +508,20 @@ export function Settings({ m, b }: { m: Model; b: Bridge }) {
         <Plugins m={m} b={b} />
       ) : (
         <div className="pref">
-          <div className="settings-title" data-tauri-drag-region>
-            <button
-              className="icon back"
-              onClick={back}
-              aria-label={
-                catalog
-                  ? '返回设备详情'
-                  : keys
-                    ? '返回个人设置'
-                    : station
-                      ? '返回设备管理'
-                      : detail
-                        ? '返回服务器列表'
-                        : '返回工作区'
-              }
-            >
-              <ArrowLeft />
-            </button>
+          <SettingsTitle
+            label={
+              catalog
+                ? '返回设备详情'
+                : keys
+                  ? '返回个人设置'
+                  : station
+                    ? '返回设备管理'
+                    : detail
+                      ? '返回服务器列表'
+                      : '返回工作区'
+            }
+            back={back}
+          >
             <h1 className={detail ? 'editable-title' : undefined}>
               {catalog ? (
                 '添加 Agent'
@@ -554,7 +550,7 @@ export function Settings({ m, b }: { m: Model; b: Bridge }) {
                 恢复默认
               </button>
             )}
-          </div>
+          </SettingsTitle>
           {catalog ? (
             <section className="remote-group catalog-page">
               <div className="remote-card">

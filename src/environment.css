@@ -277,3 +277,20 @@
 .env-setup + .directory-row {
   border-top: 1px solid var(--line);
 }
+.launcher-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.launcher-form input {
+  min-width: 0;
+  width: min(310px, 40cqw);
+  font-size: 13px;
+  padding: 7px 10px;
+  background: var(--hover);
+  border-radius: 8px;
+}
+.launcher-form button {
+  flex: none;
+}

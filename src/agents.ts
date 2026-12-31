@@ -72,7 +72,7 @@ function registeredPrograms(c: Connection): Registered[] {
   if (c.station) return []
   const disabled = new Set(c.profile.disabled)
   const entries: Registered[] = []
-  if ((c.target.codex || c.direct) && (!c.instance || !disabled.has(c.instance))) {
+  if (c.target.codex && (!c.instance || !disabled.has(c.instance))) {
     entries.push({
       kind: c.agent,
       instance: c.instance,

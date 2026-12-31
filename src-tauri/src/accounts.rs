@@ -1,14 +1,20 @@
 use crate::{blocking, profile, station, Desktop};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
+use std::{path::PathBuf, sync::Mutex};
 use tauri::Manager;
-use zeroize::Zeroizing;
 
 #[derive(Default, Deserialize, Serialize)]
 struct Accounts {
     active: Option<String>,
     primary: Option<String>,
-    passwords: BTreeMap<String, String>,
+    // Read and discard the old credential map once, without decoding its entries.
+    #[serde(default, skip_serializing, rename = "passwords")]
+    legacy: Option<serde::de::IgnoredAny>,
+}
+pub fn healthy(app: &tauri::AppHandle) {
+    if let Some(g) = app.try_state::<Gate>() {
+        g.migrate()
+    }
 }
 pub struct Gate {
     root: PathBuf,
@@ -39,8 +45,16 @@ impl Gate {
             users: Mutex::new(users),
         })
     }
+    // Until the first healthy frame the previous release can still roll back.
+    fn migrate(&self) {
+        if let Ok(mut users) = self.users.lock() {
+            if users.legacy.is_some() && station::save(&self.path(), &*users).is_ok() {
+                users.legacy = None;
+            }
+        }
+    }
     fn activate(&self, app: &tauri::AppHandle, users: &Accounts, name: &str) -> Result<(), String> {
-        if !profile::valid_name(name) || !users.passwords.contains_key(name) {
+        if !profile::valid_name(name) {
             return Err("请重新登录".into());
         }
         let dir = if users.primary.as_deref() == Some(name) {
@@ -112,10 +126,7 @@ fn ensure(app: &tauri::AppHandle) -> Result<(), String> {
     setup(app, data)
 }
 #[tauri::command]
-pub async fn local_status(
-    app: tauri::AppHandle,
-    username: Option<String>,
-) -> Result<serde_json::Value, String> {
+pub async fn local_status(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     #[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
     if app.try_state::<Gate>().is_none() {
         let h = app.clone();
@@ -129,7 +140,7 @@ pub async fn local_status(
     Ok(if let Some(g) = app.try_state::<Gate>() {
         let u = g.users.lock().unwrap();
         serde_json::json!({
-            "active": u.active.is_some(), "known": username.is_some_and(|s|u.passwords.contains_key(&s)),
+            "active": u.active.is_some(),
             "primary": u.active == u.primary, "previous": u.primary, "platform": std::env::consts::OS
         })
     } else {
@@ -141,11 +152,7 @@ pub async fn local_account(
     app: tauri::AppHandle,
     action: String,
     username: String,
-    password: String,
-    old: Option<String>,
 ) -> Result<(), String> {
-    let pass = Zeroizing::new(password);
-    let old = Zeroizing::new(old.unwrap_or_default());
     blocking(move || {
         let gate = app.try_state::<Gate>().ok_or("账户不可用")?;
         let mut users = gate.users.lock().unwrap();
@@ -162,28 +169,8 @@ pub async fn local_account(
         if !profile::valid_name(&username) {
             return Err("用户名限 1–48 个汉字、字母、数字、横线或下划线".into());
         }
-        if action == "password" {
-            if users.active.as_ref() != Some(&username) {
-                return Err("请重新登录".into());
-            }
-            profile::verify(&old, users.passwords.get(&username).ok_or("账户不存在")?)?;
-            let hash = profile::verifier(&pass)?;
-            let previous = users.passwords.insert(username.clone(), hash).unwrap();
-            if let Err(e) = station::save(&gate.path(), &*users) {
-                users.passwords.insert(username, previous);
-                return Err(e);
-            }
-            return Ok(());
-        }
         if action != "enter" || users.active.is_some() {
             return Err("账户状态已变化".into());
-        }
-        if let Some(hash) = users.passwords.get(&username) {
-            profile::verify(&pass, hash)?
-        } else {
-            users
-                .passwords
-                .insert(username.clone(), profile::verifier(&pass)?);
         }
         users.primary.get_or_insert(username.clone());
         users.active = Some(username.clone());
@@ -202,34 +189,28 @@ pub async fn local_account(
 mod tests {
     use super::*;
     #[test]
-    fn password_accepts_empty_short_unicode_and_long_input() {
-        for secret in ["", "x", "  ", "🍀 密码 ", &"a".repeat(1024)] {
-            let hash = profile::verifier(secret).unwrap();
-            assert!(profile::verify(secret, &hash).is_ok());
-            assert!(profile::verify(&format!("{secret}x"), &hash).is_err());
-        }
-    }
-    #[test]
-    fn registration_is_local_and_users_are_independent() {
+    fn migration_preserves_primary_active_and_secondary_data() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("accounts/other")).unwrap();
+        let path = dir.join("accounts.json");
+        std::fs::write(
+            &path,
+            r#"{"active":"B","primary":"A","passwords":{"A":"obsolete","B":"obsolete"}}"#,
+        )
+        .unwrap();
+        let data = dir.join("accounts/other/marker");
+        std::fs::write(&data, "kept").unwrap();
         let gate = Gate::load(dir.clone()).unwrap();
-        let mut users = gate.users.lock().unwrap();
-        users.primary = Some("A".into());
-        users
-            .passwords
-            .insert("A".into(), profile::verifier("fixture-a").unwrap());
-        users
-            .passwords
-            .insert("B".into(), profile::verifier("fixture-b").unwrap());
-        station::save(&gate.path(), &*users).unwrap();
-        let restored = Gate::load(dir.clone()).unwrap();
-        let saved = restored.users.lock().unwrap();
-        assert!(profile::verify("fixture-a", &saved.passwords["A"]).is_ok());
-        assert!(profile::verify("fixture-a", &saved.passwords["B"]).is_err());
-        assert!(!std::fs::read_to_string(gate.path())
+        assert!(std::fs::read_to_string(&path)
             .unwrap()
-            .contains("fixture-"));
+            .contains("passwords"));
+        gate.migrate();
+        let saved = Gate::load(dir.clone()).unwrap();
+        let users = saved.users.lock().unwrap();
+        assert_eq!(users.primary.as_deref(), Some("A"));
+        assert_eq!(users.active.as_deref(), Some("B"));
+        assert!(!std::fs::read_to_string(path).unwrap().contains("passwords"));
+        assert_eq!(std::fs::read_to_string(data).unwrap(), "kept");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

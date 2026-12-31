@@ -312,6 +312,7 @@ impl Pool {
     pub fn recovering(&self) -> bool {
         self.2.recovering()
     }
+    #[cfg(any(test, all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
     pub fn close_all(&self) {
         self.2.shutdown();
         let ids: Vec<Uuid> = self.0.lock().unwrap().keys().copied().collect();

@@ -1,37 +1,21 @@
 import { FieldError } from './Feedback'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { UserRound, KeyRound, Eye, EyeOff, LoaderCircle, ArrowRight } from 'lucide-react'
+import { UserRound, CircleAlert, LoaderCircle } from 'lucide-react'
+import { Popover } from 'radix-ui'
 import './login.css'
 export function AccountGate({ previous, enter }: { previous: string; enter: () => Promise<void> }) {
   const [name, type] = useState(previous),
     [busy, work] = useState(false),
     [error, fail] = useState(''),
-    [show, toggle] = useState(false),
-    [fresh, setFresh] = useState('')
+    [help, explain] = useState(false)
   const username = name.trim()
-  useEffect(() => {
-    let live = true
-    const timer = setTimeout(() => {
-      if (username)
-        void invoke<{ known: boolean }>('local_status', { username })
-          .then((r) => {
-            if (live) setFresh(r.known ? '' : username)
-          })
-          .catch((e) => fail(String(e)))
-    }, 180)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [username])
-  async function submit(form: HTMLFormElement) {
+  async function submit() {
     if (busy || !username) return
-    const password = new FormData(form).get('password')
     work(true)
     fail('')
     try {
-      await invoke('local_account', { action: 'enter', username, password })
+      await invoke('local_account', { action: 'enter', username })
       await enter()
     } catch (e) {
       fail(String(e))
@@ -47,7 +31,7 @@ export function AccountGate({ previous, enter }: { previous: string; enter: () =
           className="login-box"
           onSubmit={(e) => {
             e.preventDefault()
-            void submit(e.currentTarget)
+            void submit()
           }}
         >
           <div className="intro">
@@ -63,57 +47,48 @@ export function AccountGate({ previous, enter }: { previous: string; enter: () =
                 value={name}
                 maxLength={48}
                 autoComplete="username"
-                autoFocus={!previous}
+                autoFocus
+                aria-invalid={!!error}
+                aria-describedby={error ? 'account-error' : undefined}
                 onChange={(e) => {
                   type(e.target.value)
                   fail('')
                 }}
                 required
               />
+              <Popover.Root open={help} onOpenChange={explain}>
+                <Popover.Anchor asChild>
+                  <button
+                    type="button"
+                    className="icon account-help"
+                    aria-label="用户名说明"
+                    aria-expanded={help}
+                    onMouseEnter={() => explain(true)}
+                    onMouseLeave={() => explain(false)}
+                    onFocus={() => explain(true)}
+                    onBlur={() => explain(false)}
+                    onClick={() => explain(true)}
+                  >
+                    <CircleAlert size={14} />
+                  </button>
+                </Popover.Anchor>
+                <Popover.Portal>
+                  <Popover.Content
+                    className="account-tip"
+                    side="right"
+                    sideOffset={14}
+                    collisionPadding={12}
+                    onOpenAutoFocus={(e) => e.preventDefault()}
+                    onCloseAutoFocus={(e) => e.preventDefault()}
+                  >
+                    使用相同用户名，连接同一服务器或与另一台设备配对后，可同步配置。
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
             </div>
-            <div className="field">
-              <KeyRound />
-              <input
-                placeholder="密码"
-                name="password"
-                aria-invalid={error && /密码/.test(error) ? true : undefined}
-                aria-describedby={error ? 'account-error' : undefined}
-                onChange={() => fail('')}
-                aria-label="密码"
-                type={show ? 'text' : 'password'}
-                autoFocus={!!previous}
-                autoComplete="current-password"
-                spellCheck={false}
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-              <button
-                type="button"
-                className="icon"
-                aria-label={show ? '隐藏密码' : '显示密码'}
-                aria-pressed={show}
-                title={show ? '隐藏密码' : '显示密码'}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => toggle(!show)}
-              >
-                {show ? <EyeOff /> : <Eye />}
-              </button>
-            </div>
-            {error ? (
-              <FieldError id="account-error" message={error} />
-            ) : (
-              <p className="quiet" role="status">
-                {fresh && fresh === username ? '首次使用此用户名，将在本机创建账户。' : ''}
-              </p>
-            )}
-            <button className="submit" disabled={!username}>
-              {busy ? (
-                <LoaderCircle className="spin" />
-              ) : (
-                <>
-                  进入 <ArrowRight />
-                </>
-              )}
+            {error && <FieldError id="account-error" message={error} />}
+            <button className="submit" disabled={!username || busy}>
+              {busy ? <LoaderCircle className="spin" /> : '登录'}
             </button>
           </fieldset>
         </form>

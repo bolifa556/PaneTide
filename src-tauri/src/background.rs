@@ -1,11 +1,7 @@
 //! Window visibility never changes the lifetime of a connected session.
 use crate::Desktop;
 use std::sync::atomic::Ordering;
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager,
-};
+use tauri::{tray::TrayIconBuilder, AppHandle, Emitter, Manager};
 
 const TRAY: &str = "panetide";
 static ACTIVE: std::sync::Mutex<Vec<uuid::Uuid>> = std::sync::Mutex::new(Vec::new());
@@ -38,6 +34,13 @@ pub fn focus(app: &AppHandle, focused: bool) {
     let background = hidden(&root);
     let _ = visible(app, background || (!focused && n > 0));
     if let Some(tray) = app.tray_by_id(TRAY) {
+        #[cfg(windows)]
+        let _ = tray.set_tooltip(Some(if n > 0 {
+            "PaneTide · 控制中"
+        } else {
+            "PaneTide"
+        }));
+        #[cfg(not(windows))]
         let _ = tray.set_title((n > 0).then(|| format!("控制中 · {n}")));
     }
 }
@@ -47,6 +50,7 @@ pub fn show(app: &AppHandle) {
     }
     let Some(state) = app.try_state::<Desktop>() else {
         if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();
         }
@@ -67,7 +71,53 @@ pub fn show(app: &AppHandle) {
         let _ = window.set_focus();
     }
 }
+#[cfg(windows)]
+#[no_mangle]
+extern "C" fn panetide_tray_exit() {
+    if let Some(app) = crate::APP.get() {
+        crate::shell::request_quit(app)
+    }
+}
+#[cfg(windows)]
+fn visible(app: &AppHandle, _: bool) -> tauri::Result<()> {
+    install(app)
+}
+#[cfg(windows)]
+pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+    if app.tray_by_id(TRAY).is_some() {
+        return Ok(());
+    }
+    TrayIconBuilder::with_id(TRAY)
+        .icon(tauri::include_image!("icons/tray-color.png"))
+        .tooltip("PaneTide")
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                match button {
+                    MouseButton::Left => show(app),
+                    MouseButton::Right => {
+                        extern "C" {
+                            fn panetide_menu(index: i32);
+                        }
+                        unsafe { panetide_menu(crate::shell::tray_theme(app).into()) }
+                    }
+                    _ => (),
+                }
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+#[cfg(not(windows))]
 fn visible(app: &AppHandle, enabled: bool) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
     if let Some(tray) = app.tray_by_id(TRAY) {
         return tray.set_visible(enabled);
     }

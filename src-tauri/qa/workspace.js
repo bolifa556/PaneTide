@@ -89,7 +89,7 @@
       await wait(100)
     }
     all('.quick-host').find(e=>e.querySelector('b').textContent==='__QA_HOST__').click()
-    await until(()=>q('.agent-picker'),'SSH capabilities',30000)
+    await until(()=>q('.server-row')&&!q('.server-entry'),'SSH server',30000)
     const measure = async (n) => {
       await wait(2800)
       await emit(
@@ -124,11 +124,14 @@
         }
       }
     } else await shot('native-login')
-    await until(() => q('.agent-picker .install-trigger, .agent-list [aria-pressed=true]'), '程序选择')
-    if (q('.agent-picker .install-trigger')) {
-      click('[aria-label="安装 Codex"]')
-      await until(() => q('[aria-label="关联已有 Codex"]'), '关联已有')
-      click('[aria-label="关联已有 Codex"]')
+    click('.server-row')
+    await until(()=>q('.remote-detail .remote-group .server-heading button'),'server controls')
+    if (!q('.remote-detail .agent-entry')) {
+      all('.remote-detail button').find(b=>b.textContent.includes('添加 Agent')).click()
+      await until(()=>q('[aria-label="添加 Codex"]'),'添加')
+      click('[aria-label="添加 Codex"]')
+      await until(() => q('[aria-label="关联已有应用 Codex"]'), '关联已有')
+      click('[aria-label="关联已有应用 Codex"]')
       await until(() => q('.folder-picker .folder-path'), '程序目录')
       const program = '__QA_PROGRAM__'
       const folder = program.slice(0, program.lastIndexOf('/'))
@@ -148,8 +151,11 @@
       click('.folder-picker footer .primary')
     } else {
       if (!window.perf) await shot('native-agents')
-      click('.agent-picker .submit')
     }
+    await until(()=> q('.remote-detail .agent-entry'),'agent registered')
+    click('.settings-title .back')
+    await until(()=>q('.server-row'),'device list')
+    click('.settings-title .back')
     await until(() => q('.empty h1'), 'welcome')
     if (q('.termhost,.compose-input')) throw Error('unexpected terminal on landing page')
     if (!window.perf) {

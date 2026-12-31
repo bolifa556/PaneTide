@@ -1,8 +1,9 @@
+import { SettingsTitle } from './SettingsTitle'
 import { InlineError } from './Feedback'
 import { Failure } from './InstallFeedback'
 import { SettingLine } from './SettingLine'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ChevronRight, Globe2, MousePointer2, SquareTerminal } from 'lucide-react'
+import { ChevronRight, Globe2, MousePointer2, SquareTerminal } from 'lucide-react'
 import { InstallPlugin, RemovePlugin } from './PluginActions'
 import type { Model } from './useWorkspace'
 import type { Bridge, Plugin } from './bridge'
@@ -180,12 +181,9 @@ export function Plugins({ m, b }: { m: Model; b: Bridge }) {
   }
   return (
     <div className="pref plugin-page" ref={root}>
-      <div className="settings-title" data-tauri-drag-region>
+      <SettingsTitle label="返回" back={back}>
         <h1>插件管理</h1>
-        <button className="icon back" aria-label="返回" onClick={back}>
-          <ArrowLeft />
-        </button>
-      </div>
+      </SettingsTitle>
 
       {b.fault && (
         <InlineError className="plugin-error" message={b.fault}>

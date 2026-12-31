@@ -591,7 +591,12 @@ pub fn starting() {
     mark("starting", &std::process::id().to_string())
 }
 #[tauri::command]
-pub fn update_health() -> bool {
+pub fn update_health(app: tauri::AppHandle) -> bool {
+    let result = record_health();
+    tauri::async_runtime::spawn_blocking(move || crate::accounts::healthy(&app));
+    result
+}
+fn record_health() -> bool {
     #[cfg(not(target_os = "macos"))]
     return crate::platform::updates::mark("healthy", CURRENT);
     #[cfg(target_os = "macos")]

@@ -78,6 +78,8 @@ struct Introduction {
     session_flow: bool,
     #[serde(default)]
     control_cards: bool,
+    #[serde(default)]
+    choices: bool,
     info: Info,
     wan: Option<String>,
 }
@@ -325,7 +327,7 @@ impl Node {
             "privateNetwork":cfg.private_network,"transit":cfg.transit,"noRelay":cfg.no_relay,"direct":self.direct_plans(),
             "references":cfg.references,"username":cfg.username,"network":self.internet.view(),"local":local,
             "runtimeDirectory":self.station.dir.join("environment"),"directory":self.station.directory(),"instructions":cfg.instructions,
-            "modified":cfg.modified,"peers":peers,
+            "choices":cfg.choices,"modified":cfg.modified,"peers":peers,
             "pairing":self.pair.lock().unwrap().as_ref().map(pair::Pair::view)
         })
     }
@@ -436,6 +438,7 @@ impl Node {
             tunnel_flow: true,
             session_flow: true,
             control_cards: true,
+            choices: true,
             info,
             wan: self.internet.id(),
         }
@@ -458,6 +461,20 @@ impl Node {
         if s.username.is_some() && !s.members.contains(&link.peer) {
             return;
         }
+        if link.choices && s.members.contains(&link.peer) && !s.choices.is_empty() {
+            let mut batch = crate::choices::Choices::default();
+            let mut bytes = 0;
+            for (key, value) in s.choices.iter() {
+                let size = key.len() + serde_json::to_vec(value).unwrap().len() + 4;
+                if bytes + size > secure::MAX - 64 {
+                    let _ = link.send(&stream::Message::Choices(std::mem::take(&mut batch)));
+                    bytes = 0;
+                }
+                bytes += size;
+                batch.insert(key.clone(), value.clone());
+            }
+            let _ = link.send(&stream::Message::Choices(batch));
+        }
         if let Some(text) = s.instructions {
             let _ = link.send(&stream::Message::Prompt {
                 modified: s.modified,
@@ -465,7 +482,21 @@ impl Node {
             });
         }
     }
-    fn receive_prompt(&self, modified: u64, text: String) -> Result<(), String> {
+    pub(crate) fn receive_choices(&self, choices: crate::choices::Choices) -> Result<(), String> {
+        if choices.is_empty() {
+            return Ok(());
+        }
+        let mut changed = false;
+        self.station.update(|s| {
+            changed = crate::choices::merge(std::sync::Arc::make_mut(&mut s.choices), &choices)?;
+            Ok(())
+        })?;
+        if changed {
+            self.publish_prompt()
+        }
+        Ok(())
+    }
+    pub(crate) fn receive_prompt(&self, modified: u64, text: String) -> Result<(), String> {
         if modified == 0
             || modified > profile::now() + 300_000
             || text.chars().count() > 1900

@@ -14,7 +14,7 @@ async function enter(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await expect(page.locator('.app')).toBeVisible()
 }
 const appearance = async (page: Page, title: string) => {

@@ -194,7 +194,7 @@ export function Servers({ m }: { m: Model }) {
         </button>
       </div>
       <div className="server-list machines">
-        {!servers.length && <p className="quiet">尚未添加服务器。</p>}
+        {!servers.length && <p className="quiet">尚未添加服务器</p>}
         {servers.map((x) => (
           <ServerRow key={x.id} m={m} id={x.id} />
         ))}

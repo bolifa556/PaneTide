@@ -49,7 +49,7 @@ for (const os of ['windows', 'linux']) {
       expect(await points()).toEqual(expected)
       await page.locator('.welcome-add').click()
       await page.locator('.quick-host:enabled').first().click()
-      await page.getByRole('button', { name: '进入', exact: true }).click()
+      await page.getByLabel('返回工作区', { exact: true }).click()
       await page.locator('.nav-actions > button').first().click()
       const pane = page.locator('.pane.active')
       await expect(pane.locator('.close-pane')).toHaveCount(0)

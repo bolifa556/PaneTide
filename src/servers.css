@@ -151,17 +151,8 @@
   padding: 0 16px;
   font-size: 13px;
 }
-.server-entry .agent-title h3 {
-  margin: 0;
-}
-.server-entry .agent-picker {
-  padding-top: 0;
-}
 .server-entry .server-line {
   min-height: 40px;
-}
-.server-entry .agent-list {
-  max-height: none;
 }
 @container (width >= 550px) {
   .server-entry .credentials :is(.login-group, label) {
@@ -218,5 +209,6 @@
   inset: 0 0 auto;
 }
 .server-list > .quiet {
-  padding: 18px 4px;
+  padding: 16px;
+  margin: 0;
 }

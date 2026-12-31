@@ -12,7 +12,7 @@ async function login(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
 }
 const newDraft = (page: Page) => page.locator('.nav-actions > button').first().click()
 async function appearance(page: Page, name: string) {
@@ -485,7 +485,7 @@ test('a cold ACP launch applies only live defaults, model first, and drops stale
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await newDraft(page)
   await expect(composer(page)).toHaveAttribute('placeholder', '询问 OpenCode')
   await expect(page.locator('.pending-model')).toHaveText('读取模型与配置')

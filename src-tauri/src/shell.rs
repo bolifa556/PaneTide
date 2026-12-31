@@ -231,6 +231,10 @@ pub async fn remember_theme(app: AppHandle, theme: u8) {
     }
     tauri::async_runtime::spawn_blocking(move || persist(&app));
 }
+#[cfg(windows)]
+pub fn tray_theme(app: &AppHandle) -> u8 {
+    app.state::<Shell>().frame.lock().unwrap().theme
+}
 // The tray lives outside the DOM. Acknowledge pending writes before exit.
 // Each timeout belongs to its own request. An earlier cancellation must never
 // terminate a later confirmation, even if the user retries within 1.5 seconds.

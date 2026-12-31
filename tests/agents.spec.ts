@@ -116,6 +116,8 @@ test('first server setup uses the SSH runtime and its own installation directory
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
+  await page.locator('.server-row').first().click()
+  await button(page, '添加 Agent').click()
   await expect(page.locator('.catalog-row')).toHaveCount(6)
   await shot(page, 'catalog-server')
   await button(page, '添加 Codex').click()
@@ -128,13 +130,14 @@ test('first server setup uses the SSH runtime and its own installation directory
   await button(page, '下载并授权').click()
   await expect(page.locator('.agent-picker')).toHaveCount(0)
   const calls = await page.evaluate(() => (window as any).setupCalls)
-  expect(calls.every((r: any) => r.route === 'test-id' && r.slot !== '@device')).toBe(true)
+  expect(calls).toContainEqual(expect.objectContaining({ action: 'install' }))
+  expect(calls.every((r: any) => r.slot !== '@device' && r.route === (r.slot || 'qa-route'))).toBe(true)
 })
 
 test('one SSH connection keeps multiple instances and a stable account default', async ({ page }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await page.evaluate(() => {
@@ -297,7 +300,7 @@ test('first server missing Python can choose runtime with no second SSH handshak
   await expect(button(page, '选择环境位置')).toContainText('/home/studio/Runtimes')
   expect(await page.evaluate(() => (window as any).installedEnvironment)).toBeUndefined()
   await button(page, '安装并继续').click()
-  await expect(button(page, '添加 Codex')).toBeEnabled()
+  await expect(page.locator('.server-row')).toHaveCount(1)
   expect(
     await page.evaluate(() => [(window as any).inspectionsHost, (window as any).installedEnvironment]),
   ).toEqual([1, '/home/studio/Runtimes'])
@@ -329,7 +332,7 @@ test('removing the first program elsewhere changes the active list and keeps a l
 }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await page.evaluate(() => {
@@ -372,7 +375,7 @@ test('add agent is a child page and restores device scroll without reconnecting'
   await page.setViewportSize({ width: 862, height: 560 })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   const pageBody = page.locator('.settings')
@@ -484,7 +487,7 @@ test('manual updates use the selected registration only, offer recovery and neve
 test('manual updates reuse SSH and never install into an external program', async ({ page }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await page.locator('.agent-line').first().click()
@@ -572,7 +575,7 @@ test('same server path on host and Docker has distinct programs, common search a
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await button(page, '添加 Agent').click()
@@ -669,7 +672,7 @@ test('vendor logout is scoped, cancellable, verifies status and signs back into 
 }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   const row = page.locator('.agent-entry').first()
@@ -808,7 +811,7 @@ test('program location change keeps one picker and ignores late reads, keyboard 
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await button(page, '添加 Agent').click()
@@ -851,7 +854,7 @@ test('expanded controls, plugin list and local uninstall fit all five themes wit
   await page.setViewportSize({ width: 780, height: 652 })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   const fits = async (selector: string, theme: string) => {
     const el = page.locator(selector)
     await expect(el.first()).toBeVisible()
@@ -925,7 +928,7 @@ test('failed preflight explains the failure alongside the chosen program and cha
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await button(page, '添加 Agent').click()
@@ -947,7 +950,7 @@ test('failed preflight explains the failure alongside the chosen program and cha
 test('revisit agent detail uses one account status and quota lookup', async ({ page }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await button(page, '进入').click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   for (let n = 0; n < 2; n++) {
     await button(page, '设备管理').click()
     if (await page.locator('.server-name').first().isVisible())

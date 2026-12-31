@@ -26,3 +26,41 @@ writeFileSync(path, icon)
 execFileSync(resolve(root, 'node_modules/.bin/tauri'), ['icon', path, '-o', process.argv[2]], {
   cwd: root,
 })
+// Keep the macOS tile in the ICNS. Use the full canvas for taskbar icons.
+const out = resolve(process.argv[2])
+const glyph = resolve(out, 'glyph.svg')
+const sizes = [16, 20, 24, 32, 40, 48, 64, 256, 512]
+const header = Buffer.alloc(6 + (sizes.length - 1) * 16)
+header.writeUInt16LE(1, 2)
+header.writeUInt16LE(sizes.length - 1, 4)
+const chunks = [header]
+let offset = header.length
+for (const [index, size] of sizes.entries()) {
+  const shape = size <= 24 ? mark.replace('140V373', '151V363').replace('323 250', '334 248') : mark
+  writeFileSync(
+    glyph,
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="-38 -19 467 467">' +
+      shape +
+      '</svg>',
+  )
+  execFileSync(
+    resolve(root, 'node_modules/.bin/tauri'),
+    ['icon', glyph, '-o', out, '-p', String(size)],
+    { cwd: root },
+  )
+  const png = readFileSync(resolve(out, size + 'x' + size + '.png'))
+  if (size === 32) writeFileSync(resolve(out, 'tray-color.png'), png)
+  if (size === 512) {
+    writeFileSync(resolve(out, 'icon.png'), png)
+    break
+  }
+  const i = 6 + index * 16
+  header[i] = header[i + 1] = size % 256
+  header.writeUInt16LE(1, i + 4)
+  header.writeUInt16LE(32, i + 6)
+  header.writeUInt32LE(png.length, i + 8)
+  header.writeUInt32LE(offset, i + 12)
+  offset += png.length
+  chunks.push(png)
+}
+writeFileSync(resolve(out, 'icon.ico'), Buffer.concat(chunks))

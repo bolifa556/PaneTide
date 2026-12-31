@@ -486,6 +486,9 @@ function choices(): LastSelection[] {
     return []
   }
 }
+export function previousSelections() {
+  return choices()
+}
 function saveChoices(rows: LastSelection[]) {
   try {
     if (rows.length) preferences.setItem(preferencesKey, JSON.stringify(rows))
@@ -533,6 +536,7 @@ export function rememberSelection(
   }
   if (JSON.stringify(old) === JSON.stringify(next)) return
   saveChoices([...rows.filter((row) => !same(row)).slice(-63), next])
+  return next
 }
 export function lastSelection(p: CacheScope): Selection {
   const prior = choices().find((row) => match(row, p))

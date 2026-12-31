@@ -184,8 +184,15 @@ def check(pair):
     return item
 
 
-with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-    agents = list(pool.map(check, candidates.values()))
+if request.get("inventory"):
+    # Login must not depend on any vendor executable, login or version check.
+    agents = [
+        dict(kind=kind, name=names[kind], path=path, version="", problem="")
+        for kind, path in candidates.values()
+    ]
+else:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        agents = list(pool.map(check, candidates.values()))
 programs = list(request.get("registered", [])) + list(candidates.values())
 programs.extend((p["kind"], p["path"]) for p in published)
 excluded = {a["path"] for a in agents if a.get("signedOut")}

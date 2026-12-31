@@ -56,7 +56,7 @@ for (const theme of ['星云', '潮汐', '晨雾', '浅色', '深色']) {
     await shot('verify')
     await page.getByText('取消', { exact: true }).click()
     await page.getByText('开始连接').click()
-    await expect(page.locator('.agent-picker')).toBeVisible()
+    await expect(page.locator('.server-row').first()).toBeVisible()
     expect(await page.evaluate(() => (window as any).lastInspection)).toMatchObject({
       user: 'test',
       host: 'host',
@@ -65,7 +65,6 @@ for (const theme of ['星云', '潮汐', '晨雾', '浅色', '深色']) {
       passwordSent: true,
       identity: '',
     })
-    await page.getByLabel('取消添加服务器').click()
     await page.getByText('插件管理', { exact: true }).first().click()
     for (const name of ['终端控制', '浏览器控制', '电脑控制', '网络增强']) {
       await page.getByLabel(name + '详情').click()
@@ -81,16 +80,9 @@ for (const theme of ['星云', '潮汐', '晨雾', '浅色', '深色']) {
     await shot('personal')
     await page.setViewportSize({ width: 760, height: 680 })
     await shot('personal-small')
-    await page.getByText('修改本机密码').click()
-    await expect(page.getByPlaceholder('当前密码')).toBeFocused()
-    await shot('password')
-    await page.getByRole('button', { name: '显示新密码' }).click()
-    await expect(page.getByPlaceholder('新密码')).toHaveAttribute('type', 'text')
-    await expect(page.getByPlaceholder('当前密码')).toHaveAttribute('type', 'password')
-    await page.getByRole('button', { name: '隐藏新密码' }).click()
-    await page.getByRole('button', { name: '显示当前密码' }).click()
-    await expect(page.getByPlaceholder('新密码')).toHaveAttribute('type', 'password')
-    await page.keyboard.press('Escape')
+    await page.getByText('切换账号').click()
+    await expect(page.locator('.local-account')).toContainText('断开本机连接')
+    await page.locator('.local-account').getByText('取消').click()
     await page.getByText('键盘快捷键').click()
     await page.keyboard.press('Escape')
     await expect(page.locator('.personal-preview')).toBeVisible()
@@ -101,7 +93,7 @@ test('automatic recovery waits for one in-place challenge across panes', async (
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host').first().click()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await page.locator('[data-chat=chat0]').first().click()
   await page.locator('[data-chat=chat1]').first().click({ button: 'right' })
   await page.getByRole('menuitem', { name: '在分屏中打开' }).hover()

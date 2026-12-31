@@ -1,5 +1,6 @@
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', 'PingFang SC', sans-serif;
+  --ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  font-family: var(--ui);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -318,4 +319,14 @@ html[data-menu-hints] .menu-hint {
 }
 html[data-menu-hints] .menu-hint + .end {
   visibility: hidden;
+}
+
+:root[data-platform='windows'] {
+  --ui: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --mono: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', monospace;
+  text-rendering: auto;
+}
+:root[data-platform='linux'] {
+  --ui: system-ui, 'Noto Sans CJK SC', sans-serif;
+  --mono: ui-monospace, 'Liberation Mono', 'Noto Sans Mono CJK SC', monospace;
 }

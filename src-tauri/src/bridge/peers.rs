@@ -361,6 +361,8 @@ pub(super) mod tests {
             chats: vec![],
             version: 1,
             default_workspace: "/tmp".into(),
+            choices: Default::default(),
+            prompt_at: 0,
             instructions: String::new(),
         };
         Connection {

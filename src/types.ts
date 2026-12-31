@@ -79,6 +79,8 @@ export type Account = {
   defaultWorkspace: string
   projects: Project[]
   chats: Chat[]
+  choices?: import('./sharedChoices').Choices
+  prompt_at?: number
   instructions: string
 }
 export type Publication = {

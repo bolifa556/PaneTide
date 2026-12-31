@@ -10,7 +10,7 @@ async function newChat(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByRole('button', { name: '进入', exact: true }).click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
   await page.locator('.nav-actions > button').first().click()
   await expect(page.locator('.pane.active textarea')).toBeEditable()
 }

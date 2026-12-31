@@ -2,7 +2,7 @@ import { InlineError } from './Feedback'
 import { UpdateLine, useUpdateLock } from './AppUpdate'
 import { flushDrafts } from './drafts'
 import { invoke } from '@tauri-apps/api/core'
-import { ChevronRight, Eye, EyeOff } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { Check, LoaderCircle, Pencil } from 'lucide-react'
 import { type Model } from './useWorkspace'
@@ -160,71 +160,29 @@ export function PersonalSettings({ m, openKeys }: { m: Model; openKeys: () => vo
           <ChevronRight />
         </button>
       </div>
-      <LocalAccount m={m} />
+      <LocalAccount />
       <Uninstall device={info.local.id} trash={m.keys.mac ? '废纸篓' : '回收站'} />
     </section>
   )
 }
 
-function PasswordField({ old }: { old: boolean }) {
-  const [visible, toggle] = useState(false)
-  const label = old ? '当前密码' : '新密码'
-  const action = (visible ? '隐藏' : '显示') + label
-  return (
-    <div className="field">
-      <input
-        name={old ? 'old' : 'password'}
-        type={visible ? 'text' : 'password'}
-        autoFocus={old}
-        autoComplete={old ? 'current-password' : 'new-password'}
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-        aria-label={label}
-        placeholder={label}
-      />
-      <button
-        type="button"
-        className="icon"
-        aria-label={action}
-        title={action}
-        aria-pressed={visible}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => toggle(!visible)}
-      >
-        {visible ? <EyeOff /> : <Eye />}
-      </button>
-    </div>
-  )
-}
-function LocalAccount({ m }: { m: Model }) {
-  const [mode, select] = useState<'password' | 'logout' | null>(null)
-  const [busy, set] = useState(false),
-    [error, fail] = useState('')
+function LocalAccount() {
+  const [confirm, ask] = useState(false)
+  const [busy, set] = useState(false)
+  const [error, fail] = useState('')
   const cancel = () => {
-    select(null)
+    ask(false)
     fail('')
   }
-  async function run(form: HTMLFormElement) {
-    if (!mode || busy) return
-    const f = new FormData(form)
+  async function run() {
+    if (busy) return
     set(true)
     fail('')
     try {
-      if (mode === 'logout') await flushDrafts()
-      await invoke('local_account', {
-        action: mode,
-        username: m.stations.snapshot?.username ?? '',
-        old: f.get('old'),
-        password: f.get('password') ?? '',
-      })
-      if (mode === 'password') {
-        cancel()
-        m.setToast('已修改本机密码')
-      }
+      await flushDrafts()
+      await invoke('local_account', { action: 'logout', username: '' })
     } catch (e) {
       fail(String(e))
-    } finally {
       set(false)
     }
   }
@@ -232,44 +190,33 @@ function LocalAccount({ m }: { m: Model }) {
     <>
       <h3>账户</h3>
       <div className="remote-card local-account">
-        {!mode ? (
-          <>
-            <button className="directory-row" onClick={() => select('password')}>
-              修改本机密码
-              <span />
-              <ChevronRight />
-            </button>
-            <button className="directory-row" onClick={() => select('logout')}>
-              退出登录
-              <span />
-              <ChevronRight />
-            </button>
-          </>
+        {!confirm ? (
+          <button className="directory-row" onClick={() => ask(true)}>
+            切换账号
+            <span />
+            <ChevronRight />
+          </button>
         ) : (
           <form
             onKeyDown={(e) => {
-              if (e.key === 'Escape') cancel()
+              if (e.key === 'Escape' && !busy) {
+                e.stopPropagation()
+                cancel()
+              }
             }}
             onSubmit={(e) => {
               e.preventDefault()
-              void run(e.currentTarget)
+              void run()
             }}
           >
-            {mode === 'password' ? (
-              <>
-                <PasswordField old />
-                <PasswordField old={false} />
-              </>
-            ) : (
-              <p>退出后将断开本机连接。</p>
-            )}
+            <p>切换账号将断开本机连接。</p>
             {error && <InlineError message={error} />}
             <div className="connection-actions">
               <button type="button" disabled={busy} className="secondary" onClick={cancel}>
                 取消
               </button>
               <button className="primary" disabled={busy}>
-                {mode === 'logout' ? '退出登录' : '保存'}
+                切换账号
               </button>
             </div>
           </form>
