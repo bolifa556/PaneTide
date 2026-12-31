@@ -114,8 +114,8 @@ test('retained chat, per-channel recovery, explicit disconnect and resume', asyn
   await expect(page.locator('.thread-send').last()).toBeEnabled()
   expect(await page.evaluate(() => (window as any).lastChatChannel)).toBe(connection)
   await page.locator('.pane.active').getByLabel('对话操作').click()
-  await page.getByRole('menuitem', { name: '关闭连接' }).click()
-  await page.locator('.dialog').getByRole('button', { name: '关闭连接' }).click()
+  await page.getByRole('menuitem', { name: '断开连接' }).click()
+  await page.locator('.dialog').getByRole('button', { name: '断开连接' }).click()
   await expect(page.getByText('已关闭连接', { exact: true })).toBeVisible()
   await expect(page.getByText('工作区已就绪。')).toBeVisible()
   await photo(page, 'closed-chat')
@@ -142,6 +142,11 @@ test('late model controls keep restored messages, manual retry uses the existing
       { field: 'mode', value: 'default', choices: [{ value: 'default', label: 'Default' }] },
     ]
     w.onInput = (msg: any, emit: any) => {
+      if (msg.op === 'send') {
+        w.wakeSends = (w.wakeSends || 0) + 1
+        emit({ type: 'accepted', requestId: msg.requestId })
+        return true
+      }
       if (msg.op !== 'retryModels') return false
       emit({
         type: 'controls',
@@ -159,13 +164,11 @@ test('late model controls keep restored messages, manual retry uses the existing
   await row.click()
   await expect(page.getByText('整理后的文件在项目目录里。')).toBeVisible()
   await field(page).fill('继续输入')
-  await expect(page.getByText('暂时无法获取模型列表')).toBeVisible()
-  await expect(page.locator('.thread-send')).toBeDisabled()
-  await page.locator('.pt-session-info>button').click()
-  await photo(page, 'missing-models')
-  await page.locator('.pt-notice').getByText('重试', { exact: true }).click()
+  await expect(page.getByText('暂时无法获取模型列表')).toHaveCount(0)
   await expect(page.locator('.thread-send')).toBeEnabled()
-  await expect(field(page)).toHaveValue('继续输入')
+  await page.locator('.thread-send').click()
+  await expect.poll(() => page.evaluate(() => (window as any).wakeSends)).toBe(1)
+  await expect(field(page)).toHaveValue('')
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(1)
   await row.click({ button: 'right' })
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
@@ -182,11 +185,12 @@ test('native failure details never expose provider output and only affect the cu
   await startChat(page)
   await page.evaluate(() => {
     const w = window as any
+    w.emitChat({ type: 'working', turnId: 'failed' })
     w.emitChat({ type: 'startupFailure', op: 'session/load', rpcCode: -32000, message: 'private-text' })
     w.exitChat(81)
   })
   await expect(page.getByText(/无法恢复原对话/)).toBeVisible()
-  await page.locator('.pt-session-info>button').click()
+  await page.getByRole('button', { name: '详细信息' }).click()
   await expect(page.locator('.pt-session-detail')).toContainText('读取原对话')
   await expect(page.locator('.pt-session-detail')).toContainText('-32000')
   await expect(page.locator('body')).not.toContainText(/联系管理员|private-text/)
@@ -197,6 +201,7 @@ test('native failure details never expose provider output and only affect the cu
     const root = el.closest('.pane') as HTMLElement
     root.style.width = '276px'
   })
+  await page.getByRole('button', { name: '详细信息' }).click()
   const info = page.locator('.pt-session-detail')
   await expect(info).toBeVisible()
   expect(await info.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
@@ -284,15 +289,17 @@ test('cold start shows only the local preview and draft offline, then prefers na
   await page.reload()
   await expect(log).toContainText('已完成第一步。')
   await expect(field(page)).toHaveValue('继续下一步')
-  await expect(page.locator('.thread-send')).toBeDisabled()
+  await expect(page.locator('.thread-send')).toBeEnabled()
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
   await photo(page, 'history-offline')
   await page.evaluate(() => {
     ;(window as any).restoreError = undefined
   })
-  await page.locator('.pt-notice').getByText('继续连接', { exact: true }).click()
-  await expect(log.locator('.pt-restoring')).toHaveText('正在恢复对话…')
-  await expect(log.locator('.pt-restoring .lucide-history')).toHaveCount(1)
+  await expect(page.locator('.thread-log .pt-notice')).toHaveCount(0)
+  await page.locator('.pane.active').getByLabel('对话操作').click()
+  await page.getByRole('menuitem', { name: '重新连接' }).click()
+  await expect.poll(() => page.evaluate(() => (window as any).stats.attach)).toBe(1)
+  await expect(log.locator('.pt-restoring')).toHaveCount(0)
   await expect(page.locator('.thread-main')).not.toContainText(
     /本机近期记录|正在连接设备|正在恢复 Codex/,
   )
@@ -367,4 +374,76 @@ test('retention trims the view, preserves the transport through three hours and 
   await expect(field(page)).toHaveValue('未发送的草稿')
   await expect.poll(getStats).toEqual([baseline[0] + 1, baseline[1] + 1])
   await expect(page.getByText('已关闭连接', { exact: true })).toHaveCount(0)
+})
+
+test('search groups matching messages, jumps and preserves device filters', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    w.testName = '跨设备工作区'
+    w.transcript = [
+      { type: 'item', id: 'a', turnId: 't', kind: 'userMessage', text: '工作区在哪里？' },
+      { type: 'item', id: 'b', turnId: 't', kind: 'agentMessage', text: '当前工作区在服务器。' },
+      { type: 'item', id: 'end', turnId: 't', kind: 'turnEnd', status: 'completed' },
+    ]
+  })
+  await enter(page)
+  await page.locator('[data-chat="chat0"]').first().click()
+  await expect(page.locator('.thread-log')).toContainText('当前工作区')
+  await expect(page.locator('.pane-bar .agent-stamp')).toHaveCount(1)
+  await page.locator('.pane-bar .agent-stamp').hover()
+  await expect(page.locator('.agent-detail')).toBeVisible()
+  if (process.env.PT_REVIEW) await page.screenshot({ path: process.env.PT_REVIEW + '/header-peek.png' })
+  await page.getByLabel('搜索聊天', { exact: true }).click()
+  const device = page.getByLabel('筛选设备')
+  await device.selectOption({ label: 'devbox' })
+  await page.locator('.dialog.search input').fill('工作区')
+  await page.getByRole('button', { name: '2 条消息' }).click()
+  await expect(page.locator('.hit-lines mark')).toHaveCount(2)
+  await photo(page, 'search', '.dialog')
+  await page.locator('.hit-title').first().hover()
+  await expect(page.locator('.search-tip')).toBeVisible()
+  await expect(page.locator('.search-tip')).toContainText('工作区在哪里')
+  const level = async (css: string) =>
+    page
+      .locator(css)
+      .first()
+      .evaluate((e) => Number(getComputedStyle(e).zIndex))
+  expect(await level('.search-tip')).toBeGreaterThan(await level('.dialog.search'))
+  if (process.env.PT_REVIEW) await page.screenshot({ path: process.env.PT_REVIEW + '/search-tip.png' })
+  await page.locator('.hit-lines button').last().click()
+  await expect(page.locator('[data-message="b"]')).toHaveAttribute('data-found', 'true')
+  await page.getByLabel('搜索聊天', { exact: true }).click()
+  await expect(page.locator('.hit-lines mark')).toHaveCount(2)
+  await expect(device.locator('option:checked')).toHaveText('devbox')
+})
+
+test('idle channel exit stays quiet and reconnect sends only once', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    w.transcript = [{ type: 'item', id: 'v', kind: 'agentMessage', text: '上次的回复' }]
+  })
+  await enter(page)
+  await page.locator('[data-chat="chat0"]').first().click()
+  await expect(page.locator('.thread-log')).toContainText('上次的回复')
+  await page.evaluate(() => {
+    const w = window as any
+    w.exitChat(87)
+  })
+  await field(page).fill('继续处理')
+  await page.waitForTimeout(1050)
+  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(1)
+  await expect(page.locator('.pt-notice,.pt-work')).toHaveCount(0)
+  await field(page).press('Enter')
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          ((window as any).inputs || []).filter((m: any) => m.op === 'send' && m.text === '继续处理')
+            .length,
+      ),
+    )
+    .toBe(1)
+  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(2)
 })

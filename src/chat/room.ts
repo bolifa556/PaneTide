@@ -186,6 +186,28 @@ export class Room {
   }
   private older?: TurnLog
   transcript = new TurnLog()
+  // Only an explicit send can survive an idle reconnect. A dispatched
+  // request belongs exclusively to Delivery (and can become uncertain).
+  wakeLetter?: Letter
+  requested = false
+  get quietIdle() {
+    return (
+      !this.busy &&
+      !this.launch &&
+      !this.waiting &&
+      !this.delivery.pending &&
+      !this.wakeLetter &&
+      !this.requested &&
+      !this.resumeTurn &&
+      !!(this.everLoaded || this.transcript.size)
+    )
+  }
+  failWake() {
+    if (!this.wakeLetter) return
+    this.delivery.pause()
+    this.wakeLetter = undefined
+    this.requested = true
+  }
   everLoaded = false
   previewOnly = false
   resumeOnly = false
@@ -204,6 +226,7 @@ export class Room {
     )
       return false
     this.transcript = log
+    this.previousControls ??= log.previewFields
     this.previewOnly = true
     this.refreshing = this.phase === 'opening'
     return true
@@ -213,6 +236,12 @@ export class Room {
       this.transcript = restoreQuestions(this.transcript, page)
       this.previewOnly = false
     } else this.transcript.refresh(restoreQuestions(this.transcript, page))
+  }
+  get activityTitle() {
+    return this.thinking?.text
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^[#>*_\s\x60]+|[*_\s\x60]+$/g, '').trim())
+      .find(Boolean)
   }
   get busy() {
     return this.phase === 'working'
@@ -242,6 +271,8 @@ export class Room {
     this.preview = undefined
     if (this.turn && !this.waiting) this.resumeTurn = this.turn
     this.issue = undefined
+    if (this.controls && (!this.previousControls || !this.modelWait))
+      this.previousControls = { ...this.controls, saving: false }
     this.modelWait = ''
     this.transport = 0
     this.resumeOnly = false
@@ -254,7 +285,6 @@ export class Room {
     this.awaitingTools = []
     this.planRequest = undefined
     this.turn = this.lastDone = this.usage = this.commands = this.older = undefined
-    if (this.controls) this.previousControls = { ...this.controls, saving: false }
     this.controls = undefined
     this.dismissPrediction()
     this.notice = ''
@@ -277,6 +307,7 @@ export class Room {
       return false
     if (
       this.busy &&
+      (!p.turnId || !this.turn || p.turnId === this.turn || p.type === 'working') &&
       !this.older &&
       ['delta', 'output', 'item', 'approval', 'working', 'done', 'thinking'].includes(p.type)
     ) {
@@ -382,13 +413,16 @@ export class Room {
       case 'modelsPending':
         if (!this.loaded) {
           this.modelWait = p.state === 'unavailable' || p.state === 'restart' ? p.state : 'loading'
+          if (this.modelWait !== 'loading') this.failWake()
           if (this.replay) this.replaceHistory(this.replay)
           this.replay = undefined
           this.refreshing = false
         }
         break
       case 'loaded': {
+        if (p.locked || p.busy) this.failWake()
         this.everLoaded = true
+        this.requested = false
         this.resumeOnly = !!p.resumeOnly
         this.modelWait = ''
         this.issue = undefined

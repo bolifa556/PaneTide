@@ -420,7 +420,7 @@ test('offline draft remains centered, reconnectable, and preserves text', async 
   await expect(text).toHaveValue('保留这条还没有发出的说明')
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
 })
-test('retry success is scoped to the exact command and working directory', async ({ page }) => {
+test('command summary only counts actions and preserves individual failures', async ({ page }) => {
   await connect(page)
   await page.locator('.nav-actions button').first().click()
   await startChat(page)
@@ -450,8 +450,13 @@ test('retry success is scoped to the exact command and working directory', async
       })
     }
   })
-  await expect(page.getByText(/重试后成功/)).toHaveCount(1)
-  await expect(page.getByText(/有操作未成功/)).toHaveCount(1)
+  const summaries = page.getByRole('button', { name: '已运行 2 条命令', exact: true })
+  await expect(summaries).toHaveCount(2)
+  await expect(page.getByText(/重试后成功|有操作未成功/)).toHaveCount(0)
+  await summaries.last().click()
+  await page.getByText('命令执行失败（pt list）', { exact: true }).click()
+  await expect(page.locator('.pt-shell footer')).toContainText('退出码 1')
+  await shot(page, 'command-summary')
 })
 
 test('shared software hides provider-only actions while the host authorization stays personal', async ({

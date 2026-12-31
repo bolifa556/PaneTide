@@ -20,7 +20,7 @@
     "aliases": ["agy"]
   },
   "qoder": {
-    "capabilities": ["account"],
+    "capabilities": ["account", "quota"],
     "name": "Qoder",
     "status": ["status", "--output", "json"],
     "protocol": "acp",

@@ -1,3 +1,4 @@
+import { LockKeyhole, LockKeyholeOpen } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Square, Columns3, Minimize2, Redo2, Undo2 } from 'lucide-react'
 import { Popover } from 'radix-ui'
@@ -158,6 +159,12 @@ export function LayoutMenu({ m }: { m: Model }) {
             })}
           </div>
           <div role="separator" />
+          {tree?.kind === 'split' && (
+            <Action close={close} action={() => m.toggleLock(m.active)}>
+              {m.locked.includes(m.active) ? <LockKeyholeOpen /> : <LockKeyhole />}
+              {m.locked.includes(m.active) ? '解锁面板' : '锁定面板'}
+            </Action>
+          )}
           <Action close={close} action={even}>
             <Columns3 />
             均匀分布

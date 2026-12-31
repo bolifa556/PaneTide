@@ -1,3 +1,5 @@
+import { Popover } from 'radix-ui'
+import { Ellipsis } from 'lucide-react'
 import { type ReactNode, useEffect, useRef } from 'react'
 import { CircleAlert, Info, X } from 'lucide-react'
 import { Disclosure } from './Disclosure'
@@ -28,28 +30,48 @@ export function ErrorDetails({
     full.startsWith(summary) && (values.length || full.length > summary.length)
       ? full.slice(summary.length).trim()
       : full
+  const body = (
+    <div className={'failure-details' + (session ? ' pt-session-detail' : '')}>
+      {values.length > 0 && (
+        <dl>
+          {values.map(([key, v]) => (
+            <div key={key}>
+              <dt>{key}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {extra && <code>{extra}</code>}
+      <CopyButton
+        label={session ? '复制诊断信息' : '复制详情'}
+        value={() => [...values.map((row) => row.join('  ')), full].filter(Boolean).join('\n')}
+      />
+    </div>
+  )
+  if (session)
+    return (
+      <Popover.Root>
+        <Popover.Trigger className="session-more" aria-label="详细信息">
+          <Ellipsis size={16} />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            side="top"
+            align="end"
+            sideOffset={6}
+            collisionPadding={10}
+            className="feedback-more pt-session-info"
+            aria-label="详细信息"
+          >
+            {body}
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    )
   return (
-    <Disclosure
-      title={session ? '详细信息' : '查看详细信息'}
-      className={'feedback-more' + (session ? ' pt-session-info' : '')}
-    >
-      <div className={'failure-details' + (session ? ' pt-session-detail' : '')}>
-        {values.length > 0 && (
-          <dl>
-            {values.map(([key, v]) => (
-              <div key={key}>
-                <dt>{key}</dt>
-                <dd>{v}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        {extra && <code>{extra}</code>}
-        <CopyButton
-          label={session ? '复制诊断信息' : '复制详情'}
-          value={() => [...values.map((row) => row.join('  ')), full].filter(Boolean).join('\n')}
-        />
-      </div>
+    <Disclosure title="查看详细信息" className="feedback-more">
+      {body}
     </Disclosure>
   )
 }

@@ -5,6 +5,8 @@ async function setup(page: Page) {
   await mockIpc(page)
   await page.addInitScript(() => {
     const w = window as any
+    // The refresh mock must report the same chats as the persisted bootstrap.
+    if (sessionStorage.mockConnection) w.blankAccount = true
     w.sideRows = [
       { id: 's1', name: '架构审阅' },
       { id: 's2', name: '窗口尺寸' },
@@ -195,6 +197,7 @@ test('reading a paragraph in a narrow pane holds position through resize and tok
   await page.waitForTimeout(230)
   expect(Math.abs((await offset()) - 46)).toBeLessThan(2)
   await log.locator('.pt-latest').click()
+  await expect(log.locator('.pt-latest')).toBeHidden({ timeout: 180 })
   await expect
     .poll(() => log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
     .toBeLessThan(2)

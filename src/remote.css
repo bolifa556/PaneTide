@@ -220,7 +220,7 @@
 }
 .program-title b {
   font-size: 14px;
-  font-weight: 560;
+  font-weight: 500;
   color: var(--fg);
 }
 .program-title > span,
@@ -384,7 +384,7 @@
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--fg) 4%, transparent);
   color: var(--fg);
-  font: 13px/1.45 var(--mono);
+  font: 12px/1.5 var(--ui);
   user-select: text;
 }
 .program-field input:focus {
@@ -518,6 +518,9 @@
   margin-inline: -9px;
   min-width: 0;
 }
+.agent-entry > .fold-panel[data-open='true']:not(:has(.fold-trigger:is(:hover, :focus-visible))) {
+  background: transparent;
+}
 .agent-entry > .fold-panel {
   margin-inline: 0;
 }
@@ -525,7 +528,7 @@
 .machine-agent + .machine-agent .agent-entry::before {
   content: '';
   position: absolute;
-  inset: 0 9px auto 43px;
+  inset: 0 9px auto 9px;
   height: 1px;
   background: var(--line);
 }

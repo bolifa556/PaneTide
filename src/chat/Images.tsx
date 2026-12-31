@@ -268,9 +268,19 @@ export function Gallery({ pictures }: { pictures: Picture[] }) {
   if (!source || !pictures.length) return null
   return (
     <div className="pt-images">
-      {pictures.map((pic, i) => (
-        <Thumbnail key={pic.id} pic={pic} open={() => source.open({ pictures, index: i })} />
-      ))}
+      {pictures.map((pic, i) =>
+        pic.id.startsWith('preview-image:') ? (
+          <button
+            key={pic.id}
+            disabled
+            className="pt-thumbnail"
+            aria-label="图片"
+            style={frameFor(pic.width, pic.height)}
+          />
+        ) : (
+          <Thumbnail key={pic.id} pic={pic} open={() => source.open({ pictures, index: i })} />
+        ),
+      )}
     </div>
   )
 }

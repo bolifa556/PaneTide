@@ -14,8 +14,9 @@ export function mustKeep(room: Room) {
     room.launch ||
     room.control ||
     room.opening ||
-    room.phase === 'opening' ||
-    room.transport ||
+    (room.phase === 'opening' && !room.modelWait) ||
+    room.wakeLetter ||
+    (room.transport && !room.quietIdle) ||
     room.stopping ||
     room.editing ||
     room.delivery.pending ||
@@ -25,7 +26,7 @@ export function mustKeep(room: Room) {
     room.retrying ||
     room.controls?.saving ||
     room.settings?.applying ||
-    room.modelWait ||
+    (room.modelWait && !room.quietIdle) ||
     room.planRequest ||
     Array.from(room.agents.values()).some((a) => a.busy)
   )

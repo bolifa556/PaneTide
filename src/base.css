@@ -323,7 +323,7 @@ html[data-menu-hints] .menu-hint + .end {
 
 :root[data-platform='windows'] {
   --ui: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
-  --mono: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', monospace;
+  --mono: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', 'Microsoft YaHei', monospace;
   text-rendering: auto;
 }
 :root[data-platform='linux'] {

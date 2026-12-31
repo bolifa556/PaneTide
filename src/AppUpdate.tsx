@@ -1,5 +1,5 @@
 import { InlineError } from './Feedback'
-import { useEffect, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import { Dialog } from 'radix-ui'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -222,13 +222,6 @@ function notes(markdown: string) {
 export function AppUpdate({ model }: { model: Model }) {
   const s = useSyncExternalStore(subscribe, snapshot)
   const { offer, phase } = s
-  useEffect(() => {
-    const begin = () => {
-      void check()
-    }
-    window.addEventListener('panetide:check-update', begin)
-    return () => window.removeEventListener('panetide:check-update', begin)
-  }, [])
   if (!offer || !s.open) return null
   const busy = wait(phase),
     installing = phase === 'installing',

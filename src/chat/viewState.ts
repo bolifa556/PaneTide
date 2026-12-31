@@ -3,7 +3,14 @@ import { preferences } from '../desktopStore'
 import { raw, slotOf } from '../routes'
 
 type Panels = { tabs: string[]; selected: string; open: boolean; expanded: boolean }
-export type Place = { top: number; turn?: string; offset?: number; unit?: number; unitOffset?: number }
+export type Place = {
+  message?: string
+  top: number
+  turn?: string
+  offset?: number
+  unit?: number
+  unitOffset?: number
+}
 type State = {
   panels?: Panels
   width?: number
@@ -181,6 +188,7 @@ export function readingPlace(el: HTMLElement): Place {
   const unit = Array.prototype.indexOf.call(turn.querySelectorAll(units), item)
   return {
     top,
+    message: turn.querySelector<HTMLElement>('[data-message]')?.dataset.message,
     turn: turn.dataset.ptTurn,
     offset,
     unit,
@@ -189,7 +197,13 @@ export function readingPlace(el: HTMLElement): Place {
 }
 export function alignPlace(el: HTMLElement, place: Place) {
   if (!place.turn || place.offset == null) return
-  const turn = el.querySelector<HTMLElement>('[data-pt-turn="' + CSS.escape(place.turn) + '"]')
+  const turn =
+    el.querySelector<HTMLElement>('[data-pt-turn="' + CSS.escape(place.turn) + '"]') ??
+    (place.message
+      ? el
+          .querySelector<HTMLElement>('[data-message="' + CSS.escape(place.message) + '"]')
+          ?.closest<HTMLElement>('[data-pt-turn]')
+      : undefined)
   if (!turn) return
   const item =
     place.unit != null && place.unit >= 0

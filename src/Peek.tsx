@@ -124,6 +124,19 @@ export function PeekProvider({ children }: { children: ReactNode }) {
     }
     for (const name of ['width', 'bottom', 'max-height']) el.style.removeProperty(name)
     const rect = entry.anchor.getBoundingClientRect()
+    if (entry.kind === 'project-info search-tip') {
+      const panel = entry.anchor.closest('.dialog')?.getBoundingClientRect() ?? rect
+      const outside = panel.right + el.offsetWidth + 16 <= innerWidth
+      const left = outside ? panel.right + 8 : rect.left
+      const top = outside
+        ? rect.top
+        : rect.bottom + el.offsetHeight + 16 < innerHeight
+          ? rect.bottom + 8
+          : rect.top - el.offsetHeight - 8
+      el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, left)) + 'px'
+      el.style.top = Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, top)) + 'px'
+      return
+    }
     const hint = entry.kind === 'pt-file-hint'
     const right = hint
       ? rect.left
@@ -142,10 +155,7 @@ export function PeekProvider({ children }: { children: ReactNode }) {
         : rect.top
     el.style.top = Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, top)) + 'px'
     el.style.left =
-      Math.max(
-        8,
-        Math.min(innerWidth - el.offsetWidth - 8, agent ? rect.right - el.offsetWidth : right),
-      ) + 'px'
+      Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, agent ? rect.left : right)) + 'px'
   })
   return (
     <PeekContext.Provider value={control}>
@@ -155,7 +165,13 @@ export function PeekProvider({ children }: { children: ReactNode }) {
           <div
             className={'rail-peek ' + entry.kind}
             ref={layer}
-            role={entry.kind === 'pt-file-hint' || entry.kind === 'agent-detail' ? 'tooltip' : 'dialog'}
+            role={
+              entry.kind === 'pt-file-hint' ||
+              entry.kind === 'agent-detail' ||
+              entry.kind === 'project-info search-tip'
+                ? 'tooltip'
+                : 'dialog'
+            }
             onPointerEnter={control.retain}
             onPointerLeave={control.leave}
           >

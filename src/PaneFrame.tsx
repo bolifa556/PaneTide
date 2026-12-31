@@ -5,6 +5,7 @@ import type { Model } from './useWorkspace'
 
 // The chat owns its companion menu. Give the trigger a real slot in the
 // toolbar so it never needs to guess the width of the side chat or title.
+export const AgentSlot = createContext<HTMLSpanElement | null>(null)
 export const CompanionSlot = createContext<HTMLSpanElement | null>(null)
 
 export function PaneFrame({
@@ -25,6 +26,7 @@ export function PaneFrame({
   offline?: boolean
 }) {
   const [slot, setSlot] = useState<HTMLSpanElement | null>(null)
+  const [agentSlot, setAgentSlot] = useState<HTMLSpanElement | null>(null)
   const retained = idx >= count
   const active = !retained && m.active === id
   const parked = !retained && !!m.zoom && m.zoom !== id
@@ -68,6 +70,7 @@ export function PaneFrame({
               <PanelLeftOpen />
             </button>
           )}
+          <span ref={setAgentSlot} className="agent-slot" />
           {bar}
           <div className="pane-actions">
             <span ref={setSlot} className="pane-companions" />
@@ -95,7 +98,9 @@ export function PaneFrame({
           </div>
         </div>
       )}
-      <CompanionSlot.Provider value={slot}>{children}</CompanionSlot.Provider>
+      <AgentSlot.Provider value={agentSlot}>
+        <CompanionSlot.Provider value={slot}>{children}</CompanionSlot.Provider>
+      </AgentSlot.Provider>
     </section>
   )
 }

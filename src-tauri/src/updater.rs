@@ -582,6 +582,17 @@ fn mark(name: &str, data: &str) {
     {
         use std::io::Write;
         let _ = out.write_all(data.as_bytes());
+        if name == "healthy" {
+            std::thread::spawn(move || {
+                let app = base.join("PaneTide.app");
+                let _ = std::process::Command::new("/usr/bin/touch")
+                    .arg("-c")
+                    .arg(&app)
+                    .status();
+                let _ = std::process::Command::new("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
+                    .arg("-f").arg(app).status();
+            });
+        }
     }
 }
 pub fn starting() {

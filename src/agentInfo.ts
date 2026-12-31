@@ -1,7 +1,9 @@
 // Ephemeral display data, scoped to one account, installation and runtime.
 // No credential, periodic update check, persisted quota or transport id here.
 export type Meter = {
-  period: 'month' | 'week' | '5h'
+  period: 'month' | 'week' | '5h' | 'plan'
+  credits?: number
+  total?: number
   remaining: number
   resetsAt?: number
   group?: string
@@ -26,7 +28,13 @@ export function quotaMeters(q: Quota, now = Date.now()) {
   return list.filter(
     (m) =>
       (!m.resetsAt || m.resetsAt * 1000 > now) &&
-      ['month', 'week', '5h'].includes(m.period) &&
+      (['month', 'week', '5h'].includes(m.period) ||
+        (m.period === 'plan' &&
+          Number.isFinite(m.total) &&
+          m.total! > 0 &&
+          Number.isFinite(m.credits) &&
+          m.credits! >= 0 &&
+          m.credits! <= m.total!)) &&
       Number.isFinite(m.remaining) &&
       m.remaining >= 0 &&
       m.remaining <= 100,

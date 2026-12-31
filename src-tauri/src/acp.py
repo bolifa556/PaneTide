@@ -930,6 +930,13 @@ class AcpConversation:
         if k == "session_info_update":
             self.title(u.get("title"))
             return
+        # Consume only an explicitly labelled summary, never raw thought chunks.
+        if k == "agent_thought_chunk" and self.turn:
+            meta = u.get("_meta")
+            summary = meta.get("summary") if isinstance(meta, dict) else None
+            if isinstance(summary, str) and summary.strip():
+                self.emit("thinking", id=str(uuid.uuid4()), turnId=self.turn, text=summary[:240])
+            return
         if k == "usage_update":
             self.usage(u)
             return

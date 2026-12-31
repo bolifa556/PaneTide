@@ -34,8 +34,8 @@ type Source = QuotaSource & {
   local: boolean
   route: string
 }
-const periods = { month: '每月额度', week: '每周额度', '5h': '5 小时额度' }
-const priority = { month: 0, week: 1, '5h': 2 }
+const periods = { plan: '套餐额度', month: '每月额度', week: '每周额度', '5h': '5 小时额度' }
+const priority = { plan: 0, month: 0, week: 1, '5h': 2 }
 type Row = { item: Source; quota: Quota; meters: Meter[]; sources: Source[] }
 
 function sources(m: Model) {
@@ -170,9 +170,14 @@ function Details({ row }: { row: Row }) {
             .filter((m) => m.group === group)
             .map((m, i) => (
               <div className="quota-limit" key={i}>
-                <span>{periods[m.period]}</span>
+                <span>{m.period === 'plan' && m.group ? '剩余额度' : periods[m.period]}</span>
                 <b data-low={m.remaining < 10 || undefined}>{m.remaining}%</b>
                 <Track m={m} />
+                {m.period === 'plan' && (
+                  <small>
+                    剩余 {m.credits?.toLocaleString()} / {m.total?.toLocaleString()} Credits
+                  </small>
+                )}
                 {m.resetsAt && <small>{meterTime(m.resetsAt)}</small>}
               </div>
             ))}

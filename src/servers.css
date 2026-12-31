@@ -1,55 +1,12 @@
-.server-picker {
-  gap: 9px;
-  font-size: 13px;
-  padding: 7px 9px;
-  border-radius: 9px;
-  color: var(--sub);
-  justify-content: flex-start;
-  min-width: 0;
-}
-.rail > .server-picker {
-  margin: -8px 0 6px;
-  flex: none;
-}
-.server-picker:hover,
-.server-picker[data-state='open'] {
-  background: var(--hover);
-  color: var(--fg);
-}
-.server-picker span,
 .origin span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.server-picker svg,
 .server-heading svg {
   width: 15px;
   height: 15px;
   color: var(--muted);
-}
-.server-picker svg:last-child {
-  width: 13px;
-  margin-left: auto;
-}
-.dialog .server-picker {
-  width: 100%;
-  background: var(--hover);
-  margin-bottom: 12px;
-}
-.menu.server-options {
-  min-width: 225px;
-  max-width: min(330px, 90vw);
-}
-.server-options small {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  margin-top: 3px;
-}
-.server-options span {
-  overflow-wrap: anywhere;
-  white-space: normal;
 }
 .server-heading {
   display: flex;

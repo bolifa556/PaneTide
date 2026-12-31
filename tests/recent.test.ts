@@ -18,10 +18,11 @@ const rows: Entry[] = [
 ]
 test('recent transcript previews only carry bounded display text scoped to one account and instance', () => {
   const value = previewText(new TurnLog(rows), identity)
-  expect(value).not.toMatch(/hidden-output|never-keep-image|still working|editable|t-1|pwd/)
+  expect(value).not.toMatch(/hidden-output|never-keep-image|editable|t-1|pwd/)
   expect(readPreview(value, identity + 'x')).toBeUndefined()
   const recovered = readPreview(value, identity)!
-  expect(recovered.size).toBe(2)
+  expect(recovered.size).toBe(4)
+  expect(value).toContain('still working')
   expect(recovered.prompts()).toEqual(['检查本地工作区'])
   expect(
     previewText(new TurnLog([{ ...rows[0], text: 'token: abc', kind: 'commandExecution' }]), identity),
@@ -50,7 +51,7 @@ test('a live replay supersedes a preview and ambiguous replies cannot inherit qu
   const resume = new Room('', () => {})
   resume.showRecent(local)
   resume.receive({ type: 'loaded', resumeOnly: true } as Packet)
-  expect(resume.transcript.size).toBe(2)
+  expect(resume.transcript.size).toBe(4)
   expect(resume.notice).toBe('')
   const late = new Room('', () => {})
   late.receive({ type: 'loaded', resumeOnly: true } as Packet)

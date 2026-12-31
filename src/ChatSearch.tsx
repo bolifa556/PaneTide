@@ -1,0 +1,485 @@
+import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react'
+import { Search, ChevronRight, X, FolderClosed } from 'lucide-react'
+import { RecentChats } from './Sidebar'
+import { Location } from './Servers'
+import { AgentIcon } from './AgentEditor'
+import { ChatContext } from './ConversationMenu'
+import { agentTitle } from './agents'
+import { slotOf, raw as rawId, onServer } from './routes'
+import { nativeStore, text } from './desktopStore'
+import { usePeek } from './Peek'
+import type { Model } from './useWorkspace'
+import type { Chat, Project } from './types'
+import './chatSearch.css'
+
+type Hit = { id: string; user: boolean; snippet: string; before: boolean; after: boolean }
+function Mark({ text, q }: { text: string; q: string }) {
+  if (!q) return text
+  const lower = text.toLowerCase(),
+    out = []
+  let start = 0,
+    i = lower.indexOf(q)
+  while (i !== -1 && out.length < 80) {
+    out.push(text.slice(start, i), <mark key={i}>{text.slice(i, i + q.length)}</mark>)
+    start = i + q.length
+    i = lower.indexOf(q, start)
+  }
+  return (
+    <>
+      {out}
+      {text.slice(start)}
+    </>
+  )
+}
+export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
+  const state = m.searchState.current
+  const scope = project?.id ?? ''
+  if (state.scope !== scope)
+    Object.assign(state, { query: '', device: '', scope, expanded: new Set(), tab: '全部', offset: 0 })
+  const [raw, change] = useState(state.query),
+    [tab, select] = useState(state.tab),
+    [device, choose] = useState(state.device)
+  const [hits, update] = useState(new Map<string, Hit[]>())
+  const [busy, loading] = useState(false)
+  const [searched, report] = useState(false)
+  const [expanded, toggle] = useState(state.expanded)
+  const [limit, more] = useState(state.limit)
+  const [depth, show] = useState<Record<string, number>>({})
+  const root = useRef<HTMLDivElement>(null),
+    input = useRef<HTMLInputElement>(null),
+    peek = usePeek()
+  const query = raw.trim().toLowerCase(),
+    archives = tab === '已归档'
+  const model = useRef(m)
+  model.current = m
+  const devices = useMemo(() => {
+    const options = new Map<string, { label: string; personal: boolean }>()
+    const slots = new Map<string, string>()
+    for (const s of m.servers.saved) {
+      const d = m.servers.get(s.id)?.c.station?.device ?? s.binding?.device
+      const id = d ? '@' + d : 'server:' + s.id
+      slots.set(s.id, id)
+      options.set(id, {
+        label: m.stations.list.find((p) => p.id === d)?.name || m.servers.name(s.id),
+        personal: !!d,
+      })
+    }
+    return { options, slots }
+  }, [m.servers.saved, m.servers.list, m.stations.list])
+  const names = useMemo(
+    () => new Map(m.profile.projects.map((p) => [p.id, p.name])),
+    [m.profile.projects],
+  )
+  const all = useMemo(
+    () =>
+      m.profile.chats
+        .filter(
+          (h) =>
+            Boolean(h.archived) === archives &&
+            m.servers.visible(h.id) &&
+            (!project || h.projectId === scope) &&
+            (!device || devices.slots.get(slotOf(h.id)) === device),
+        )
+        .sort((a, b) => b.updated - a.updated),
+    [m.profile.chats, archives, scope, device, devices],
+  )
+  const signature = useMemo(() => JSON.stringify(all.map((h) => [h.id, h.updated, h.instance])), [all])
+  const key = useMemo(
+    () => JSON.stringify([signature, query, tab, device]),
+    [signature, query, tab, device],
+  )
+  const current = useRef('')
+  useEffect(() => {
+    let cancelled = false
+    if (!query || tab === '标题') {
+      current.current = ''
+      loading(false)
+      update(new Map())
+      return
+    }
+    report(false)
+    loading(true)
+    const timer = setTimeout(async () => {
+      const next = new Map<string, Hit[]>()
+      const keys = nativeStore()
+        ? await text('r:keys')
+            .then((v) => new Set<string>(JSON.parse(v)))
+            .catch(() => undefined)
+        : undefined
+      for (let start = 0; start < all.length && !cancelled; start += 8) {
+        await Promise.all(
+          all.slice(start, start + 8).map(async (h) => {
+            if (!h.structured) return
+            const log = await model.current.cachedLog(h, keys).catch(() => undefined)
+            if (!log || cancelled) return
+            const found: Hit[] = []
+            for (const e of log.values()) {
+              if (
+                !['userMessage', 'agentMessage'].includes(e.kind) ||
+                !e.text ||
+                e.text.includes('<panetide-context>')
+              )
+                continue
+              const i = e.text.toLowerCase().indexOf(query)
+              if (i < 0) continue
+              const a = Math.max(0, i - 13),
+                b = i + query.length + 38
+              found.push({
+                id: e.id,
+                user: e.kind === 'userMessage',
+                snippet: e.text.slice(a, b),
+                before: a > 0,
+                after: b < e.text.length,
+              })
+            }
+            if (found.length) next.set(h.id, found)
+          }),
+        )
+        if (start % 64 === 0 && !cancelled) {
+          current.current = key
+          update(new Map(next))
+          await new Promise((r) => setTimeout(r, 0))
+        }
+      }
+      // Only send a query to a server the user explicitly chose.
+      if (!cancelled && device.startsWith('server:') && query.length <= 128) {
+        const slot = device.slice(7),
+          conn = model.current.servers.get(slot)?.c
+        if (conn && !conn.station && !conn.direct) {
+          const buckets = new Map<string, Chat[]>()
+          for (const h of all)
+            if (h.structured && h.agent === 'codex' && h.thread && !next.has(h.id)) {
+              const group = h.instance || ''
+              if (!buckets.has(group)) buckets.set(group, [])
+              buckets.get(group)!.push(h)
+            }
+          for (const rows of buckets.values()) {
+            if (cancelled) return
+            const batch = rows.slice(0, 80)
+            const result = await onServer(slot)<Record<string, Hit[]>>('search_dialogue', {
+              query,
+              chats: batch.map((h) => rawId(h.id)),
+              route: conn.device.route,
+            }).catch(() => null)
+            if (cancelled) return
+            if (!result) continue
+            report(true)
+            for (const h of batch) {
+              const matches = result[rawId(h.id)]
+              if (Array.isArray(matches)) {
+                const valid = matches
+                  .slice(0, 12)
+                  .filter(
+                    (v) =>
+                      typeof v?.snippet === 'string' &&
+                      v.snippet.length < 512 &&
+                      v.snippet.toLowerCase().includes(query),
+                  )
+                  .map((v, i) => ({ ...v, id: 'remote-preview:' + i }))
+                if (valid.length) next.set(h.id, valid)
+              }
+            }
+          }
+        }
+      }
+      if (!cancelled) {
+        current.current = key
+        update(next)
+        loading(false)
+      }
+    }, 200)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [key])
+  useEffect(() => () => peek.hide(), [peek])
+  const scroll = useRef(state.offset)
+  useLayoutEffect(() => {
+    if (root.current && scroll.current) {
+      root.current.scrollTop = scroll.current
+      if (!busy && (!query || current.current === key)) scroll.current = 0
+    }
+  }, [hits, busy, key])
+  function reset() {
+    state.offset = scroll.current = 0
+    if (root.current) root.current.scrollTop = 0
+    toggle((state.expanded = new Set()))
+    more((state.limit = 60))
+    show({})
+  }
+  function set(v: string) {
+    reset()
+    change((state.query = v))
+  }
+  async function visit(h: Chat, hit?: Hit) {
+    if (archives && !(await m.save({ type: 'chat', chat: { ...h, archived: false } }))) return
+    state.offset = root.current?.scrollTop || 0
+    state.target = hit
+      ? { chat: h.id, message: hit.id, query: raw.trim(), snippet: hit.snippet }
+      : undefined
+    peek.hide()
+    m.select(h.id)
+  }
+  const projects =
+    !project && tab === '全部' && query
+      ? m.profile.projects.filter(
+          (p) =>
+            p.name.toLowerCase().includes(query) && (!device || all.some((h) => h.projectId === p.id)),
+        )
+      : []
+  const groups = new Map<string, Chat[]>()
+  for (const h of all) {
+    const title = h.name.toLowerCase().includes(query),
+      matches = current.current === key && hits.has(h.id)
+    const label = !query
+      ? archives
+        ? '已归档'
+        : '最近对话'
+      : tab !== '消息' && title
+        ? '标题匹配'
+        : matches
+          ? '消息匹配'
+          : tab === '全部' &&
+              names
+                .get(h.projectId ?? '')
+                ?.toLowerCase()
+                .includes(query)
+            ? '项目内对话'
+            : ''
+    if (!label) continue
+    if (!groups.has(label)) groups.set(label, [])
+    groups.get(label)!.push(h)
+  }
+  function renderList(rows: Chat[], render: (h: Chat) => React.ReactNode) {
+    return query ? rows.map(render) : <RecentChats items={rows}>{render}</RecentChats>
+  }
+  let left = limit
+  return (
+    <>
+      <label className="field">
+        <Search />
+        <input
+          ref={input}
+          autoFocus
+          value={raw}
+          placeholder={project ? '搜索此项目的聊天' : '搜索对话标题、消息或项目'}
+          onChange={(e) => set(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
+            const first = root.current?.querySelector<HTMLButtonElement>('.hit-title,.hit-project')
+            if (e.key === 'ArrowDown') {
+              e.preventDefault()
+              first?.focus()
+            }
+            if (e.key === 'Enter' && !archives) first?.click()
+          }}
+        />
+        {raw && (
+          <button
+            type="button"
+            aria-label="清空搜索"
+            onClick={() => {
+              set('')
+              input.current?.focus()
+            }}
+          >
+            <X />
+          </button>
+        )}
+      </label>
+      <div className="search-tabs">
+        {['全部', '标题', '消息', '已归档'].map((t) => (
+          <button
+            key={t}
+            aria-pressed={tab === t}
+            onClick={() => {
+              reset()
+              select((state.tab = t))
+            }}
+          >
+            {t}
+          </button>
+        ))}
+        <select
+          aria-label="筛选设备"
+          value={device}
+          onChange={(e) => {
+            reset()
+            choose((state.device = e.target.value))
+          }}
+        >
+          <option value="">全部设备</option>
+          {[true, false].map((personal) => {
+            const rows = [...devices.options].filter(([, v]) => v.personal === personal)
+            return (
+              rows.length > 0 && (
+                <optgroup key={String(personal)} label={personal ? '个人设备' : '服务器'}>
+                  {rows.map(([id, v]) => (
+                    <option key={id} value={id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )
+            )
+          })}
+        </select>
+      </div>
+      <div
+        ref={root}
+        className="search-body"
+        onScroll={() => peek.hide()}
+        onKeyDown={(e) => {
+          if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
+          const buttons = Array.from(root.current!.querySelectorAll('button'))
+          const i = buttons.indexOf(e.target as HTMLButtonElement) + (e.key === 'ArrowUp' ? -1 : 1)
+          e.preventDefault()
+          if (i < 0) input.current?.focus()
+          else buttons[i]?.focus()
+        }}
+      >
+        {['最近对话', '已归档', '标题匹配', '消息匹配', '项目内对话'].map((label) => {
+          const group = groups.get(label)
+          if (!group || left <= 0) return null
+          const rows = query ? group.slice(0, left) : group
+          left -= rows.length
+          return (
+            <div key={label}>
+              <h4>
+                {label} · {group.length} 个对话
+              </h4>
+              {renderList(rows, (h) => {
+                const found = current.current === key ? hits.get(h.id) : undefined
+                const open = expanded.has(h.id),
+                  n = depth[h.id] ?? 4
+                const agent = agentTitle(h.agent)
+                return (
+                  <div key={h.id}>
+                    <ChatContext chat={h} m={m}>
+                      <div className="hit-row" onPointerLeave={peek.leave}>
+                        <AgentIcon kind={h.agent} />
+                        <button
+                          className="hit-title"
+                          onPointerEnter={(e) =>
+                            peek.show(
+                              e.currentTarget,
+                              () => (
+                                <>
+                                  <div>
+                                    <AgentIcon kind={h.agent} />
+                                    <strong>{h.name}</strong>
+                                  </div>
+                                  {found?.[0] && (
+                                    <div className="search-excerpt">
+                                      <span>
+                                        <Mark text={found[0].snippet} q={query} />
+                                      </span>
+                                    </div>
+                                  )}
+                                  <Location m={m} chat={h} id={h.id} path={h.workspace?.path || h.cwd} />
+                                </>
+                              ),
+                              'project-info search-tip',
+                            )
+                          }
+                          onClick={() => visit(h)}
+                        >
+                          <span>
+                            <Mark text={h.name} q={query} />
+                          </span>
+                          <small>
+                            {[
+                              names.get(h.projectId ?? '') || agent,
+                              m.servers.name(slotOf(h.id)),
+                              new Date(h.updated * (h.updated < 1e12 ? 1000 : 1)).toLocaleDateString(
+                                'zh-CN',
+                              ),
+                              archives ? '恢复并打开' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </small>
+                        </button>
+                        {found && (
+                          <button
+                            className="hit-expand"
+                            aria-expanded={open}
+                            onPointerEnter={peek.hide}
+                            onClick={() => {
+                              peek.hide()
+                              const next = new Set(expanded)
+                              if (open) next.delete(h.id)
+                              else next.add(h.id)
+                              toggle((state.expanded = next))
+                            }}
+                          >
+                            {found.length} 条消息
+                            <ChevronRight size={15} />
+                          </button>
+                        )}
+                      </div>
+                    </ChatContext>
+                    {open && found && (
+                      <div className="hit-lines">
+                        {found.slice(0, n).map((v) => (
+                          <button key={v.id} onClick={() => visit(h, v)}>
+                            <small>{v.user ? '我' : agent}</small>
+                            <span>
+                              {v.before ? '…' : ''}
+                              <Mark text={v.snippet} q={query} />
+                              {v.after ? '…' : ''}
+                            </span>
+                          </button>
+                        ))}
+                        {found.length > n && (
+                          <button onClick={() => show({ ...depth, [h.id]: n + 10 })}>查看更多</button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })}
+        {query &&
+          all.length > limit &&
+          [...groups.values()].reduce((n, g) => n + g.length, 0) > limit && (
+            <button onClick={() => more((state.limit = limit + 60))}>显示更多对话</button>
+          )}
+        {!!projects.length && (
+          <>
+            <h4>项目 · {projects.length}</h4>
+            {projects.map((p) => (
+              <button
+                className="hit-row hit-project"
+                key={p.id}
+                onClick={() => {
+                  set('')
+                  m.setPopup({ kind: 'search', project: p })
+                }}
+              >
+                <FolderClosed size={17} />
+                <span>
+                  <Mark text={p.name} q={query} />
+                </span>
+                <ChevronRight size={15} />
+              </button>
+            ))}
+          </>
+        )}
+        {!groups.size && !projects.length && !busy && <p className="quiet">没有匹配的对话</p>}
+      </div>
+      {query && tab !== '标题' && (
+        <small className="search-note">
+          {busy
+            ? '正在查找消息…'
+            : searched
+              ? '已搜索本机记录和服务器上可读取的近期 Codex 消息'
+              : '已搜索打开的对话和本机近期记录'}
+        </small>
+      )}
+    </>
+  )
+}

@@ -342,16 +342,20 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
           ? Search
           : Wrench
   const label = shell
-    ? failed
-      ? '命令执行失败'
-      : running
-        ? '正在运行'
-        : e.durationMs && e.durationMs >= 1000
-          ? '已在 ' + Math.round(e.durationMs / 1000) + 's 内运行'
-          : e.action === 'read'
-            ? '已读取'
-            : labels[e.kind]
+    ? e.status === 'declined'
+      ? '已拒绝执行'
+      : e.durationMs && e.durationMs >= 1000
+        ? '已在 ' + Math.round(e.durationMs / 1000) + 's 内运行'
+        : e.action === 'read'
+          ? '已读取'
+          : labels[e.kind]
     : labels[e.kind]
+  const title =
+    shell && failed && e.status !== 'declined'
+      ? e.text
+        ? '命令执行失败（' + e.text + '）'
+        : '命令执行未成功'
+      : [label, e.kind !== 'contextCompaction' && e.text].filter(Boolean).join(' ')
   return (
     <Fold
       fold={'tool:' + e.id}
@@ -362,10 +366,7 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
           ) : (
             <>
               <Icon size={15} />
-              <span>
-                {label ? label + ' ' : ''}
-                {e.kind !== 'contextCompaction' && e.text}
-              </span>
+              <span>{title}</span>
             </>
           )}
         </>
@@ -381,13 +382,13 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
             $ {e.text}
             {e.truncated ? '\n…' : ''}
             {'\n'}
-            {e.output}
+            {shellOutput(e)}
           </pre>
           <footer>
             {failed ? (
               <>
                 <X size={14} />
-                失败 {e.exitCode}
+                {e.exitCode == null ? '失败' : '退出码 ' + e.exitCode}
               </>
             ) : running ? (
               '运行中'
@@ -396,6 +397,10 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
                 <Check size={14} />
                 成功
               </>
+            ) : e.status === 'declined' ? (
+              '已拒绝'
+            ) : e.status === 'interrupted' ? (
+              '已停止'
             ) : (
               e.status
             )}
@@ -425,6 +430,7 @@ function Process({ list, inspect }: { list: Entry[]; inspect: (id: string) => vo
   }
   return runs.map((run) => {
     const e = run[0]
+    const running = run.some((t) => t.status === 'inProgress')
     if (e.kind === 'imageView' && e.images?.length) {
       const pictures = run.flatMap((row) => row.images || [])
       return (
@@ -475,8 +481,8 @@ function Process({ list, inspect }: { list: Entry[]; inspect: (id: string) => vo
         title={
           <>
             <TerminalSquare size={15} />
-            <span className={run.some((t) => t.status === 'inProgress') ? 'pt-shine' : ''}>
-              {run.some((t) => t.status === 'inProgress') ? '正在运行' : '已运行'} {run.length} 条命令
+            <span className={running ? 'pt-shine' : ''}>
+              {running ? '正在执行' : '已运行'} {run.length} 条命令
             </span>
           </>
         }
@@ -498,54 +504,30 @@ type TimelineProps = {
   inspect: (id: string) => void
   append?: (text: string) => void
 }
+// Only unwrap a complete provider envelope with a matching structured exit code.
+export function shellOutput(e: Entry) {
+  if (e.exitCode == null || !e.output) return e.output
+  const match =
+    /^\s*\x60{3}(?:text|shell|sh)?[ \t]*\r?\n(?:\s*\r?\n)*Exit code (-?\d+)\r?\n([\s\S]*?)\r?\n\x60{3}\s*$/i.exec(
+      e.output,
+    )
+  return match && Number(match[1]) === e.exitCode ? match[2] : e.output
+}
 function receipt(entries: Entry[], ms?: number) {
   const commands = entries.filter((e) => e.kind === 'commandExecution' && e.action !== 'read').length
   const reads = entries.filter((e) => e.kind === 'commandExecution' && e.action === 'read').length
   const files = entries
-    .filter((e) => e.kind === 'fileChange')
+    .filter((e) => e.kind === 'fileChange' && e.status === 'completed')
     .reduce((n, e) => n + (e.changes?.length ?? e.text.split('\n').filter(Boolean).length), 0)
-  const errors = entries.filter((e) => e.status === 'failed' || !!e.exitCode)
-  // A sandboxed attempt and its subsequently approved retry have distinct
-  // item IDs. Keep both attempts in the log. Mark an operation recovered
-  // only after the same command actually succeeded in the same directory.
-  let recovered = false
-  if (errors.length) {
-    const completed = new Map<string, Set<string | undefined>>()
-    recovered = true
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const e = entries[i]
-      if (e.status === 'failed' || e.exitCode) {
-        if (e.kind !== 'commandExecution' || !e.text || !completed.get(e.text)?.has(e.cwd)) {
-          recovered = false
-          break
-        }
-      } else if (
-        e.kind === 'commandExecution' &&
-        e.status === 'completed' &&
-        e.exitCode === 0 &&
-        e.text.length < 8192
-      ) {
-        const dirs = completed.get(e.text) ?? new Set<string | undefined>()
-        dirs.add(e.cwd)
-        completed.set(e.text, dirs)
-      }
-    }
-  }
-  const failed = errors.length > 0 && !recovered
   const actions = [
     commands && '运行 ' + commands + ' 条命令',
     reads && '读取 ' + reads + ' 个文件',
-    files && !failed && '修改 ' + files + ' 个文件',
+    files && '修改 ' + files + ' 个文件',
   ]
     .filter(Boolean)
     .join('，')
   const elapsed = ms != null && ms >= 1000 ? '用时 ' + duration(ms) : ''
-  const description = actions ? '已' + actions : elapsed || '工作过程'
-  return failed
-    ? description + ' · 有操作未成功'
-    : recovered
-      ? description + ' · 重试后成功'
-      : description
+  return actions ? '已' + actions : elapsed || '工作过程'
 }
 function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps & { items: Entry[] }) {
   const end = items.find((e) => e.kind === 'turnEnd')
@@ -752,7 +734,7 @@ export function Timeline({
       if (cached && cached.before === before) return cached.node
       const node = (
         <RenderGuard
-          key={block.id}
+          key={block.items[0]?.id ?? block.id}
           label="本轮消息"
           text={() =>
             block.items

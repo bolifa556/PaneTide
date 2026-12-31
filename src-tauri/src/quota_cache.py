@@ -29,7 +29,7 @@ def display_quota(data, age, now):
         if isinstance(value, str) and value.isprintable() and 0 < len(value) <= 254:
             out[field] = value
     meters = []
-    periods = {"5h": 18000, "week": 604800, "month": 31 * 86400}
+    periods = {"5h": 18000, "week": 604800, "month": 31 * 86400, "plan": 86400}
     windows = data.get("meters")
     if windows is None and "remaining" in data:
         windows = [{"period": "week", "remaining": data["remaining"]}]
@@ -44,6 +44,12 @@ def display_quota(data, age, now):
                 continue
             reset, group = item.get("resetsAt"), item.get("group")
             meter = {"period": period, "remaining": value}
+            if period == "plan":
+                left, total = item.get("credits"), item.get("total")
+                if not (type(left) in (int, float) and type(total) in (int, float)
+                        and 0 <= left <= total <= 1e12 and total):
+                    continue
+                meter.update(credits=left, total=total)
             if reset is not None:
                 if type(reset) is not int or not now < reset < 4102444800:
                     continue

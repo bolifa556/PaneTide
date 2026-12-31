@@ -43,6 +43,9 @@
 .thread-view article {
   margin: 12px 0;
 }
+.thread-view :is(code, kbd, samp) {
+  font-family: var(--mono);
+}
 .thread-view a,
 .thread-state button {
   color: var(--accent);
@@ -53,9 +56,7 @@
   max-height: 340px;
 }
 .thread-view pre {
-  font:
-    13px/1.65 ui-monospace,
-    monospace;
+  font: 13px/1.54 var(--mono);
   background: var(--hover);
   padding: 14px;
   border-radius: 12px;
@@ -207,7 +208,7 @@
 }
 .pt-fold {
   min-width: 0;
-  margin: 9px 0;
+  margin: 7px 0;
 }
 .pt-fold > button:first-child,
 .pt-shell > div,
@@ -220,7 +221,7 @@
   font: inherit;
   font-size: 14px;
   line-height: 22px;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted) 49%, var(--sub));
   text-align: left;
 }
 .pt-fold > button:first-child:hover {
@@ -240,15 +241,15 @@
 .pt-run {
   border-left: 1px solid var(--line);
   padding-left: 16px;
-  margin: 10px 0 14px 8px;
+  margin: 7px 0 9px 8px;
 }
 .pt-shell,
 .pt-code {
   border-radius: 13px;
   border: 1px solid var(--line);
   background: var(--code-bg, color-mix(in srgb, var(--fg) 4%, transparent));
-  padding: 6px 10px;
-  margin: 10px 0 14px;
+  padding: 7px 12px;
+  margin: 6px 0 10px;
 }
 .pt-shell > div,
 .pt-code > div,
@@ -293,11 +294,11 @@
 .thread-view .pt-shell pre {
   white-space: pre-wrap;
   max-height: 185px;
-  color: var(--sub);
+  color: color-mix(in srgb, var(--fg) 68%, var(--sub));
 }
 .pt-turn article {
   font-size: 15px;
-  line-height: 1.68;
+  line-height: 1.6;
 }
 .pt-turn article ul.contains-task-list {
   padding-inline-start: 0;
@@ -374,7 +375,7 @@
   font-weight: 600;
 }
 .pt-turn article li {
-  margin: 5px 0;
+  margin: 4px 0;
 }
 .pt-turn article blockquote {
   margin: 14px 0;
@@ -1681,6 +1682,20 @@
   flex: 1;
   min-height: 0;
 }
+.thread-log[data-with-history] .pt-resume {
+  position: absolute;
+  bottom: 0;
+  width: min(740px, calc(100% - 48px));
+  margin-inline: auto;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.thread-log[data-with-history] .pt-resume .pt-shine {
+  background-color: var(--bg);
+  box-shadow: 0 0 10px 5px var(--bg);
+}
 .pt-empty-error {
   margin: auto;
   text-align: center;
@@ -1822,30 +1837,80 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.thread-log[data-jumping] .pt-latest {
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+}
+.pt-cadence {
+  position: relative;
+  display: inline-block;
+  color: var(--sub);
+}
 @media (prefers-reduced-motion: no-preference) {
-  @supports (-webkit-background-clip: text) {
-    .pt-shine {
-      background: linear-gradient(
-          to right,
-          transparent,
-          color-mix(in srgb, var(--bg) 60%, transparent) 40% 60%,
-          transparent
-        ) -100%
-        0 / 50% 100% no-repeat var(--sub);
-      background-clip: text;
-      -webkit-background-clip: text;
-      color: transparent;
-      animation: pt-shimmer 2s linear infinite;
-    }
-    :root[data-motion='false'] .pt-shine,
-    .thread-view[data-paused] .pt-shine {
-      animation-play-state: paused;
-    }
+  :root:not([data-motion='false']) .thread-view:not([data-paused]) .pt-cadence[data-visible]::after {
+    content: attr(data-label);
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    color: color-mix(in srgb, var(--bg) 67%, var(--sub));
+    mask-image: linear-gradient(90deg, transparent 25%, black 35% 40%, transparent 50%);
+    mask-size: 200% 100%;
+    mask-repeat: no-repeat;
+    animation: pt-shimmer 3s steps(48, end) 600ms infinite both;
+  }
+  .pt-cadence[data-outgoing] {
+    animation: pt-title-in 170ms ease-out;
+  }
+  .pt-cadence[data-outgoing]::before {
+    content: attr(data-outgoing);
+    position: absolute;
+    inset: 0;
+    color: var(--sub);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    animation: pt-title-out 150ms ease-in both;
+  }
+  .thread-view:not([data-paused]) .pt-shine:not(.pt-cadence) {
+    background: linear-gradient(
+        90deg,
+        var(--sub) 25%,
+        color-mix(in srgb, var(--bg) 67%, var(--sub)) 37%,
+        var(--sub) 50%
+      )
+      100% 0 / 200% 100% no-repeat;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    animation: pt-shimmer 3s steps(48, end) infinite;
+  }
+  :root[data-motion='false'] .pt-shine:not(.pt-cadence) {
+    background: none;
+    animation: none;
+    color: var(--muted);
+  }
+}
+@keyframes pt-title-in {
+  from {
+    color: transparent;
+  }
+}
+@keyframes pt-title-out {
+  to {
+    opacity: 0;
   }
 }
 @keyframes pt-shimmer {
-  to {
-    background-position: 250% 0;
+  0% {
+    mask-position: 100% 0;
+    background-position: 100% 0;
+  }
+  33.333%,
+  100% {
+    mask-position: -50% 0;
+    background-position: -50% 0;
   }
 }
 .pt-pastes {

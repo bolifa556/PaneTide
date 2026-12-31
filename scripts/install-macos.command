@@ -50,6 +50,7 @@ cleanup() {
       done
       if [[ -e "$dest" ]]; then mv "$dest" "$work/failed.app" || exit 1; fi
       mv "$work/previous.app" "$dest" || exit 1
+      /usr/bin/touch -c "$dest" || true
     fi
   fi
   if [[ "$mode" == apply-update && "$launch" == 1 ]]; then

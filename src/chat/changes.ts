@@ -2,6 +2,7 @@ import type { ChangedFile, Entry } from './turnLog'
 
 type Lines = { add: number; remove: number }
 export function lineCounts(change: ChangedFile): Lines | undefined {
+  if (change.counts) return change.counts
   if (change.truncated || !change.diff) return
   let found = false,
     add = 0,

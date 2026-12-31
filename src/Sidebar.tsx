@@ -3,7 +3,7 @@ import { usePeek } from './Peek'
 import { QuotaRail } from './QuotaRail'
 import { slotOf } from './routes'
 import { AgentMenu, agentGroups, programItems, OtherDrafts } from './Stations'
-import { Location, ServerPicker } from './Servers'
+import { Location } from './Servers'
 import { smoothList } from './wheel'
 import { watchHints } from './shortcuts'
 import { ChatStatus } from './ChatStatus'
@@ -397,7 +397,7 @@ function ChatBlock({
   const [visible, setVisible] = useState(index === 0)
   useLayoutEffect(() => {
     const el = box.current!
-    const root = el.closest('.nav-scroll, .results')
+    const root = el.closest('.nav-scroll, .search-body')
     const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), {
       root,
       rootMargin: '600px 0px',
@@ -455,7 +455,7 @@ export function Sidebar({ m, drag }: Props) {
     const byProject = new Map(projects.map((p) => [p.id, [] as Chat[]]))
     for (const chat of recent) if (chat.projectId) byProject.get(chat.projectId)?.push(chat)
     return { projects, recent, byProject }
-  }, [m.profile, m.servers.filter])
+  }, [m.profile, m.servers.list])
   const open = new Map(
     ids(m.boardOpened ? m.visibleTree : null)
       .slice(0, 9)
@@ -497,7 +497,7 @@ export function Sidebar({ m, drag }: Props) {
           </kbd>
         </button>
       </div>
-      <ServerPicker m={m} value={m.servers.filter} choose={m.servers.select} all />
+
       <div className="nav-actions">
         <button
           aria-keyshortcuts={m.keys.mac ? 'Meta+N' : 'Control+Shift+N'}

@@ -1,40 +1,151 @@
+import { codexFields, type Controls, type Settings } from './controls'
+import { lineCounts } from './changes'
 import { TurnLog, type Entry } from './turnLog'
 import type { Chat } from '../types'
 
-// This is a short text preview. Never persist approvals, tool output, image data,
-// hidden context, incomplete streams or a usable turn id in this cache.
-type Row = [boolean, string]
+// A rendering snapshot only. No native turn handles, image keys, tool input,
+// output, approvals, prompts or hidden reasoning are persisted.
 const limit = 24 * 1024
 const sensitive =
   /<panetide-context>|\bdata:[^,\s]*;base64,|-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:authorization|bearer|api[_-]?key|password|passwd|access[_-]?token|secret)\s*[:= ]\s*\S+|\bsk-[\w-]{15}/i
 export function recentIdentity(chat: Chat, ownerKey: string) {
   return JSON.stringify([ownerKey, chat.agent, chat.instance, chat.created])
 }
-export function previewText(log: TurnLog, identity: string) {
-  const rows: Row[] = []
-  let available = limit
-  const groups = log.blocks
-  collect: for (let b = groups.length - 1; b >= 0; b--) {
-    const items = groups[b].items
-    for (let i = items.length - 1; i >= 0; i--) {
-      const { kind, text, phase } = items[i]
-      if ((kind !== 'userMessage' && kind !== 'agentMessage') || phase === 'commentary' || !text)
-        continue
-      if (text.length > available || sensitive.test(text)) break collect
-      rows.push([kind === 'userMessage', text])
-      available -= text.length
-      if (rows.length >= 8) break collect
+
+function clean(s?: string) {
+  return typeof s === 'string' && !sensitive.test(s) ? s : ''
+}
+const kinds = new Set([
+  'agentMessage',
+  'userMessage',
+  'commandExecution',
+  'fileChange',
+  'imageView',
+  'imageGeneration',
+  'mcpToolCall',
+  'dynamicToolCall',
+  'webSearch',
+  'turnEnd',
+  'collabAgentToolCall',
+])
+function snapshot(item: Entry, group: string, i: number): Entry | undefined {
+  const { kind, phase, status, completedAt, durationMs } = item
+  if (!kinds.has(kind) || status === 'inProgress') return
+  const message = kind === 'agentMessage' || kind === 'userMessage'
+  const text = message ? clean(item.text) : ''
+  const id =
+    clean(item.id) && item.id !== item.turnId && item.id.length < 160 ? item.id : group + '-' + i
+  const images = Array.isArray(item.images)
+    ? item.images
+        .slice(0, 16)
+        .map(({ width, height }, j) => ({
+          id: 'preview-image:' + id + ':' + j,
+          name: '图片',
+          width,
+          height,
+        }))
+    : undefined
+  if (message && !text && !images?.length) return
+  const changes =
+    kind === 'fileChange' && Array.isArray(item.changes)
+      ? item.changes
+          .slice(0, 64)
+          .map((change) => ({
+            path: clean(change.path).split(/[\\/]/).pop() || '文件',
+            diff: '',
+            counts: lineCounts(change),
+          }))
+      : undefined
+  return {
+    kind,
+    id,
+    text,
+    previewGroup: group,
+    phase,
+    status,
+    completedAt,
+    durationMs,
+    images,
+    changes,
+    action: item.action === 'read' ? 'read' : undefined,
+    title: clean(item.title).slice(0, 128) || undefined,
+  }
+}
+// Only the current display choices. Never restore these as live permissions.
+function labels(fields?: Controls['fields']): Controls | undefined {
+  if (!Array.isArray(fields)) return
+  const selected = fields.slice(0, 8).flatMap((f) => {
+    if (
+      !['model', 'mode', 'permission', 'effort', 'speed'].includes(f.field) ||
+      !Array.isArray(f.choices)
+    )
+      return []
+    const choice = f.choices.find((c) => c.value === f.value)
+    const value = clean(f.value),
+      label = clean(choice?.label)
+    if (!value || !label || value.length > 128 || label.length > 128) return []
+    return [{ field: f.field, value, choices: [{ value, label }] }]
+  })
+  if (selected.length) return { fields: selected, saving: false }
+}
+export function previewText(
+  log: TurnLog,
+  identity: string,
+  info?: { settings?: Settings; controls?: Controls },
+) {
+  const groups: Entry[][] = []
+  let budget = limit * 2
+  const blocks = log.blocks
+  for (let b = blocks.length - 1; b >= 0 && groups.length < 8; b--) {
+    const items = blocks[b].items
+    if (items.length > 500) break
+    const group = 'recent-' + groups.length
+    const rows = items.map((e, i) => snapshot(e, group, i)).filter((e): e is Entry => !!e)
+    if (!rows.some((e) => e.kind === 'agentMessage' || e.kind === 'userMessage')) continue
+    const encoded = JSON.stringify(rows)
+    if (encoded.length > budget || sensitive.test(encoded)) break
+    budget -= encoded.length
+    groups.push(rows)
+  }
+  const fields = info?.settings ? codexFields(info.settings) : info?.controls?.fields
+  if (info?.settings && fields) {
+    for (const field of ['model', 'effort', 'speed'] as const) {
+      const value = info.settings[field]
+      if (value) fields.push({ field, value, choices: [{ value, label: value }] })
     }
   }
-  return rows.length ? JSON.stringify([identity, rows.reverse()]) : ''
+  const view = labels(fields)
+  return groups.length ? JSON.stringify([identity, groups.reverse(), 2, view?.fields]) : ''
 }
 
 export function readPreview(raw: string, identity: string) {
   if (!raw || raw.length > limit * 6 + 4096) return
   try {
-    const [key, rows] = JSON.parse(raw)
+    const [key, rows, version, fields] = JSON.parse(raw)
     if (key !== identity || !Array.isArray(rows) || !rows.length || rows.length > 8) return
     const text: Entry[] = []
+    if (version === 2) {
+      const seen = new Set<string>()
+      for (const group of rows) {
+        if (!Array.isArray(group) || group.length > 500) return
+        for (const e of group) {
+          if (
+            typeof e?.id !== 'string' ||
+            seen.has(e.id) ||
+            typeof e.previewGroup !== 'string' ||
+            !/^recent-\d+$/.test(e.previewGroup)
+          )
+            return
+          seen.add(e.id)
+          const safe = snapshot(e, e.previewGroup, text.length)
+          if (!safe) return
+          text.push(safe)
+        }
+      }
+      const result = new TurnLog(text)
+      result.previewFields = labels(fields)
+      return result
+    }
     for (const row of rows) {
       if (
         !Array.isArray(row) ||

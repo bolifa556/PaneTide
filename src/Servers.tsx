@@ -1,17 +1,6 @@
 import { useState } from 'react'
-import {
-  MessageCircle,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  FolderClosed,
-  Layers,
-  LoaderCircle,
-  Plus,
-  Settings2,
-  Server,
-} from 'lucide-react'
-import { DropdownMenu as Menu, HoverCard } from 'radix-ui'
+import { MessageCircle, ChevronRight, FolderClosed, LoaderCircle, Plus, Server } from 'lucide-react'
+import { HoverCard } from 'radix-ui'
 import type { Model } from './useWorkspace'
 import { agentTitle } from './agents'
 import type { Chat } from './types'
@@ -44,86 +33,6 @@ export function Location({ m, id, path, chat }: { m: Model; id: string; path: st
         </div>
       )}
     </>
-  )
-}
-
-export function ServerPicker({
-  m,
-  value,
-  choose,
-  all = false,
-}: {
-  m: Model
-  value: string
-  choose: (id: string) => void
-  all?: boolean
-}) {
-  const s = m.servers
-  const rows = all ? s.saved : s.saved.filter((x) => s.get(x.id) && !x.direct)
-  if (rows.length < 2 && (all || s.saved.length < 2)) return null
-  return (
-    <Menu.Root modal={false}>
-      <Menu.Trigger
-        type="button"
-        className="server-picker"
-        aria-label={all ? '筛选服务器' : '选择项目服务器'}
-      >
-        {value === '*' ? <Layers /> : <Server />}
-        <span>{value === '*' ? '全部服务器' : s.name(value)}</span>
-        <ChevronDown />
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content className="menu server-options" align="start" sideOffset={5}>
-          {all && (
-            <>
-              <Menu.Item onSelect={() => choose('*')}>
-                <Layers />
-                全部服务器{value === '*' && <Check />}
-              </Menu.Item>
-              <Menu.Separator />
-            </>
-          )}
-          {rows.map(({ id }) => {
-            const c = s.get(id)?.c
-            return (
-              <Menu.Item
-                key={id}
-                onSelect={() => {
-                  choose(id)
-                }}
-              >
-                <Server />
-                <span>
-                  {s.name(id)}
-                  <small>
-                    {c
-                      ? c.station
-                        ? agentName(c)
-                        : c.workspace + '@' + (c.target.host || c.target.alias) + ' · ' + agentName(c)
-                      : '已断开'}
-                  </small>
-                </span>
-                {id === value && <Check />}
-              </Menu.Item>
-            )
-          })}
-          {all && (
-            <>
-              <Menu.Separator />
-              <Menu.Item
-                onSelect={() => {
-                  s.inspect(null)
-                  if (m.view !== 'remote') m.showView('remote')
-                }}
-              >
-                <Settings2 />
-                管理服务器
-              </Menu.Item>
-            </>
-          )}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
   )
 }
 

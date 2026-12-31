@@ -49,6 +49,14 @@ pub async fn store_read(state: tauri::State<'_, Desktop>, key: String) -> Result
     let store = state.store.clone();
     blocking(move || {
         store.access(&dir, |db| {
+            if key == "r:keys" {
+                let mut stmt =
+                    db.prepare("SELECT substr(key,3) FROM desktop WHERE key GLOB 'r:draft.*'")?;
+                let names = stmt
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                return Ok(Response::new(serde_json::to_vec(&names).unwrap()));
+            }
             if key.is_empty() {
                 let mut items = std::collections::BTreeMap::new();
                 let mut stmt =

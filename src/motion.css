@@ -12,7 +12,7 @@
 }
 .nav-scroll,
 .settings,
-.results,
+.search-body,
 .model-options,
 .compose-input {
   overscroll-behavior: contain;

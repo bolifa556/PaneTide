@@ -307,7 +307,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     remember(id)
     preferences.setItem(layout + '.last', id)
   }
-  const [filter, select] = useState('*')
+
   const [loading, load] = useState(() => saved.filter((s) => s.auto && !s.paused).map((s) => s.id))
   const [errors, error] = useState<Record<string, string>>({})
   const [editor, edit] = useState<{ id: string; boot: Bootstrap } | null>(null)
@@ -675,7 +675,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     }
     if (remove && !id) preferences.setItem(key + '.used', '1')
     setList((items) => items.filter((x) => x.id !== id))
-    if (remove) select((f) => (f === id ? '*' : f))
+
     save((items) =>
       remove
         ? items.filter((x) => x.id !== id)
@@ -908,7 +908,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     }
     return redundantRoutes([...sources.values()])
   }, [entries, list, profile])
-  const visible = (id: string) => (filter === '*' ? !redundant.has(id) : slotOf(id) === filter)
+  const visible = (id: string) => !redundant.has(id)
   const tabs = (slot: string, chat: Chat, remove = false) => {
     setList((items) =>
       items.map((s) => {
@@ -1080,8 +1080,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     }),
     saved,
     name,
-    filter,
-    select,
+
     profile,
     receive,
     sync,
@@ -1120,7 +1119,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       if (editor && currentEditor.current === editor) {
         connected(editor.id, c)
         choose(editor.id)
-        select('*')
+
         edit(null)
         return true
       }

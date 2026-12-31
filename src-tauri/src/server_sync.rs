@@ -367,3 +367,57 @@ mod tests {
         assert_eq!(a.chats, vec![other]);
     }
 }
+
+// No caller-provided path or native ID. Resolve both membership and runtime
+// under the same connection lock, then perform the bounded read outside it.
+#[tauri::command]
+pub async fn search_dialogue(
+    state: crate::servers::Scope,
+    route: Uuid,
+    chats: Vec<Uuid>,
+    query: String,
+) -> Result<Value, String> {
+    crate::blocking(move || {
+        if query.trim().is_empty() || query.len() > 384 || chats.len() > 80 {
+            return Ok(json!({}));
+        }
+        let (target, ids) = {
+            let guard = state.session.lock().unwrap();
+            let c = &guard
+                .as_ref()
+                .filter(|s| s.conn.device.route == route)
+                .ok_or("连接已变更")?
+                .conn;
+            let allowed: HashMap<_, _> = c
+                .profile
+                .chats
+                .iter()
+                .filter(|h| h.structured && h.agent == Agent::Codex)
+                .filter_map(|h| Some((h.id, (h.instance, h.thread?))))
+                .collect();
+            let Some(instance) = chats.iter().find_map(|id| allowed.get(id).map(|p| p.0)) else {
+                return Ok(json!({}));
+            };
+            let ids: Vec<_> = chats
+                .iter()
+                .filter_map(|id| {
+                    let (actual, thread) = allowed.get(id)?;
+                    (*actual == instance).then_some((*id, *thread))
+                })
+                .collect();
+            (c.target_for(instance)?, ids)
+        };
+        let cmd = target.inside(&format!(
+            "python3 -I -c {}",
+            crate::ssh::quote(include_str!("search_dialogue.py"))
+        ));
+        let raw = target.run_bounded(
+            &cmd,
+            json!({"query":query,"ids":ids}).to_string().into_bytes(),
+            6,
+        )?;
+        serde_json::from_str(raw.lines().last().unwrap_or(""))
+            .map_err(|_| "无法搜索远程消息".into())
+    })
+    .await
+}

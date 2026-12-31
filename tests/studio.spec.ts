@@ -1021,8 +1021,8 @@ test('the reply baseline is identical on first submit, reasoning, and reconnect'
     w.emitPane('panetide-transport', { channels: [w.lastChatChannel], attempt: 4 })
   })
   await expect(status).toContainText('连接中断')
-  await status.getByText('详细信息').click()
-  await expect(status).toContainText('无法恢复 SSH 通道')
+  await status.getByLabel('详细信息').click()
+  await expect(page.locator('.pt-session-detail')).toContainText('无法恢复 SSH 通道')
   await shot(page, 'recovery-detail')
 })
 test('completed changes combine by file and count only complete diff hunks', async ({ page }) => {
@@ -1151,21 +1151,17 @@ test('global operations switch focus, locate a hidden approval, mark unread and 
       },
     }),
   )
-  await main.press('Meta+k')
-  const query = page.locator('.dialog input').first()
-  await query.fill('>')
-  await expect(page.locator('.results')).toContainText('下一个待处理对话')
-  await shot(page, 'command-palette')
-  await query.fill('>最后一个代码')
-  await query.press('Enter')
+  const item = page.locator('.rail [data-chat]').filter({ hasText: '新对话' }).first()
+  async function copy(label: string) {
+    await item.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: label }).click()
+  }
+  await copy('复制最后一个代码块')
   const copied = () => page.evaluate(() => (window as any).copied)
   await expect.poll(copied).toBe('const ok = 1')
-  await main.press('Meta+k')
-  await query.fill('>markdown')
-  await query.press('Enter')
+  await copy('复制对话为 Markdown')
   await expect.poll(copied).toContain('## Codex')
   expect(await copied()).not.toContain('private')
-  const item = page.locator('.rail [data-chat]').filter({ hasText: '新对话' }).first()
   await item.click({ button: 'right' })
   await page.getByRole('menuitem', { name: '标记为未读' }).click()
   await expect(item.locator('.unread-dot')).toBeVisible()
@@ -1183,10 +1179,9 @@ test('global operations switch focus, locate a hidden approval, mark unread and 
   await expect(main).toBeFocused()
   await main.press('Meta+Alt+2')
   await expect(side).toBeFocused()
-  await side.press('Meta+k')
-  await query.fill('>markdown')
-  await query.press('Enter')
-  await expect.poll(copied).toContain('只出现在当前侧聊')
+  await copy('复制对话为 Markdown')
+  await expect.poll(copied).toContain('## Codex')
+  expect(await copied()).not.toContain('只出现在当前侧聊')
   const mark = { side: true, target: 's1', turnId: 's1turn' }
   await page.getByLabel('新建标签页', { exact: true }).click()
   await page.getByRole('menuitem', { name: '侧边聊天', exact: true }).click()
@@ -1348,4 +1343,37 @@ test('app cards route by session, preserve a decoded frame, stop at handoff and 
   await expect(frame).toHaveCount(0)
   expect(await page.evaluate(() => (window as any).frameCalls)).toEqual(['first', 'second', 'document'])
   await shot(page, 'browser-finished')
+})
+
+test('parallel commands hide idle thinking until fresh reasoning arrives', async ({ page }) => {
+  await open(page)
+  const turnId = 'parallel'
+  const cmd = (id: string, status: string) => ({
+    type: 'item',
+    kind: 'commandExecution',
+    turnId,
+    id,
+    text: 'pt ' + id,
+    status,
+  })
+  const status = page.locator('.thread-main .pt-work')
+  await emit(
+    page,
+    { type: 'working', turnId },
+    { type: 'item', id: 'ask39', kind: 'userMessage', text: '检查设备', turnId },
+  )
+  await expect(status).toHaveText('正在思考')
+  await emit(page, cmd('list', 'inProgress'), cmd('help', 'inProgress'), cmd('help', 'completed'))
+  await expect(page.getByText('正在执行 2 条命令')).toBeVisible()
+  await page.waitForTimeout(800)
+  await expect(status).toHaveCount(0)
+  await emit(page, { type: 'thinking', id: 'early', text: '并行检查', turnId })
+  await expect(status).toHaveCount(0)
+  await shot(page, 'parallel-command')
+  await emit(page, cmd('list', 'completed'))
+  await expect(page.getByText('已运行 2 条命令')).toBeVisible()
+  await page.waitForTimeout(800)
+  await expect(status).toHaveCount(0)
+  await emit(page, { type: 'thinking', id: 'after', text: '整理结果', turnId })
+  await expect(status).toHaveText('整理结果')
 })

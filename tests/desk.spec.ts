@@ -182,7 +182,7 @@ test('review every draft theme with project, attachment, pressed state and conte
     await expect(box).toBeVisible()
     const top = await bar.boundingBox(),
       label = await stamp.boundingBox()
-    expect(label!.y).toBeGreaterThan(top!.y + top!.height + 5)
+    expect(Math.abs(label!.y + label!.height / 2 - top!.y - top!.height / 2)).toBeLessThan(2)
     const text = page.locator('.draft-greeting h2')
     const reading = await page.locator('.new-chat .pt-reading').boundingBox()
     const words = await text.boundingBox()
@@ -252,7 +252,7 @@ test('review every draft theme with project, attachment, pressed state and conte
   await shot(page, 'draft-narrow')
   expect(await page.evaluate(() => (window as any).launchCalls || [])).toEqual([])
 })
-test('existing chat keeps the agent below the title and separate from the companion button', async ({
+test('existing chat keeps the agent next to the title and separate from the companion button', async ({
   page,
 }) => {
   await login(page)
@@ -261,9 +261,9 @@ test('existing chat keeps the agent below the title and separate from the compan
   await page.getByLabel('对话面板', { exact: true }).click()
   await page.getByRole('button', { name: '新建侧边聊天' }).click()
   await expect(page.locator('.thread-companion textarea')).toBeVisible()
-  const agent = await page.locator('.thread-main .agent-stamp').boundingBox()
+  const agent = await page.locator('.pane-bar .agent-stamp').boundingBox()
   const button = await page.getByLabel('对话面板', { exact: true }).boundingBox()
-  expect(agent!.y).toBeGreaterThan(button!.y + button!.height)
+  expect(Math.abs(agent!.y + agent!.height / 2 - button!.y - button!.height / 2)).toBeLessThan(2)
   expect(agent!.x + agent!.width).toBeLessThan(
     (await page.locator('.thread-companion').boundingBox())!.x,
   )

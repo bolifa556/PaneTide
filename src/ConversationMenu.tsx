@@ -2,14 +2,13 @@ import { slotOf } from './routes'
 import { ContextMenu as Context, DropdownMenu as Dropdown } from 'radix-ui'
 import {
   Archive,
-  Check,
+  Unplug,
   ChevronRight,
   Columns2,
   Copy,
   FolderInput,
   FolderOpen,
   History,
-  LockKeyhole,
   TerminalSquare,
   PanelTopClose,
   TextCursorInput,
@@ -142,7 +141,7 @@ export function HidePane({
 export function ChatActions({ m, chat, reconnect, context = false }: Props & { context?: boolean }) {
   const Menu = context ? Context : Dropdown
   const locked = m.locked.includes(chat.id)
-  if (!m.servers.get(slotOf(chat.id)))
+  if (!chat.structured && !m.servers.get(slotOf(chat.id)))
     return reconnect ? (
       <HidePane m={m} id={chat.id} context={context} />
     ) : (
@@ -166,35 +165,7 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
           </>
         )}
         <SplitMenu m={m} chat={chat} context={context} create />
-        {(locked || m.tree?.kind === 'split') && (
-          <Menu.CheckboxItem
-            data-pane-action="KeyL"
-            checked={locked}
-            onCheckedChange={() => m.toggleLock(chat.id)}
-          >
-            <LockKeyhole />
-            锁定面板
-            <kbd aria-hidden className="menu-hint">
-              {m.keys.mac ? '⌘⇧L' : 'Ctrl+Shift+L'}
-            </kbd>
-            <Menu.ItemIndicator className="end">
-              <Check />
-            </Menu.ItemIndicator>
-          </Menu.CheckboxItem>
-        )}
-        {chat.structured && m.liveChats.current.has(chat.id) && (
-          <>
-            <Menu.Item onSelect={() => m.copyChat(chat.id)}>
-              <Copy />
-              复制对话为 Markdown
-            </Menu.Item>
-            <Menu.Item onSelect={() => m.copyChat(chat.id, true)}>
-              <Code2 />
-              复制最后一个代码块
-            </Menu.Item>
-          </>
-        )}
-        <HidePane m={m} id={chat.id} context={context} />
+        {(!chat.structured || context) && <HidePane m={m} id={chat.id} context={context} />}
         <Menu.Separator />
         <Menu.Item data-pane-action="KeyR" onSelect={reconnect}>
           <RefreshCw />
@@ -204,9 +175,9 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
           </kbd>
         </Menu.Item>
         {(!chat.direct || chat.structured) && !m.saved.disconnected.includes(chat.id) && (
-          <Menu.Item className="danger" onSelect={() => m.setPopup({ kind: 'stop', chat })}>
-            <Square />
-            {chat.structured ? '关闭连接' : '结束终端'}
+          <Menu.Item className="disconnect-action" onSelect={() => m.setPopup({ kind: 'stop', chat })}>
+            {chat.structured ? <Unplug /> : <Square />}
+            {chat.structured ? '断开连接' : '结束终端'}
           </Menu.Item>
         )}
       </>
@@ -272,6 +243,19 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
             </>
           )}
         </Menu.Item>
+      )}
+      {chat.structured && (
+        <>
+          <Menu.Separator />
+          <Menu.Item onSelect={() => m.copyChat(chat.id, false, true)}>
+            <Copy />
+            复制对话为 Markdown
+          </Menu.Item>
+          <Menu.Item onSelect={() => m.copyChat(chat.id, true, true)}>
+            <Code2 />
+            复制最后一个代码块
+          </Menu.Item>
+        </>
       )}
       {chat.thread && (
         <Menu.Item onSelect={() => void copyText(m, chat.thread!)}>

@@ -3,6 +3,8 @@ import { DropdownMenu as Menu } from 'radix-ui'
 import { ChevronDown, ChevronRight, Plus, LockKeyhole, LockKeyholeOpen, Trash2 } from 'lucide-react'
 import { agentGroups, programItems } from './Stations'
 import { serverPrograms, serverChoice, deviceChoice } from './agents'
+import { DisplayPath } from './ChatAgent'
+import { usePeek } from './Peek'
 import { AgentIcon } from './AgentEditor'
 import { SplitMenu, HidePane } from './ConversationMenu'
 import type { Model } from './useWorkspace'
@@ -179,6 +181,7 @@ export function useCompose(
     if (draft && active && ready && !m.popup && !document.querySelector('[role=menu],[role=dialog]'))
       input()?.focus({ preventScroll: true })
   }, [ready, active, current?.key])
+  const peek = usePeek()
   if (!draft) return
   function configure(key: string) {
     if (waiting || page.choice === key) return
@@ -259,24 +262,49 @@ export function useCompose(
           className="agent-stamp"
           aria-label="选择对话 Agent"
           disabled={waiting}
-          title={[
-            current?.host && '运行设备  ' + current.host,
-            target && '工作设备  ' + target,
-            project?.path,
-            current?.path,
-          ]
-            .filter(Boolean)
-            .join('\n')}
+          onPointerEnter={(e) =>
+            peek.show(
+              e.currentTarget,
+              () => (
+                <>
+                  <strong>{name}</strong>
+                  {current?.host && (
+                    <div>
+                      <small>运行设备</small>
+                      {current.host}
+                    </div>
+                  )}
+                  {target && (
+                    <div>
+                      <small>工作设备</small>
+                      {target}
+                    </div>
+                  )}
+                  {project?.path && (
+                    <div>
+                      <small>工作区</small>
+                      <DisplayPath value={project.path} />
+                    </div>
+                  )}
+                  {current?.path && (
+                    <div>
+                      <small>程序</small>
+                      <DisplayPath value={current.path} />
+                    </div>
+                  )}
+                </>
+              ),
+              'agent-detail',
+            )
+          }
+          onPointerLeave={peek.leave}
         >
           {(current?.kind || page.kind) && <AgentIcon kind={current?.kind || page.kind!} />}
-          <span>{name}</span>
-          {target && <span className="agent-target">· {target}</span>}
-          <ChevronDown size={13} />
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Content
             className="menu agent-options"
-            align="end"
+            align="start"
             sideOffset={4}
             onCloseAutoFocus={(event) => {
               if (!switched.current) return

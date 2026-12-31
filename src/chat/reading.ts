@@ -41,6 +41,7 @@ export function useReading(
       stop = undefined
       if (seeking) el.scrollTo({ top: el.scrollTop, behavior: 'instant' })
       seeking = followingLatest = false
+      delete el.dataset.jumping
       anchor = undefined
     }
     const intent = () => {
@@ -62,6 +63,7 @@ export function useReading(
       pointer()
       room.follow = false
       followingLatest = top === undefined
+      if (followingLatest) el.dataset.jumping = 'true'
       seeking = true
       const dest = top ?? el.scrollHeight
       el.scrollTo({ top: dest, behavior: motionEnabled() ? 'smooth' : 'instant' })
@@ -72,6 +74,7 @@ export function useReading(
       if (seeking) {
         const resume = followingLatest
         seeking = followingLatest = false
+        delete el.dataset.jumping
         if (resume) {
           room.follow = true
           el.scrollTop = el.scrollHeight
@@ -190,6 +193,7 @@ export function useReading(
       cancelAnimationFrame(frame)
       clearTimeout(timer)
       observer.disconnect()
+      delete el.dataset.jumping
       room.jump = undefined
       resume.current = () => {}
       el.removeEventListener('scroll', scrolled)

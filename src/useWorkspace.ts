@@ -1,4 +1,7 @@
-import { protocol } from './agents'
+import { recentIdentity, readPreview } from './chat/recent'
+import { lastCode, transcriptText } from './chat/transcript'
+import { loadPreview } from './drafts'
+import { agentTitle, protocol } from './agents'
 import {
   canGroup,
   mergeProjects,
@@ -248,15 +251,13 @@ export function useWorkspace(
   const restoring = !!(zoom || original)
   const [view, setView] = useState<View | null>(saved.view)
   const destination =
-    servers.filter !== '*'
-      ? servers.filter
-      : active && !isPage(active)
-        ? slotOf(active)
-        : servers.last !== null && servers.saved.some((s) => s.id === servers.last)
-          ? servers.last
-          : servers.saved.length === 1
-            ? servers.saved[0].id
-            : '*'
+    active && !isPage(active)
+      ? slotOf(active)
+      : servers.last !== null && servers.saved.some((s) => s.id === servers.last)
+        ? servers.last
+        : servers.saved.length === 1
+          ? servers.saved[0].id
+          : '*'
   const scope = servers.detail ?? destination
   const c = servers.get(scope)?.c ?? machine
   const references = stations.snapshot?.references
@@ -357,7 +358,8 @@ export function useWorkspace(
         selected: () => Pick<ComposePage, 'settings' | 'fields'>
         running: () => boolean
         attention: () => { side: string; priority: number }[]
-        copy: (code: boolean) => Promise<void>
+        log: () => import('./chat/turnLog').TurnLog
+        copy: (code: boolean, mainOnly?: boolean) => Promise<void>
         resumeTransport: () => boolean
         release: (stopRunning: boolean) => Promise<() => void>
       }
@@ -618,10 +620,40 @@ export function useWorkspace(
     focusInput(id)
   }
   const taskAlerts = useTaskAlerts(profile.chats, select)
-  const copyChat = (id: string, code = false) => {
+  const searchState = useRef({
+    query: '',
+    tab: '全部',
+    device: '',
+    scope: '',
+    offset: 0,
+    limit: 60,
+    expanded: new Set<string>(),
+    target: undefined as undefined | { chat: string; message: string; query: string; snippet: string },
+  })
+  const cachedLog = async (h: Chat, keys?: Set<string>) => {
+    const active = liveChats.current.get(h.id)?.log()
+    if (active && !active.compacted && active.size) return active
+    const slot = slotOf(h.id),
+      c = servers.get(slot)?.c,
+      scope = servers.saved.find((s) => s.id === slot)?.scope
+    const key = c ? draftKey(c, h.id) : scope ? servers.offlineKey(h.id, scope) : undefined
+    if (key && (!keys || keys.has(key)))
+      return readPreview(await loadPreview(key), recentIdentity(h, key))
+  }
+  const copyChat = async (id: string, code = false, mainOnly = false) => {
     const chat = liveChats.current.get(id)
-    if (!chat) return setToast('请先打开这条对话')
-    void chat.copy(code)
+    if (chat?.log().size) return chat.copy(code, mainOnly)
+    try {
+      const h = profile.chats.find((h) => h.id === id)
+      const log = h && (await cachedLog(h))
+      if (!log || !h) return setToast('没有本机记录，请先打开这条对话')
+      const text = code ? lastCode(log) : transcriptText(log, agentTitle(h.agent))
+      if (!text) return setToast(code ? '本机记录中没有完整代码块' : '没有可复制的消息')
+      await navigator.clipboard.writeText(text)
+      setToast(code ? '已复制本机记录中的最后一个代码块' : '已复制本机可见记录')
+    } catch {
+      setToast('无法复制，请重试')
+    }
   }
   const focusChat = (side: boolean) => {
     setPopup(null)
@@ -1603,6 +1635,8 @@ export function useWorkspace(
     focusChat,
     nextAttention,
     copyChat,
+    cachedLog,
+    searchState,
     view,
     showView,
     select,

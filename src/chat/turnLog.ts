@@ -1,8 +1,14 @@
 import { unzlibSync } from 'fflate'
 import type { Picture } from './Images'
 
-export type ChangedFile = { path: string; diff: string; truncated?: boolean }
+export type ChangedFile = {
+  path: string
+  diff: string
+  counts?: { add: number; remove: number }
+  truncated?: boolean
+}
 export type Entry = {
+  previewGroup?: string
   control?: import('./controlStream').ActivityGroup
   changes?: ChangedFile[]
   images?: Picture[]
@@ -29,7 +35,12 @@ export type Entry = {
 }
 type Event = Entry & { type?: string }
 export type Block = { id: string; items: Entry[]; completed?: string }
-type Bucket = { id: string; items: Entry[]; index: number }
+type Bucket = { id: string; items: Entry[]; index: number; runningTools: number }
+const activeTool = (e: Entry) =>
+  Number(
+    e.status === 'inProgress' &&
+      !['reasoning', 'userMessage', 'agentMessage', 'turnEnd'].includes(e.kind),
+  )
 type Slot = { bucket: Bucket; index: number }
 
 function merged(prev: Entry | undefined, p: Event): Entry | undefined {
@@ -66,6 +77,7 @@ export class TurnLog {
     count: number
     cards: Map<string, Entry['control']>
   }
+  previewFields?: import('./controls').Controls
   get compacted() {
     return !!this.cold
   }
@@ -148,6 +160,20 @@ export class TurnLog {
   get size() {
     return this.cold?.count ?? this.slots.size
   }
+  // Tools can finish out of order, and progress notes can follow a live command.
+  // Keep the check local to this turn, including adapters without turn IDs.
+  hasRunningTool(turn?: string) {
+    this.restore()
+    const group = turn && this.groups.get(turn)
+    if (group) return group.runningTools > 0
+    const last = this.blocks.at(-1)
+    return !!last && (!turn || !last.items.at(-1)?.turnId) && !!this.groups.get(last.id)?.runningTools
+  }
+  latest(turn?: string) {
+    this.restore()
+    const last = this.blocks.at(-1)?.items.at(-1)
+    return !turn || !last?.turnId || last.turnId === turn ? last : this.groups.get(turn)?.items.at(-1)
+  }
   get blocks(): Block[] {
     this.restore()
     if (this.changed.size) {
@@ -180,8 +206,32 @@ export class TurnLog {
     if (!page.size) return
     const ids = new Set(page.blocks.map((b) => b.id))
     const first = this.blocks.findIndex((b) => ids.has(b.id))
-    if (first < 0) this.rebuild(page.values())
-    else this.rebuild([...this.blocks.slice(0, first).flatMap((b) => b.items), ...page.values()])
+    if (first < 0) return this.rebuild(page.values())
+    // Preserve object identity for untouched turns. A common reconnect
+    // replays the tail verbatim, including all collapsed tooling.
+    const before = this.blocks
+    const same = page.blocks.map((b, i) => {
+      const old = before[first + i]
+      return (
+        old?.id === b.id &&
+        old.items.length === b.items.length &&
+        old.items.every(
+          (a, j) =>
+            a === b.items[j] ||
+            (!a.control && !b.items[j].control && JSON.stringify(a) === JSON.stringify(b.items[j])),
+        )
+      )
+    })
+    if (first + same.length === before.length && same.every(Boolean)) return
+    this.rebuild([...before.slice(0, first).flatMap((b) => b.items), ...page.values()])
+    const next = this.blocks
+    for (let i = 0; i < next.length; i++) {
+      if (i >= first && !same[i - first]) continue
+      const old = before[i]
+      if (old?.id !== next[i].id) continue
+      this.groups.get(old.id)!.items = old.items
+      next[i] = old
+    }
   }
   prepend(older: TurnLog) {
     // The first replay page can overlap the active turn. Keep the live
@@ -234,14 +284,15 @@ export class TurnLog {
       // unlabelled tool events and replies belong to that same bucket.
       this.fallback = item.turnId || item.id
     }
-    const id = item.turnId || this.fallback
+    const id = item.turnId || item.previewGroup || this.fallback
     let bucket = this.groups.get(id)
     if (!bucket) {
-      bucket = { id, index: this.groups.size, items: [] }
+      bucket = { id, index: this.groups.size, items: [], runningTools: 0 }
       this.groups.set(id, bucket)
     }
     this.invalidate(bucket)
     this.slots.set(item.id, { bucket, index: bucket.items.length })
+    bucket.runningTools += activeTool(item)
     bucket.items.push(item)
   }
   apply(p: Event) {
@@ -252,6 +303,7 @@ export class TurnLog {
     if (!item) return
     if (!slot || !old) return this.add(item)
     this.invalidate(slot.bucket)
+    slot.bucket.runningTools += activeTool(item) - activeTool(old)
     slot.bucket.items[slot.index] = item
     if (old.turnId !== item.turnId || (old.kind === 'userMessage') !== (item.kind === 'userMessage'))
       this.rebuild([...this.values()])

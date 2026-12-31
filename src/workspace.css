@@ -37,12 +37,7 @@
 }
 .rail,
 .pane-bar {
-  font:
-    430 14px/20px -apple-system,
-    BlinkMacSystemFont,
-    'PingFang SC',
-    'Segoe UI',
-    sans-serif;
+  font: 400 14px/20px var(--ui);
 }
 .rail {
   position: absolute;
@@ -53,7 +48,7 @@
   display: flex;
   flex-direction: column;
   container: sidebar / inline-size;
-  --rail-inset: 8px;
+  --rail-inset: 11px;
   --rail-label: 32px;
   padding: 0 5px 5px;
   --rail-rule: color-mix(in srgb, var(--fg) 9%, transparent);
@@ -280,7 +275,8 @@
   display: flex;
   align-items: center;
   color: var(--muted);
-  padding: 16px 1px 4px 0;
+  padding: 14px 1px 3px 0;
+  color: color-mix(in srgb, var(--muted) 76%, var(--sub));
   font-weight: 500;
 }
 .group > button:first-child {
@@ -342,8 +338,7 @@
 }
 .nav-name span,
 .profile-nav > button span:not(.avatar),
-.handle span,
-.results span {
+.handle span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -908,7 +903,7 @@ body.resizing.ns * {
   color: var(--fg);
 }
 .dialog.search {
-  width: min(540px, 80%);
+  width: min(640px, 94vw);
 }
 .dialog form,
 .dialog form label {
@@ -966,35 +961,6 @@ body.resizing.ns * {
 .tabs [aria-pressed='true'] {
   color: var(--fg);
   border-color: var(--accent);
-}
-.results {
-  --row-h: 40px;
-  max-height: 280px;
-  overflow: auto;
-}
-.results button {
-  height: var(--row-h);
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 10px;
-  border-radius: 8px;
-}
-.results button:hover {
-  background: var(--hover);
-}
-.results button span,
-.results button small {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.results button small {
-  max-width: 38%;
-  margin-left: auto;
-  color: var(--muted);
-  flex-shrink: 0;
 }
 .settings {
   position: relative;
@@ -1439,64 +1405,44 @@ body.moving .xterm {
   left: 16px;
   top: 5px;
 }
-.chat-agent {
+.agent-slot:empty {
+  display: none;
+}
+.agent-slot,
+.chat-agent,
+.agent-stamp {
   display: flex;
-  align-self: flex-end;
-  margin: clamp(3px, 5cqw - 12px, 8px) clamp(6px, 3cqw - 3px, 9px) 0;
-  min-width: 0;
+  align-items: center;
   flex: none;
-  max-width: 66%;
-  user-select: none;
-  -webkit-user-select: none;
 }
 .agent-stamp {
-  display: inline-flex;
-  min-width: 0;
-  max-width: 100%;
-  align-items: center;
-  gap: 6px;
-  padding: 0 7px;
+  justify-content: center;
+  width: 26px;
   height: 26px;
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--sub);
   border-radius: 7px;
-  font-weight: 500;
+  margin-left: -5px;
 }
 .agent-stamp .agent-glyph {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
-.agent-stamp span:not(.agent-glyph) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.agent-stamp:is(:hover, :focus-visible, [data-state='open']) {
+  background: var(--hover);
 }
-@container (max-width: 355px) {
-  .chat-agent {
-    max-width: 90%;
-  }
-  .agent-stamp .agent-target {
-    display: none;
-  }
-  .agent-stamp {
-    padding-inline: 4px;
-    gap: 3px;
-  }
+.plane.split .pane.active .pane-bar:has(.chat-agent) .handle::before {
+  display: none;
 }
-.agent-stamp svg {
-  flex: none;
+.plane.split .pane.active .pane-bar .chat-agent {
+  position: relative;
 }
-button.agent-stamp:is(:hover, :focus-visible, [data-state='open']) {
-  color: var(--fg);
-}
-
-.agent-stamp .agent-target {
-  color: var(--muted);
-  max-width: 22ch;
-}
-.agent-stamp:has(.agent-target) > span:nth-child(2) {
-  flex-shrink: 0;
+.plane.split .pane.active .pane-bar .chat-agent::before {
+  content: '';
+  width: 2px;
+  height: 12px;
+  background: var(--muted);
+  position: absolute;
+  left: -9px;
+  border-radius: 2px;
 }
 .agent-detail {
   width: min(312px, calc(100vw - 16px));
@@ -1528,6 +1474,7 @@ button.agent-stamp:is(:hover, :focus-visible, [data-state='open']) {
   margin-inline-start: 8px;
 }
 .agent-detail code {
+  font-family: var(--mono);
   font-size: 12px;
   user-select: text;
   -webkit-user-select: text;
@@ -1622,20 +1569,4 @@ button.agent-stamp:is(:hover, :focus-visible, [data-state='open']) {
 }
 .layout-popover button:disabled {
   opacity: 0.42;
-}
-
-.results .operation-title {
-  font-size: 12px;
-  color: var(--muted);
-  margin: 10px 8px 4px;
-}
-.dialog .tabs kbd {
-  margin-left: 4px;
-  font: inherit;
-  color: var(--muted);
-}
-.results button:focus-visible {
-  background: var(--hover);
-  outline: 1px solid var(--line);
-  outline-offset: -1px;
 }

@@ -178,6 +178,21 @@ export function useThreadFind(
     }
   }, [hit?.id, hit?.turn, query, log, scope])
   return {
+    locate(target: { query: string; message: string; snippet: string }) {
+      const key = target.query.toLowerCase()
+      const rows = entries.flatMap((b) => matches(b, key, '全部'))
+      let index = rows.findIndex((r) => r.id === target.message)
+      if (index < 0) {
+        const id = entries.flatMap((b) => b.items).find((e) => e.text?.includes(target.snippet))?.id
+        index = rows.findIndex((r) => r.id === id)
+      }
+      if (index < 0) return false
+      filter('全部')
+      set(target.query)
+      move(index)
+      show(true)
+      return true
+    },
     hit: hit?.id,
     bar: open && active && (
       <div

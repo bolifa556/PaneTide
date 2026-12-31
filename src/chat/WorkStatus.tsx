@@ -1,12 +1,11 @@
 import { InlineError } from '../Feedback'
 import { SessionDetails } from './SessionDetails'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useLayoutEffect } from 'react'
 import {
   Infinity as InfinityIcon,
   Bot,
   BookOpenText,
   FilePenLine,
-  FileText,
   Globe,
   History,
   Image,
@@ -61,27 +60,60 @@ export function runningLabel(e: Entry) {
   return (
     <>
       <Icon size={15} />
-      <span className="pt-shine" title={title}>
-        {title}
-      </span>
+      <Shine title={title} />
     </>
+  )
+}
+function Shine({ title }: { title: string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const previous = useRef(title)
+  useLayoutEffect(() => {
+    const node = ref.current!
+    const watch = new IntersectionObserver(([entry]) =>
+      node.toggleAttribute('data-visible', entry.isIntersecting),
+    )
+    watch.observe(node)
+    return () => watch.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    const node = ref.current!
+    const old = previous.current
+    previous.current = title
+    if (
+      old === title ||
+      title.startsWith(old) ||
+      node.closest('[data-motion="false"]') ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return
+    node.dataset.outgoing = old
+    const timer = window.setTimeout(() => delete node.dataset.outgoing, 170)
+    return () => {
+      clearTimeout(timer)
+      delete node.dataset.outgoing
+    }
+  }, [title])
+  return (
+    <span ref={ref} className="pt-shine pt-cadence" title={title} data-label={title}>
+      {title}
+    </span>
   )
 }
 function Status({
   title,
   icon: Icon = Sparkles,
   style = '',
+  plain = false,
 }: {
   title: string
   icon?: typeof Sparkles
+  plain?: boolean
   style?: string
 }) {
   return (
     <div className={'thread-state pt-work ' + style} role="status">
-      <Icon size={15} aria-hidden />
-      <span className="pt-shine" title={title}>
-        {title}
-      </span>
+      {!plain && <Icon size={15} aria-hidden />}
+      <Shine title={title} />
     </div>
   )
 }
@@ -98,23 +130,14 @@ type PhaseProps = {
   retry: () => void
   retryModels: () => void
 }
-const recentTools = new Set([
-  'commandExecution',
-  'fileChange',
-  'webSearch',
-  'dynamicToolCall',
-  'mcpToolCall',
-  'contextCompaction',
-])
-// A completed tool remains visible on its own line. Give sequential calls
-// a short gap without inserting "thinking" between every pair of tools.
-function BriefGap({ entry }: { entry: Entry }) {
+// Let consecutive operations hand off without flashing a fallback between them.
+function BriefGap({ delay }: { delay: number }) {
   const [settled, settle] = useState(false)
   useEffect(() => {
-    const timer = window.setTimeout(() => settle(true), 650)
+    const timer = window.setTimeout(() => settle(true), delay)
     return () => clearTimeout(timer)
-  }, [entry.id])
-  return settled ? <Status title="正在思考" /> : null
+  }, [delay])
+  return settled ? <Status title="正在思考" plain /> : null
 }
 // A warm reattach can finish in one paint. A transition from reconnecting
 // the device to loading history must not remount or reset this delay.
@@ -124,7 +147,7 @@ function ResumeStatus() {
     const timer = window.setTimeout(() => show(true), 160)
     return () => clearTimeout(timer)
   }, [])
-  return visible ? <Status icon={History} title="正在恢复对话…" style="pt-restoring" /> : null
+  return visible ? <Status icon={History} title="正在恢复对话…" style="pt-restoring pt-resume" /> : null
 }
 export function WorkStatus({
   room: r,
@@ -137,13 +160,17 @@ export function WorkStatus({
   retryModels,
 }: PhaseProps) {
   const restoring = 'pt-restoring'
+  if (r.quietIdle && (resuming || transport || r.modelWait)) return null
+  if (r.wakeLetter && (!r.loaded || transport))
+    return <Status icon={RefreshCw} title={'正在重新连接 ' + agent} />
   if (resuming) return <ResumeStatus />
   if (transport) {
     if (transport < 4)
       return <Status icon={RefreshCw} title={'正在重新连接… ' + transport + '/3'} style={restoring} />
     return (
       <InlineError
-        className="thread-state pt-restoring pt-notice"
+        quiet
+        className="thread-state pt-work pt-restoring pt-notice"
         message="连接中断，任务可能仍在运行"
         details={
           <SessionDetails
@@ -151,7 +178,7 @@ export function WorkStatus({
             agent={agent}
             device={device}
             headline="连接中断，任务可能仍在运行"
-            reason="SSH 通道恢复失败"
+            reason="无法恢复 SSH 通道"
           />
         }
       >
@@ -164,7 +191,8 @@ export function WorkStatus({
       return <Status icon={RefreshCw} title="正在获取模型列表…" style={restoring} />
     return (
       <InlineError
-        className="thread-state pt-restoring pt-notice"
+        quiet
+        className="thread-state pt-work pt-restoring pt-notice"
         message="暂时无法获取模型列表"
         details={
           <SessionDetails
@@ -189,19 +217,27 @@ export function WorkStatus({
   if (r.sending && r.progress.startsWith('正在上传'))
     return <Status icon={Upload} title={r.progress} style={starting ? 'pt-starting' : ''} />
   if (starting && !r.busy) return <Status title={'正在启动 ' + agent} style="pt-starting" />
-  if (!r.busy || r.approvals.size) return null
-  const last = r.transcript.blocks.at(-1)?.items.at(-1)
-  const summary = r.thinking?.text.split('\n')[0].replace(/^[#*\s]+|[*\s]+$/g, '')
-  if (last && (!r.turn || !last.turnId || last.turnId === r.turn)) {
-    if (
-      (last.status === 'inProgress' && last.kind !== 'reasoning') ||
-      (last.kind === 'agentMessage' && last.phase !== 'commentary' && last.text)
-    )
-      return null
-    if (!summary && last.status === 'completed' && recentTools.has(last.kind))
-      return <BriefGap key={last.id} entry={last} />
+  if (
+    !r.busy ||
+    r.approvals.size ||
+    (r.control && !r.control.settled) ||
+    r.transcript.hasRunningTool(r.turn)
+  )
+    return null
+  const last = r.transcript.latest(r.turn)
+  const summary = r.activityTitle
+  if (
+    last &&
+    ((last.status === 'inProgress' && last.kind !== 'reasoning') ||
+      (last.kind === 'agentMessage' && last.phase !== 'commentary' && last.text && !summary))
+  )
+    return null
+  if (!summary && last && last.kind !== 'userMessage' && last.kind !== 'reasoning') {
+    const short =
+      last.kind === 'agentMessage' || (last.kind === 'commandExecution' && last.status === 'completed')
+    return <BriefGap key={last.id} delay={short ? 1000 : 5000} />
   }
-  return <Status icon={summary ? FileText : Sparkles} title={summary || '正在思考'} />
+  return <Status plain title={summary || '正在思考'} />
 }
 
 // Only this small component repaints once a second. Hidden views unmount it.

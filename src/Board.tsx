@@ -86,6 +86,10 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
   const reconnectChat = (id: string) => {
     if (m.liveChats.current.get(id)?.resumeTransport()) return
     m.resumeChat(id)
+    if (!m.servers.get(slotOf(id))) {
+      void m.servers.connect(slotOf(id)).catch((e) => m.setToast(String(e)))
+      return
+    }
     setCycles((c) => ({ ...c, [id]: (c[id] || 0) + 1 }))
   }
   useLayoutEffect(() => {
@@ -398,6 +402,7 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
                 offline
                 bar={
                   <>
+                    {chat && <ChatAgent m={m} chat={chat} />}
                     <div className="handle">
                       <span>{chat?.name || m.servers.name(slot)}</span>
                     </div>
@@ -415,7 +420,6 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
                   </>
                 }
               >
-                {chat && <ChatAgent m={m} chat={chat} />}
                 {opening ? <History aria-hidden /> : <Server />}
                 <b>
                   {opening
@@ -473,6 +477,7 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
               count={all.length}
               bar={
                 <>
+                  {!chat.structured && <ChatAgent m={m} chat={chat} />}
                   <ChatContext m={m} chat={chat} reconnect={() => reconnectChat(id)}>
                     <div
                       className="handle"
@@ -515,7 +520,6 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
             >
               {!retained && !chat.structured && (
                 <>
-                  <ChatAgent m={m} chat={chat} />
                   <WorkspaceOffline m={m} chat={chat} />
                 </>
               )}

@@ -6,31 +6,10 @@ import { agentTitle, protocol } from './agents'
 import { choiceFor, known, programScope } from './newChat'
 import { Explain } from './RuntimeChecks'
 import { ChevronRight, Check } from 'lucide-react'
-import { smoothList } from './wheel'
-import { RecentChats } from './Sidebar'
-import { ChatContext } from './ConversationMenu'
+import { ChatSearch } from './ChatSearch'
 import { Dialog } from 'radix-ui'
 import { useEffect, useState, useMemo } from 'react'
-import {
-  Monitor,
-  Server,
-  Archive,
-  FolderClosed,
-  Clipboard,
-  Code2,
-  MonitorCog,
-  Palette,
-  PanelsTopLeft,
-  PanelRight,
-  SquarePen,
-  Package,
-  ArrowDownToLine,
-  MessageCircleWarning,
-  LoaderCircle,
-  MessageCircle,
-  Search,
-  X,
-} from 'lucide-react'
+import { FolderClosed, LoaderCircle, X } from 'lucide-react'
 import { FolderPicker } from './FolderPicker'
 import { directorySession } from './directorySession'
 import type { Model } from './useWorkspace'
@@ -114,13 +93,13 @@ export function Dialogs({ m }: { m: Model }) {
     )
   const native = !!canDeleteNative && !referenced && nativeKey === item?.id
   const running = pop.kind === 'delete' && !!m.liveChats.current.get(pop.chat.id)?.running()
-  const [archives, setArchives] = useState(false)
+
   const title = {
     directory: '选择工作目录',
     removeProject: '移除项目？',
     project: pop.kind === 'project' && pop.project ? '重命名项目' : '新增项目',
     search: project ? project.name : '搜索',
-    stop: pop.kind === 'stop' && pop.chat.structured ? '关闭对话连接？' : '结束远程终端？',
+    stop: pop.kind === 'stop' && pop.chat.structured ? '断开对话连接？' : '结束远程终端？',
     delete: '删除对话？',
     logout: '清除 SSH 登录凭据？',
     rename: '重命名对话',
@@ -224,24 +203,6 @@ export function Dialogs({ m }: { m: Model }) {
     }
     m.setPopup(null)
   }
-  const search = pop.kind === 'search'
-  const names = useMemo(
-    () => new Map(search ? m.profile.projects.map((p) => [p.id, p.name] as const) : []),
-    [m.profile.projects, search],
-  )
-  const candidates = useMemo(
-    () =>
-      search
-        ? m.profile.chats
-            .filter(
-              (h) =>
-                (project ? h.projectId === project.id : m.servers.visible(h.id)) &&
-                Boolean(h.archived) === archives,
-            )
-            .sort((a, b) => b.updated - a.updated)
-        : [],
-    [search, project, m.profile.chats, m.servers.filter, archives],
-  )
   if (pop.kind === 'directory' || picking) {
     return (
       <FolderPicker
@@ -280,117 +241,6 @@ export function Dialogs({ m }: { m: Model }) {
     )
   }
   const failure = error && <InlineError className="form-failure" message={error} />
-  const query = value.trim().toLowerCase()
-  const palette = search && !project && !archives
-  const actionsOnly = palette && query.startsWith('>')
-  const global = palette && !!query && !actionsOnly
-  const actionText = actionsOnly ? query.slice(1).trim() : query
-  const chatOpen = !!m.active && !m.view && !m.home && m.liveChats.current.has(m.active)
-  const key = m.keys.mac ? '⌘⌥' : 'Ctrl+Alt+'
-  const commands =
-    palette && query
-      ? [
-          { label: '新建对话', Icon: SquarePen, hint: m.keys.hint('N'), run: () => m.create() },
-          {
-            label: '下一个待处理对话',
-            Icon: MessageCircleWarning,
-            hint: m.keys.mac ? '⌘⇧J' : 'Ctrl+Shift+J',
-            run: m.nextAttention,
-          },
-          ...(chatOpen
-            ? [
-                {
-                  label: '聚焦主聊天',
-                  Icon: PanelsTopLeft,
-                  hint: key + '1',
-                  run: () => m.focusChat(false),
-                },
-                {
-                  label: '聚焦侧边聊天',
-                  Icon: PanelRight,
-                  hint: key + '2',
-                  run: () => m.focusChat(true),
-                },
-                {
-                  label: '复制对话为 Markdown',
-                  Icon: Clipboard,
-                  hint: '',
-                  run: () => m.copyChat(m.active),
-                },
-                {
-                  label: '复制最后一个代码块',
-                  Icon: Code2,
-                  hint: '',
-                  run: () => m.copyChat(m.active, true),
-                },
-              ]
-            : []),
-          {
-            label: '打开设备管理',
-            Icon: MonitorCog,
-            hint: '',
-            run: () => {
-              if (m.view !== 'remote') m.showView('remote')
-            },
-          },
-          {
-            label: '打开插件管理',
-            Icon: Package,
-            hint: '',
-            run: () => {
-              if (m.view !== 'plugins') m.showView('plugins')
-            },
-          },
-          {
-            label: '打开外观设置',
-            Icon: Palette,
-            hint: m.keys.hint(','),
-            run: () => {
-              if (m.view !== 'appearance') m.showView('appearance')
-            },
-          },
-          {
-            label: '检查 PaneTide 更新',
-            Icon: ArrowDownToLine,
-            hint: '',
-            run: () => {
-              if (m.view !== 'identity') m.showView('identity')
-              window.dispatchEvent(new Event('panetide:check-update'))
-            },
-          },
-        ].filter((c) =>
-          c.label.toLowerCase().replaceAll(' ', '').includes(actionText.replaceAll(' ', '')),
-        )
-      : []
-  const execute = (c: (typeof commands)[number]) => {
-    m.setPopup(null)
-    c.run()
-  }
-  const projects = global
-    ? m.profile.projects.filter(
-        (p) => (p.device || m.servers.visible(p.id)) && p.name.toLowerCase().includes(query),
-      )
-    : []
-  const devices = global
-    ? [
-        ...m.stations.list.map((d) => ({ kind: 'device' as const, id: d.id, name: d.name })),
-        ...m.servers.saved
-          .filter((s) => !s.binding && !s.station)
-          .map((s) => ({ kind: 'server' as const, id: s.id, name: m.servers.name(s.id) })),
-      ].filter((d) => d.name.toLowerCase().includes(query))
-    : []
-  const jumpTo = (p: (typeof projects)[number]) => {
-    if (!candidates.some((h) => h.projectId === p.id)) return m.create(p.id)
-    setValue('')
-    m.setPopup({ kind: 'search', project: p })
-  }
-  const filtered = actionsOnly
-    ? []
-    : query
-      ? candidates.filter((h) =>
-          (h.name + ' ' + (names.get(h.projectId ?? '') ?? '')).toLowerCase().includes(query),
-        )
-      : candidates
   return (
     <Dialog.Root
       open
@@ -411,143 +261,14 @@ export function Dialogs({ m }: { m: Model }) {
           }}
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
-          <div className="title-line">
+          <div className="title-line" data-global={(pop.kind === 'search' && !project) || undefined}>
             <Dialog.Title>{cleanup ? '对话已删除' : title}</Dialog.Title>
             <Dialog.Close disabled={busy} className="icon" aria-label="关闭">
               <X />
             </Dialog.Close>
           </div>
           {pop.kind === 'search' ? (
-            <>
-              <label className="field">
-                <Search />
-                <input
-                  autoFocus
-                  value={value}
-                  placeholder={
-                    project ? '搜索此项目的聊天' : archives ? '搜索已归档聊天' : '搜索聊天、项目或设备'
-                  }
-                  onChange={(e) => setValue(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault()
-                      e.currentTarget
-                        .closest('.dialog')
-                        ?.querySelector<HTMLButtonElement>('.results button')
-                        ?.focus()
-                    }
-                    if (e.key !== 'Enter' || archives) return
-                    if (projects.length) jumpTo(projects[0])
-                    else if (devices.length) m.showDevice(devices[0])
-                    else if (filtered[0]) m.select(filtered[0].id)
-                    else if (commands.length) execute(commands[0])
-                  }}
-                />
-              </label>
-              {failure}
-              <div className="tabs">
-                <button
-                  aria-pressed={!archives && !actionsOnly}
-                  onClick={() => {
-                    if (actionsOnly) setValue('')
-                    setArchives(false)
-                  }}
-                >
-                  {project ? '全部聊天' : '全部'}
-                </button>
-                {!project && (
-                  <button
-                    aria-pressed={actionsOnly}
-                    title="输入 > 搜索操作"
-                    onClick={(e) => {
-                      setArchives(false)
-                      setValue('>')
-                      e.currentTarget.closest('.dialog')?.querySelector('input')?.focus()
-                    }}
-                  >
-                    操作 <kbd>&gt;</kbd>
-                  </button>
-                )}
-                <button
-                  aria-pressed={archives}
-                  onClick={() => {
-                    if (actionsOnly) setValue('')
-                    setArchives(true)
-                  }}
-                >
-                  已归档
-                </button>
-              </div>
-              <div
-                key={String(archives) + query}
-                ref={smoothList}
-                className="results"
-                onKeyDown={(e) => {
-                  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-                  const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button')]
-                  const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
-                  if (at === -1) return
-                  e.preventDefault()
-                  if (!at && e.key === 'ArrowUp')
-                    e.currentTarget.closest('.dialog')?.querySelector('input')?.focus()
-                  else buttons[at + (e.key === 'ArrowUp' ? -1 : 1)]?.focus()
-                }}
-              >
-                {projects.map((item) => (
-                  <button key={item.id} onClick={() => jumpTo(item)}>
-                    <FolderClosed />
-                    <span>{item.name}</span>
-                    <small>
-                      项目 ·{' '}
-                      {item.device
-                        ? m.stations.list.find((d) => d.id === item.device)?.name || '离线设备'
-                        : m.servers.name(slotOf(item.id))}
-                    </small>
-                  </button>
-                ))}
-                {devices.map((item) => (
-                  <button key={item.kind + item.id} onClick={() => m.showDevice(item)}>
-                    {item.kind === 'server' ? <Server /> : <Monitor />}
-                    <span>{item.name}</span>
-                    <small>{item.kind === 'server' ? '服务器' : '个人设备'}</small>
-                  </button>
-                ))}
-                <RecentChats items={filtered}>
-                  {(h) => (
-                    <ChatContext key={h.id} m={m} chat={h}>
-                      <button
-                        onClick={async () => {
-                          if (
-                            archives &&
-                            !(await save({ type: 'chat', chat: { ...h, archived: false } }))
-                          )
-                            return
-                          m.select(h.id)
-                        }}
-                      >
-                        {archives ? <Archive /> : <MessageCircle />}
-                        <span>{h.name}</span>
-                        <small>{archives ? '恢复并打开' : names.get(h.projectId ?? '')}</small>
-                      </button>
-                    </ChatContext>
-                  )}
-                </RecentChats>
-                {!!commands.length && !actionsOnly && <div className="operation-title">操作</div>}
-                {commands.map((c) => (
-                  <button key={c.label} onClick={() => execute(c)}>
-                    <c.Icon />
-                    <span>{c.label}</span>
-                    <small>{c.hint}</small>
-                  </button>
-                ))}
-                {!filtered.length && !devices.length && !projects.length && !commands.length && (
-                  <p className="quiet">
-                    {global || actionsOnly ? '没有匹配的结果' : '没有找到相关聊天'}
-                  </p>
-                )}
-              </div>
-            </>
+            <ChatSearch key={project?.id || 'global'} m={m} project={project} />
           ) : (
             <form
               onSubmit={(e) => {
@@ -693,7 +414,7 @@ export function Dialogs({ m }: { m: Model }) {
                           : '删除'
                         : pop.kind === 'stop'
                           ? pop.chat.structured
-                            ? '关闭连接'
+                            ? '断开连接'
                             : '结束终端'
                           : pop.kind === 'logout'
                             ? '清除并断开'

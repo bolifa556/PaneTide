@@ -370,7 +370,7 @@ test('very narrow left pane has space for window and pane controls even after co
   const narrow = visible(page).nth(1)
   await expect(narrow.locator('.pt-model-icon')).toBeVisible()
   await expect(narrow.locator('.model-trigger span')).toBeHidden()
-  await expect(narrow.locator('.agent-stamp span').first()).toBeVisible()
+  await expect(narrow.locator('.agent-stamp img').first()).toBeVisible()
   await narrow.getByLabel('模型与思考强度').click()
   await expect(page.locator('.model-anchor .model-strength')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -503,7 +503,7 @@ test('left stack with two agents keeps horizontal hover thin and workspace actio
       text: '我能帮你做这些事。\n\n- **编写与修改代码**，实现功能、修复问题。\n- **理解项目**，梳理模块关系和调用链。\n- **运行测试**，核对结果。\n\n想从哪里开始？',
     })
   })
-  await expect(lower.locator('.agent-stamp')).toContainText('Qoder')
+  await expect(lower.locator('.agent-stamp')).toHaveAttribute('aria-label', /Qoder/)
   await expect(upper.locator('.pane-actions .thread-open-side')).toBeVisible()
   await expect(lower.locator('.pane-actions .thread-open-side')).toHaveCount(0)
   await expect(visible(page).last().locator('.draft-greeting')).toBeVisible()
@@ -518,7 +518,7 @@ test('left stack with two agents keeps horizontal hover thin and workspace actio
       const close = p.querySelector('.close-pane')!.getBoundingClientRect()
       return [
         getComputedStyle(bar).borderBottomWidth,
-        name.top >= bar.getBoundingClientRect().bottom,
+        name.top >= bar.getBoundingClientRect().top && name.bottom <= bar.getBoundingClientRect().bottom,
         p.getBoundingClientRect().right - close.right,
       ]
     }),

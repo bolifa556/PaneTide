@@ -1,0 +1,206 @@
+.dialog.search {
+  top: clamp(12px, 12vh, 110px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  max-height: 83vh;
+  padding: 10px;
+  border-radius: 19px;
+}
+.dialog.search .title-line[data-global] {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.dialog.search .title-line[data-global] button {
+  display: none;
+}
+.dialog.search > .field {
+  border: none;
+  background: none;
+  padding: 4px 10px;
+  min-height: 40px;
+  box-shadow: none;
+}
+.dialog.search > .field input {
+  font-size: 16px;
+}
+.dialog.search > .field svg {
+  color: var(--sub);
+  width: 17px;
+}
+.search-tabs,
+.hit-row,
+.hit-expand,
+.hit-lines button {
+  display: flex;
+  align-items: center;
+}
+.search-tabs {
+  gap: 3px;
+  padding: 3px 6px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.search-tabs button,
+.search-tabs select {
+  font: 400 13px/20px var(--ui);
+  padding: 5px 10px;
+  border-radius: 8px;
+  color: var(--sub);
+}
+.search-tabs select {
+  margin-left: auto;
+  max-width: 40%;
+  padding-inline: 5px;
+}
+.search-tabs [aria-pressed='true'],
+.search-tabs button:hover,
+.search-tabs select:hover,
+.hit-row:is(:hover, :focus-within),
+.hit-lines button:is(:hover, :focus-visible) {
+  background: var(--hover);
+  color: var(--fg);
+}
+.search-body {
+  --row-h: 56px;
+  min-height: 0;
+  max-height: min(58vh, 520px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.search-body h4 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sub);
+  margin: 14px 11px 5px;
+}
+.hit-row {
+  height: 56px;
+  gap: 10px;
+  border-radius: 10px;
+  padding: 8px 11px;
+}
+.hit-row .agent-glyph {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.hit-row .hit-title {
+  display: block;
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+  line-height: 21px;
+}
+.hit-title > span,
+.hit-title small,
+.hit-lines span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.hit-title > span {
+  font-weight: 500;
+}
+.search-note,
+.hit-title small,
+.hit-expand,
+.hit-lines small {
+  font-size: 12px;
+  color: color-mix(in srgb, var(--sub) 48%, var(--muted));
+}
+.hit-expand {
+  gap: 4px;
+  padding: 6px 1px 6px 6px;
+  flex: none;
+}
+.hit-expand[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.hit-lines {
+  margin: 2px 10px 9px 30px;
+  border-left: 1px solid var(--line);
+  padding-left: 9px;
+}
+.hit-lines button {
+  border-radius: 8px;
+  width: 100%;
+  gap: 8px;
+  padding: 7px 10px;
+  font: 400 13px/20px var(--ui);
+  color: var(--sub);
+  justify-content: flex-start;
+  text-align: left;
+}
+.hit-lines small {
+  flex: 0 0 72px;
+}
+.search-body mark {
+  background: color-mix(in srgb, #ffc342 34%, transparent);
+  color: inherit;
+  padding-inline: 1px;
+  border-radius: 3px;
+}
+.search-note {
+  padding: 8px 11px 2px;
+}
+.search-body .quiet {
+  text-align: center;
+  padding: 35px 0;
+}
+@media (max-width: 520px) {
+  .search-tabs button {
+    padding-inline: 4px;
+  }
+  .hit-lines {
+    margin-left: 10px;
+  }
+  .search-tabs select {
+    max-width: 29%;
+  }
+}
+.menu .disconnect-action[data-highlighted] {
+  color: var(--danger);
+}
+
+.hit-project {
+  width: 100%;
+  height: 40px;
+  text-align: left;
+  justify-content: flex-start;
+}
+.hit-project span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.search-body button:focus-visible {
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+
+.rail-peek.search-tip {
+  z-index: 170;
+  width: min(292px, calc(100vw - 20px));
+  pointer-events: none;
+}
+.search-tip .agent-glyph {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.search-tip .search-excerpt {
+  color: var(--sub);
+  font-size: 13px;
+  padding-top: 0;
+}
+.search-tip mark {
+  color: inherit;
+  background: color-mix(in srgb, #ffc342 34%, transparent);
+  border-radius: 3px;
+}

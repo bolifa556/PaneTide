@@ -67,3 +67,30 @@ test('confirmed edits drop only affected entries and keep unchanged block identi
   expect(log.blocks.at(-1)?.id).toBe('fresh')
   expect(log.blocks).toHaveLength(499)
 })
+
+test('running commands stay scoped when tool output and reasoning arrive out of order', () => {
+  const log = new TurnLog()
+  const command = { id: 'cmd', kind: 'commandExecution', text: 'pt list', status: 'inProgress' }
+  log.apply({ id: 'question', turnId: 'one', kind: 'userMessage', text: '设备' })
+  log.apply(command)
+  log.apply({ ...command, type: 'output', text: 'result' })
+  log.apply({ id: 'note', kind: 'reasoning', text: '' })
+  expect(log.hasRunningTool('one')).toBe(true)
+  log.apply({ id: 'question2', turnId: 'two', kind: 'userMessage', text: '状态' })
+  expect(log.hasRunningTool('two')).toBe(false)
+  expect(log.hasRunningTool()).toBe(false)
+  log.apply({ ...command, status: 'failed' })
+  expect(log.hasRunningTool('one')).toBe(false)
+})
+
+test('replay keeps matching turn identity and parallel searches block fallback', () => {
+  const first = { id: 'a', turnId: 't', kind: 'userMessage', text: '冻结' }
+  const tool = { id: 'b', turnId: 'u', kind: 'webSearch', text: 'docs', status: 'inProgress' }
+  const log = new TurnLog([first, tool])
+  const before = log.blocks[0]
+  log.refresh(new TurnLog([{ ...first }, tool, { ...tool, id: 'c', status: 'completed' }]))
+  expect(log.blocks[0]).toBe(before)
+  expect(log.hasRunningTool('u')).toBe(true)
+  log.apply({ ...tool, status: 'completed' })
+  expect(log.hasRunningTool('u')).toBe(false)
+})

@@ -537,6 +537,16 @@ export default function Conversation({
     if (!conn || !rooms.restored || !rooms.storage.active || !connected || first.current) return
     for (const r of rooms.all.values()) {
       if (r.launch?.dispatched) continue
+      if (r.wakeLetter && r.loaded && !main.transport && (r.busy || r.locked || r.waiting || blocked)) {
+        r.failWake()
+        rooms.redraw()
+        continue
+      }
+      if (r.wakeLetter && r.loaded && !blocked && !r.locked && !r.waiting && !r.busy) {
+        const row = r.wakeLetter
+        r.wakeLetter = undefined
+        if (row.state === 'paused' && r.delivery.rows.includes(row)) r.delivery.resume(row.id)
+      }
       const m = r.delivery.take({
         ready: r.loaded,
         busy: r.busy,
@@ -683,6 +693,7 @@ export default function Conversation({
   useEffect(() => {
     if (page || dormant) return
     if (disconnected) {
+      main.failWake()
       main.reset('closed')
       main.notice = '已关闭连接'
       live.current.activity.set(id, 'closed')
@@ -722,6 +733,8 @@ export default function Conversation({
     const stopWatching = watchTransport(conn, (attempt) => {
       if (!alive || attempt === main.transport) return
       main.transport = attempt
+      if (attempt === 4) for (const r of rooms.all.values()) r.failWake()
+      if (!attempt && !main.modelWait) main.requested = false
       if (attempt === 4) {
         window.addEventListener('online', resume)
         window.addEventListener('panetide:resume-connections', resume)
@@ -973,7 +986,7 @@ export default function Conversation({
         !r.locked &&
         (p.type === 'done' || p.type === 'loaded' || p.type === 'reverted')
       ) {
-        const saved = previewText(r.transcript, identity)
+        const saved = previewText(r.transcript, identity, r)
         if (saved !== lastPreview.current) {
           lastPreview.current = saved
           void savePreview(draft.key, saved).catch(() => {
@@ -1066,6 +1079,9 @@ export default function Conversation({
       inspect(undefined)
       main.locked = locked
       if (reason) {
+        if (activeTurn || first.current || Array.from(rooms.all.values()).some((r) => r.wakeLetter))
+          main.requested = true
+        for (const r of rooms.all.values()) r.failWake()
         if (first.current) finishFirst()
         main.needsSetup = needsSetup
         main.notice = locked ? '' : reason
@@ -1096,6 +1112,17 @@ export default function Conversation({
       if (code === 255 && !station)
         window.dispatchEvent(new CustomEvent('panetide:ssh-check', { detail: slot }))
       if (
+        [0, 85, 87, 255].includes(code) &&
+        main.quietIdle &&
+        !activeTurn &&
+        !Array.from(rooms.all.values()).some((r) => r.wakeLetter || r.delivery.rows.length)
+      ) {
+        close()
+        live.current.activity.set(id, 'idle')
+        redraw()
+        return
+      }
+      if (
         ((station && code === 255) || code === 0 || code === 85 || code === 87) &&
         main.loaded &&
         !main.locked &&
@@ -1108,6 +1135,7 @@ export default function Conversation({
         retryTimer = window.setTimeout(() => retry((c) => c + 1), 800)
         return
       }
+      if (startup && !main.transcript.size) main.requested = true
       const result = sessionExit(code, agent, startup?.op, startup?.rpcCode)
       close(result.message, result.setup, result.locked)
       main.issue = result.issue
@@ -1142,9 +1170,12 @@ export default function Conversation({
     const sessions = live.current.liveChats.current
     const entry = {
       running,
-      copy(code: boolean) {
+      log: () => main.transcript,
+      copy(code: boolean, mainOnly = false) {
         const target =
-          focusSide.current && copySide.current ? rooms.all.get(copySide.current) : undefined
+          !mainOnly && focusSide.current && copySide.current
+            ? rooms.all.get(copySide.current)
+            : undefined
         const r = target || main
         return copyTranscript(
           r,
@@ -1167,7 +1198,8 @@ export default function Conversation({
               : 0
             : r.handoff
               ? 2
-              : r.failedTurn || r.transport === 4 || r.issue || r.modelWait === 'unavailable'
+              : r.failedTurn ||
+                  (!r.quietIdle && (r.transport === 4 || r.issue || r.modelWait === 'unavailable'))
                 ? 3
                 : undefined
           if (priority !== undefined) notes.push({ side: r.key, priority })
@@ -1177,6 +1209,7 @@ export default function Conversation({
         return notes
       },
       resumeTransport() {
+        main.requested = true
         if (!alive || !main.transport) return false
         void invoke('resume_transport', { id: conn }).catch(() => {})
         return true
@@ -1431,6 +1464,7 @@ export default function Conversation({
     querySkills: (room: Room) => write({ op: 'skills' }, room),
   }
   function reconnect() {
+    main.requested = true
     if (main.transport && channel.current) {
       void onServer(slot)('resume_transport', { id: channel.current }).catch(() => {})
       return
@@ -1439,6 +1473,7 @@ export default function Conversation({
     if (connected) retry((c) => c + 1)
     else
       void model.servers.connect(slot).catch((e) => {
+        for (const room of rooms.all.values()) room.failWake()
         main.notice = String(e)
         redraw()
       })

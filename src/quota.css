@@ -102,6 +102,7 @@
 .quota-track[data-period='week'] {
   --meter: var(--week);
 }
+.quota-track[data-period='plan'],
 .quota-track[data-period='month'] {
   --meter: var(--month);
 }

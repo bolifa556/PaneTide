@@ -99,16 +99,14 @@ test('a background download never initiates restart and a foreground one saves b
   })
   await expect.poll(() => page.evaluate(() => (window as any).appRestart?.confirmed)).toBe(false)
 })
-test('check failure is inline, newest version feedback and command palette share the same application check', async ({
+test('check failure is inline and retry in personal settings confirms the newest version', async ({
   page,
 }) => {
   await page.evaluate(() => {
     ;(window as any).updateError = '暂时无法连接 GitHub，请检查网络'
   })
-  await page.keyboard.press('Meta+k')
-  const input = page.locator('.dialog input').first()
-  await input.fill('>更新')
-  await input.press('Enter')
+  await profile(page)
+  await page.locator('.app-version').getByText('检查更新').click()
   const line = page.locator('.app-version')
   await expect(line).toContainText('暂时无法连接 GitHub')
   await line.scrollIntoViewIfNeeded()

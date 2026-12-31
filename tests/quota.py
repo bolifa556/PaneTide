@@ -56,8 +56,11 @@ with tempfile.TemporaryDirectory() as folder:
                 "username": "Example",
                 "email": "test@example.com",
                 "balance": 500,
+                "credits": {"user_quota":{"total": 1000, "used": 182},
+                            "add_on_quota":{"total": 0, "remaining": 0}},
             },
-            {"name": "Example", "email": "test@example.com"},
+            {"name": "Example", "email": "test@example.com",
+             "meters":[{"period":"plan","remaining":82,"credits":818,"total":1000}]},
         ),
         (
             "claude",

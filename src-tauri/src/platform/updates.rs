@@ -157,6 +157,25 @@ pub fn mark(name: &str, data: &str) -> bool {
     }
     if name == "healthy" {
         std::thread::spawn(move || {
+            // Notify only this executable, including an update from an older helper.
+            #[cfg(windows)]
+            {
+                use std::os::windows::ffi::OsStrExt;
+                use windows_sys::Win32::UI::Shell::{
+                    SHChangeNotify, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_PATHW,
+                };
+                let exe = root.join(bundle::PROGRAM);
+                let wide: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+                // SAFETY: SHCNF_PATHW consumes the NUL-terminated path during this call.
+                unsafe {
+                    SHChangeNotify(
+                        SHCNE_UPDATEITEM as i32,
+                        SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+                        wide.as_ptr().cast(),
+                        std::ptr::null(),
+                    );
+                }
+            }
             let token = id.to_string();
             for _ in 0..100 {
                 std::thread::sleep(Duration::from_millis(240));

@@ -1,6 +1,10 @@
 use crate::{blocking, servers, ssh::quote, station::Station, Desktop};
 use serde_json::{json, Value};
-const SCRIPT: &str = concat!(include_str!("quota_cache.py"), "\n", include_str!("quota.py"));
+const SCRIPT: &str = concat!(
+    include_str!("quota_cache.py"),
+    "\n",
+    include_str!("quota.py")
+);
 fn parse(s: &str) -> Value {
     display(serde_json::from_str(s.lines().last().unwrap_or("")).unwrap_or(Value::Null))
 }
@@ -27,10 +31,19 @@ pub(crate) fn display(mut data: Value) -> Value {
             .filter_map(|m| {
                 let period = m["period"].as_str()?;
                 let remaining = m["remaining"].as_u64()?;
-                if !matches!(period, "month" | "week" | "5h") || remaining > 100 {
+                if !matches!(period, "month" | "week" | "5h" | "plan") || remaining > 100 {
                     return None;
                 }
                 let mut v = json!({"period":period,"remaining":remaining});
+                if period == "plan" {
+                    let left = m["credits"].as_f64()?;
+                    let total = m["total"].as_f64()?;
+                    if total <= 0.0 || total > 1e12 || !(0.0..=total).contains(&left) {
+                        return None;
+                    }
+                    v["credits"] = left.into();
+                    v["total"] = total.into();
+                }
                 if let Some(name) = m["group"]
                     .as_str()
                     .filter(|s| s.len() <= 256 && !s.chars().any(char::is_control))

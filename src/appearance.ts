@@ -59,7 +59,7 @@ export const themes = [
     accent: '#1a1c1f',
     link: '#0169cc',
     message: { bg: '#e8f3fe', fg: '#0c274a' },
-    code: '#f4f4f5',
+    code: '#f7f7f7',
     selection: '#539af859',
     good: '#0b7249',
     light: true,

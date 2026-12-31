@@ -40,6 +40,18 @@ export function executionLocation(m: Model, chat: Chat) {
   }
 }
 
+export function DisplayPath({ value }: { value: string }) {
+  return (
+    <code>
+      {value.split(/(?<=[\\/])/).map((part, i) => (
+        <span key={i}>
+          {part}
+          <wbr />
+        </span>
+      ))}
+    </code>
+  )
+}
 // This heading uses the current inventory, without probing or opening the Agent.
 export function ChatAgent({ m, chat }: { m: Model; chat: Chat }) {
   const peek = usePeek()
@@ -58,6 +70,7 @@ export function ChatAgent({ m, chat }: { m: Model; chat: Chat }) {
     <div className="chat-agent">
       <div
         className="agent-stamp"
+        role="img"
         aria-label={target ? name + '，工作设备 ' + target : name}
         onPointerEnter={(e) =>
           peek.show(
@@ -81,13 +94,13 @@ export function ChatAgent({ m, chat }: { m: Model; chat: Chat }) {
                 {path && (
                   <div>
                     <small>工作区</small>
-                    <code>{path}</code>
+                    <DisplayPath value={path} />
                   </div>
                 )}
                 {(program?.path || server?.path) && (
                   <div>
                     <small>程序</small>
-                    <code>{program?.path || server?.path}</code>
+                    <DisplayPath value={program?.path || server?.path || ''} />
                   </div>
                 )}
               </>
@@ -98,8 +111,6 @@ export function ChatAgent({ m, chat }: { m: Model; chat: Chat }) {
         onPointerLeave={peek.leave}
       >
         <AgentIcon kind={chat.agent} />
-        <span>{name}</span>
-        {target && <span className="agent-target">· {target}</span>}
       </div>
     </div>
   )

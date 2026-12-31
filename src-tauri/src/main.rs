@@ -658,6 +658,7 @@ fn main() {
                 shell::quit_after_save,
                 accounts::local_status,
                 accounts::local_account,
+                server_sync::search_dialogue,
                 quota::server_quota,
                 quota::device_quota,
                 storage::usage_local,

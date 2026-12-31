@@ -139,8 +139,8 @@ def identity(name, email):
 
 
 def cli_account():
-    # These CLIs return account display information but do not publish a
-    # duration-based limit. Never forward the status object or any balance.
+    # Status can be account-only. Never turn cash, token counts or the
+    # aggregate remaining across several packages into a plan percentage.
     flags = ["status", "--output", "json"] if kind == "qoder" else ["auth", "status"]
     status = subprocess.run(
         [exe, *flags],
@@ -156,6 +156,30 @@ def cli_account():
     data = json.loads(status.stdout)
     if data.get("logged_in" if kind == "qoder" else "loggedIn") is True:
         identity(data.get("username") or data.get("name"), data.get("email"))
+        if kind == "qoder":
+            plan = data.get("plan")
+            if isinstance(plan, str) and plan.isprintable() and len(plan) <= 64:
+                result["plan"] = plan
+            credits = data.get("credits")
+            if isinstance(credits, dict):
+                for key, label in (("user_quota", ""), ("add_on_quota", "附加额度"),
+                                   ("org_resource_package", "组织资源包")):
+                    row = credits.get(key)
+                    if not isinstance(row, dict):
+                        continue
+                    total = row.get("total", row.get("cap"))
+                    used, left = row.get("used"), row.get("remaining")
+                    valid = lambda x: type(x) in (int, float) and 0 <= x <= 1e12
+                    if not valid(total) or not total:
+                        continue
+                    if left is None and valid(used):
+                        left = total - used
+                    if valid(left) and left <= total:
+                        info = dict(period="plan", remaining=round(100 * left / total),
+                                    credits=left, total=total)
+                        if label:
+                            info["group"] = label
+                        meters.append(info)
 
 
 def antigravity():

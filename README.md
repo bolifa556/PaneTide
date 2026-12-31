@@ -2,15 +2,15 @@
 
 把本机、其他个人设备和 SSH 服务器上的编程 Agent 放进同一个工作台。你可以在左边检查本机改动，右边让服务器跑测试，再开一条侧聊核对结果。每个面板独立保留草稿、进度和阅读位置。
 
-## 下载 0.39.1
+## 下载 0.39.2
 
 | 系统 | 下载 ZIP | 解压后打开 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.1/PaneTide-0.39.1-macOS-arm64.zip) | `PaneTide.app` |
-| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.1/PaneTide-0.39.1-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
-| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.1/PaneTide-0.39.1-Linux-x64.zip) | `PaneTide/PaneTide` |
+| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.2/PaneTide-0.39.2-macOS-arm64.zip) | `PaneTide.app` |
+| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.2/PaneTide-0.39.2-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
+| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.2/PaneTide-0.39.2-Linux-x64.zip) | `PaneTide/PaneTide` |
 
-[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.39.1) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
+[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.39.2) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
 
 将整个压缩包解压到有写入权限的本地目录。移动时保留完整文件夹，应用数据随系统账号保存。请从本仓库的 Release 下载，核对校验值并保留系统安全保护。
 
@@ -54,12 +54,14 @@
 
 连接服务器时，侧栏先显示服务器上仍有效的额度。超过 5 分钟后在后台刷新，已重置的周期自动隐藏。旧版共享服务首次连接可能需要等一次查询。将鼠标移到额度条上可查看账号、剩余比例和重置时间。
 
+搜索默认使用已打开的主对话与本机近期记录。选择具体服务器后，还会在该服务器上检索当前账户可直接读取的近期 Codex 消息，只返回匹配片段。点击结果右侧的消息数量可展开片段，点击片段定位原文。仅支持账号查询的 Qoder CN 版本无法显示套餐 Credits。
+
 ## 快捷操作
 
 | 操作 | macOS | Windows 和 Ubuntu |
 | --- | --- | --- |
 | 新建对话 | ⌘N | Ctrl+Shift+N |
-| 搜索聊天、项目或设备，输入 `>` 查找操作 | ⌘K | Ctrl+Shift+K |
+| 按设备搜索对话标题、消息和项目 | ⌘K | Ctrl+Shift+K |
 | 在当前聊天中查找 | ⌘F | Ctrl+F |
 | 跳到下一条需要处理的对话 | ⌘⇧J | Ctrl+Shift+J |
 | 在主聊天和侧聊间切换输入焦点 | ⌘⌥1 / 2 | Ctrl+Alt+1 / 2 |
@@ -69,7 +71,7 @@
 
 - **插件按需安装。** 终端、浏览器和电脑控制在被操作的设备上授权。控制卡片按操作刷新，隐藏后暂停预览。截图、前台键鼠和具体应用的权限分开管理。
 - **远程工作。** 关闭窗口后任务可继续运行。隐藏聊天的界面通常保留 3 小时，可恢复的会话在后台连续空闲 72 小时后释放。工作中或等待审批的会话会继续保留。[查看保活规则](CONNECTION.md#连接和进程的生命周期)。网络增强、公共中继均可选。[了解传输方式](network/README.md)
-- **数据位置。** 本机应用资料在 `~/.panetide/desktop`。服务器的用户资料在当前 SSH 账号的 `~/.panetide/users/` 下。原生记录和工作文件保留在各自设备上。本机保留草稿和近期对话文本预览，发送内容仍由所选 Agent 处理。
+- **数据位置。** 本机应用资料在 `~/.panetide/desktop`。服务器的用户资料在当前 SSH 账号的 `~/.panetide/users/` 下。原生记录和工作文件保留在各自设备上。本机保留草稿和近期对话预览，包括工具摘要和图片尺寸，发送内容仍由所选 Agent 处理。
 - **权限继承。** 同一 Agent 的新聊天会沿用最近新建聊天的配置，跨工作区也可能继承完全访问权限。发送前请核对执行设备、目录和权限。已有聊天保留自己的配置。
 
 ## 常见问题
@@ -92,6 +94,6 @@
 
 ## 开发资料
 
-[三平台构建](docs/0.38/DEVELOPMENT.md) · [本版验收](docs/0.39.1/CHECKS.md) · [网络组件及许可](network/README.md) · [界面组件许可](docs/shadcn-LICENSE.md) · [WebSocket 客户端许可](docs/ws-LICENSE.md) · [图标许可](public/agents/LICENSE.txt)
+[三平台构建](docs/0.38/DEVELOPMENT.md) · [本版验收](docs/0.39.2/CHECKS.md) · [网络组件及许可](network/README.md) · [界面组件许可](docs/shadcn-LICENSE.md) · [WebSocket 客户端许可](docs/ws-LICENSE.md) · [图标许可](public/agents/LICENSE.txt)
 
 PaneTide 是独立项目。文中产品名称、图标和商标归各自权利人所有。

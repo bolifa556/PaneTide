@@ -70,7 +70,8 @@ function AgentAccount({
       )}
       {meter && (
         <small className="agent-allowance">
-          {{ month: '本月', week: '本周', '5h': '5 小时' }[meter.period]}剩余 {meter.remaining}%
+          {{ plan: meter.group || '套餐', month: '本月', week: '本周', '5h': '5 小时' }[meter.period]}
+          剩余 {meter.remaining}%
         </small>
       )}
     </>
@@ -192,10 +193,23 @@ export function AgentEditor({
   hint,
 }: Props) {
   const [confirm, ask] = useState<'logout' | 'remove'>()
+  const [busy, working] = useState(false)
   const [edit, setEdit] = useState(false)
+  const entry = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const group =
+      entry.current?.closest('.remote-card,.settings-card,.machine-agents') ??
+      entry.current?.parentElement
+    if (!edit || !group) return
+    const close = (e: Event) => {
+      if (e.target !== entry.current && !busy) setEdit(false)
+    }
+    group.addEventListener('pt-agent-open', close)
+    return () => group.removeEventListener('pt-agent-open', close)
+  }, [edit, busy])
   const [owned, setOwned] = useState(false)
   const [uninstall, setUninstall] = useState(false)
-  const [busy, working] = useState(false)
+
   const [signin, login] = useState(false)
   const [error, fail] = useState('')
   // Peers advertise only the installation key. They may omit the path entirely.
@@ -287,6 +301,7 @@ export function AgentEditor({
     ask(undefined)
     fail('')
     login(false)
+    if (!edit) entry.current?.dispatchEvent(new Event('pt-agent-open', { bubbles: true }))
     setEdit(!edit)
     if (!edit && supported && !lookup && !loginStatus.fresh(infoId)) {
       checking(true)
@@ -325,7 +340,7 @@ export function AgentEditor({
     </span>
   )
   return (
-    <div className="agent-entry">
+    <div ref={entry} className="agent-entry">
       <FoldPanel
         open={edit}
         header={
@@ -565,10 +580,11 @@ export function DirectProgram({
   save: (kind: Agent, path: string) => Promise<void>
   onCancel: () => void
 }) {
+  const [busy, working] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const [kind, select] = useState<Agent>('codex')
   const [path, type] = useState('')
-  const [busy, working] = useState(false)
+
   const [error, fail] = useState('')
   useLayoutEffect(() => {
     input.current?.focus({ preventScroll: true })
