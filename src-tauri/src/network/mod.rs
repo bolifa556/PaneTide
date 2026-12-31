@@ -1,10 +1,8 @@
 //! Application-level links. No virtual interface, system routing changes,
 //! plaintext terminal sockets or inbound SSH listener are required.
-#[cfg(unix)]
 pub mod account;
 pub mod direct;
 pub mod internet;
-#[cfg(unix)]
 mod jump;
 mod lan;
 pub mod pair;
@@ -104,7 +102,6 @@ pub struct Node {
     received: Mutex<HashMap<Uuid, Vec<station::Program>>>,
     tools: tools::Tools,
     tunnels: tunnel::Tunnels,
-    #[cfg(unix)]
     jumps: Mutex<HashMap<Uuid, jump::Destination>>,
     retries: Mutex<HashMap<(Uuid, Uuid), Instant>>,
 }
@@ -133,7 +130,6 @@ impl Node {
             received: Default::default(),
             tools: Default::default(),
             tunnels: Default::default(),
-            #[cfg(unix)]
             jumps: Default::default(),
             retries: Default::default(),
         }))
@@ -433,7 +429,6 @@ impl Node {
     fn intro(&self) -> Introduction {
         let mut info = self.station.info(true);
         info.capabilities = self.shared_plugins();
-        #[cfg(unix)]
         if self.station.config().transit {
             info.targets = self.jump_targets();
         }

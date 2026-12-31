@@ -273,7 +273,6 @@ pub(crate) fn write_attachment(
     channel: uuid::Uuid,
     part: crate::upload::Part,
 ) -> Result<String, String> {
-    #[cfg(unix)]
     if let Some(root) = desktop.pool.local_uploads(id, channel) {
         return crate::upload::local_part(
             &root,
@@ -440,7 +439,7 @@ pub(crate) fn draft_menu(target: Option<&Target>, exe: &str) -> Result<Value, St
         let cmd = t.inside(&format!("python3 -I -c {} {}", quote(READ), quote(exe)));
         t.run_bounded(&cmd, vec![], 6)?
     } else {
-        let mut cmd = std::process::Command::new("python3");
+        let mut cmd = crate::platform::python_command();
         cmd.args(["-I", "-c", READ, exe]);
         crate::ssh::execute(cmd, |_| {}, 6)?
     };
@@ -493,7 +492,7 @@ pub(crate) fn program_menu(
     } else {
         use std::io::Write;
         let dir = root.ok_or("缺少本机环境")?;
-        let mut cmd = std::process::Command::new("python3");
+        let mut cmd = crate::platform::python_command();
         if codex {
             cmd.args(["-I", "-c", CODEX, exe, folder]);
         } else {

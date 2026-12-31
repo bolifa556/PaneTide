@@ -12,7 +12,7 @@ use crate::{
 use portable_pty::CommandBuilder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{io::Write, path::Path, process::Command, sync::atomic::Ordering};
+use std::{io::Write, path::Path, sync::atomic::Ordering};
 use tauri::ipc::{Channel, Response};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
@@ -138,9 +138,9 @@ fn run_reporting(
             t.run_with_input(&script, send, timeout)?
         }
     } else {
-        let mut cmd = Command::new("python3");
-        cmd.args(["-I", "-c", code])
-            .env("PATH", station::tool_path(state.tools(), None))
+        let mut cmd = crate::platform::python_command();
+        crate::platform::script(&mut cmd, code);
+        cmd.env("PATH", station::tool_path(state.tools(), None))
             .current_dir(dirs::home_dir().ok_or("找不到本机用户目录")?);
         ssh::execute_reporting(cmd, send, timeout, progress)?
     };
@@ -173,7 +173,7 @@ fn setup_reporting(
         .flatten()
     {
         check_path(path)?;
-        if !path.starts_with('/') {
+        if !crate::platform::program_path(path, target.is_some()) {
             return Err("请选择绝对目录".into());
         }
     }
@@ -630,7 +630,7 @@ pub async fn agent_authorize(
             let mut cmd = if let Some(t) = target.as_ref() {
                 t.command(&t.inside(&format!("python3 -I -c {} {}", quote(helper), quote(exe))))?
             } else {
-                let mut cmd = Command::new("python3");
+                let mut cmd = crate::platform::python_command();
                 cmd.args(["-I", "-c", helper, exe]).env(
                     "PATH",
                     station::tool_path(state.tools(), Some(Path::new(exe))),
@@ -642,9 +642,11 @@ pub async fn agent_authorize(
         } else {
             let args = login_args(kind)?;
             let mut cmd = if let Some(target) = &target {
-                let mut cmd = CommandBuilder::new(ssh::executable());
-                cmd.args(target.ssh_args(true)?);
-                cmd.arg(target.inside(&format!("{} {}", quote(exe), args.join(" "))));
+                let mut cmd = CommandBuilder::new(ssh::channel_program());
+                cmd.args(target.channel_args(
+                    true,
+                    target.inside(&format!("{} {}", quote(exe), args.join(" "))),
+                )?);
                 cmd
             } else {
                 let mut cmd = CommandBuilder::new(exe);

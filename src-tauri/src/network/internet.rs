@@ -16,6 +16,9 @@ use tokio::{
 use zeroize::Zeroizing;
 
 const VERSION: &str = "1.1.0";
+#[cfg(windows)]
+const BINARY: &str = "panetide-network.exe";
+#[cfg(unix)]
 const BINARY: &str = "panetide-network";
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
 struct Config {
@@ -46,6 +49,16 @@ fn executable() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 fn package(exe: &Path) -> Result<PathBuf, String> {
+    #[cfg(not(target_os = "macos"))]
+    let p = {
+        use crate::platform::bundle;
+        let root = exe.parent().ok_or("无法定位应用")?;
+        let doc = bundle::load(root, env!("CARGO_PKG_VERSION"))?;
+        let name = "plugins/PaneTide-Network.ptplugin.gz";
+        bundle::check_file(root, &doc, name)?;
+        root.join(name)
+    };
+    #[cfg(target_os = "macos")]
     let p = exe
         .ancestors()
         .nth(2)
@@ -103,7 +116,22 @@ fn verify(path: &Path, exe: &Path) -> Result<(), String> {
     if !checked.status.success() {
         return Err("网络组件签名不匹配，未运行".into());
     }
-    let probe = Command::new(path)
+    verify_version(path)
+}
+#[cfg(not(target_os = "macos"))]
+fn verify(path: &Path, exe: &Path) -> Result<(), String> {
+    use crate::platform::bundle;
+    let root = exe.parent().ok_or("无法定位应用")?;
+    let doc = bundle::load(root, env!("CARGO_PKG_VERSION"))?;
+    if path.is_symlink() || !path.is_file() || bundle::digest(path)? != doc.network {
+        return Err("网络组件签名不匹配，请重新安装网络增强".into());
+    }
+    verify_version(path)
+}
+fn verify_version(path: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(path);
+    crate::platform::hidden(&mut cmd);
+    let probe = cmd
         .arg("--policy-version")
         .stdin(Stdio::null())
         .output()
@@ -113,11 +141,6 @@ fn verify(path: &Path, exe: &Path) -> Result<(), String> {
     }
     Ok(())
 }
-#[cfg(not(target_os = "macos"))]
-fn verify(_: &Path, _: &Path) -> Result<(), String> {
-    Err("当前平台尚未提供已签名的网络组件".into())
-}
-
 fn credentials(dir: &Path, id: &str) -> Result<secure::Key, String> {
     secure::identity(dir, &format!("{id}.internet"))
 }
@@ -129,7 +152,11 @@ fn install(dir: &Path, id: &str, exe: &Path) -> Result<Config, String> {
     if root.is_symlink() {
         return Err("网络组件目录无效".into());
     }
-    let temp = root.join(Uuid::new_v4().to_string());
+    let temp = root.join(format!(
+        "{}{}",
+        Uuid::new_v4(),
+        std::env::consts::EXE_SUFFIX
+    ));
     let result = (|| {
         unpack(&input, &temp)?;
         #[cfg(unix)]
@@ -140,7 +167,9 @@ fn install(dir: &Path, id: &str, exe: &Path) -> Result<Config, String> {
         }
         verify(&temp, exe)?;
         let secret = credentials(dir, id)?;
-        let mut child = Command::new(&temp)
+        let mut command = Command::new(&temp);
+        crate::platform::hidden(&mut command);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -414,7 +443,9 @@ impl Node {
         if paths.is_none() || policy != cfg || self.closing.load(Ordering::Acquire) {
             return Ok(());
         }
-        let mut child = tokio::process::Command::new(file(&self.station.dir))
+        let mut program = Command::new(file(&self.station.dir));
+        crate::platform::hidden(&mut program);
+        let mut child = tokio::process::Command::from(program)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

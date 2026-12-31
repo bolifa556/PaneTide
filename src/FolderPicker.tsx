@@ -8,10 +8,12 @@ import {
 import { environmentName, agentTitle, type AgentKind } from './agents'
 import { Box, Monitor, Server, SquareTerminal } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Dialog } from 'radix-ui'
+import { Dialog, DropdownMenu as Menu } from 'radix-ui'
 import {
   ArrowUp,
   Check,
+  ChevronDown,
+  HardDrive,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -26,11 +28,10 @@ import {
   X,
 } from 'lucide-react'
 import type { Model } from './useWorkspace'
+import { childPath as join, parentPath as parent, partsOf, driveRoot, inside } from './devicePath'
 import './folders.css'
 
 type ProgramMatch = { path: string; native?: boolean }
-const join = (root: string, name: string) => (root === '/' ? '' : root) + '/' + name
-const parent = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/'
 // A runtime change is a new directory session. Transient reads, history and
 // selections never cross environment boundaries, even at identical paths.
 export function RuntimePicker({
@@ -144,16 +145,17 @@ export function FolderPicker({
     page?.files?.includes(name) || (purpose === 'program' && name.endsWith('.app'))
   const program = purpose === 'program'
   const installation = purpose === 'install' || purpose === 'environment'
+  const path = page?.path ?? initial
+  const top = driveRoot(path)
   const home =
     boundary ??
     (program || installation
-      ? '/'
+      ? top
       : device
         ? device === m.localDevice.id
-          ? '/'
+          ? top
           : (page?.home ?? '~')
         : m.c.hostHome)
-  const path = page?.path ?? initial
   const atHome = path === home
   const up = () => {
     if (!atHome) void load({ path: parent(path) })
@@ -176,11 +178,9 @@ export function FolderPicker({
     setError('')
     if (request.create) setCreating(true)
     try {
-      if (boundary && request.path !== boundary && !request.path.startsWith(boundary + '/'))
-        throw Error('请选择项目内的文件夹')
+      if (boundary && !inside(boundary, request.path)) throw Error('请选择项目内的文件夹')
       const next = await session.read(query, refresh)
-      if (boundary && next.path !== boundary && !next.path.startsWith(boundary + '/'))
-        throw Error('请选择项目内的文件夹')
+      if (boundary && !inside(boundary, next.path)) throw Error('请选择项目内的文件夹')
       if (seq.current !== serial) return
       setPage((old) =>
         append && old?.path === next.path
@@ -338,7 +338,7 @@ export function FolderPicker({
       else await choose(match)
     })
   }
-  const crumbs = path.slice(home.length).split('/').filter(Boolean)
+  const crumbs = partsOf(path).slice(partsOf(home).length)
   return (
     <Dialog.Root
       open
@@ -458,7 +458,7 @@ export function FolderPicker({
                   >
                     <SquareTerminal size={19} />
                     <span>
-                      <b>{p.match(/([^/]+)\.app\//)?.[1] ?? find?.label ?? p.split('/').at(-1)}</b>
+                      <b>{p.match(/([^/]+)\.app\//)?.[1] ?? find?.label ?? partsOf(p).at(-1)}</b>
                       <small>{p}</small>
                     </span>
                     {runtime && <em>{native ? '服务器' : runtime.label}</em>}
@@ -574,14 +574,47 @@ export function FolderPicker({
                     if (node) node.scrollLeft = node.scrollWidth
                   }}
                 >
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void load({ path: home })
-                    }}
-                  >
-                    {home === '/' ? '/' : '~'}
-                  </button>
+                  {!boundary && home === top && (page?.drives?.length ?? 0) > 1 ? (
+                    <Menu.Root modal={false}>
+                      <Menu.Trigger
+                        aria-label="切换磁盘"
+                        className="drive-choice"
+                        disabled={locked}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {top}
+                        <ChevronDown />
+                      </Menu.Trigger>
+                      <Menu.Portal>
+                        <Menu.Content
+                          className="menu drive-options"
+                          align="start"
+                          sideOffset={5}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
+                          {page!.drives!.map((drive) => (
+                            <Menu.Item key={drive} onSelect={() => void load({ path: drive })}>
+                              <HardDrive />
+                              {drive}
+                              {drive.slice(0, 2).toLowerCase() === top.slice(0, 2).toLowerCase() && (
+                                <Check className="end" />
+                              )}
+                            </Menu.Item>
+                          ))}
+                        </Menu.Content>
+                      </Menu.Portal>
+                    </Menu.Root>
+                  ) : (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void load({ path: home })
+                      }}
+                    >
+                      {home === top ? top : '~'}
+                    </button>
+                  )}
                   {crumbs.map((name, i) => (
                     <span key={i}>
                       <ChevronRight />
@@ -589,7 +622,7 @@ export function FolderPicker({
                         onClick={(e) => {
                           e.stopPropagation()
                           void load({
-                            path: (home === '/' ? '' : home) + '/' + crumbs.slice(0, i + 1).join('/'),
+                            path: join(home, ...crumbs.slice(0, i + 1)),
                           })
                         }}
                       >

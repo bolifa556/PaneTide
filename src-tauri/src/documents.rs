@@ -1,4 +1,4 @@
-//! macOS file associations. Opening an executable link always requires an editor.
+//! Native file associations. Opening an executable link always requires an editor.
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -6,6 +6,10 @@ fn document(path: &str, cwd: Option<&Path>, reveal: bool) -> Result<PathBuf, Str
     if path.is_empty()
         || path.len() > 8192
         || path.starts_with("//")
+        || cfg!(windows)
+            && (path.starts_with('\\')
+                || path.starts_with('/')
+                || path.contains(':') && !crate::platform::absolute(path))
         || path.chars().any(char::is_control)
     {
         return Err("文件路径无效".into());
@@ -90,7 +94,7 @@ fn document(path: &str, cwd: Option<&Path>, reveal: bool) -> Result<PathBuf, Str
     #[cfg(not(unix))]
     let executable = false;
     if !reveal && meta.is_file() && (!safe || executable) {
-        return Err("请在 Finder 中查看此类文件".into());
+        return Err("请在文件管理器中查看此类文件".into());
     }
     Ok(real)
 }
@@ -129,6 +133,7 @@ const EDITORS: [(&str, &str, &str); 3] = [
 ];
 fn editor_path(name: &str) -> Option<(PathBuf, &'static str)> {
     let (_, app, cli) = EDITORS.iter().find(|x| x.0 == name)?;
+    #[cfg(target_os = "macos")]
     let found = [
         PathBuf::from("/Applications"),
         dirs::home_dir()?.join("Applications"),
@@ -136,6 +141,31 @@ fn editor_path(name: &str) -> Option<(PathBuf, &'static str)> {
     .into_iter()
     .map(|d| d.join(format!("{app}.app")))
     .find(|p| p.is_dir())?;
+    #[cfg(target_os = "linux")]
+    let found = {
+        let _ = app;
+        ["/usr/bin", "/usr/local/bin", "/snap/bin"]
+            .iter()
+            .map(|p| PathBuf::from(p).join(cli))
+            .find(|p| p.is_file())?
+    };
+    #[cfg(windows)]
+    let found = {
+        let (dir, exe) = match *app {
+            "Visual Studio Code" => ("Microsoft VS Code", "Code.exe"),
+            "Cursor" => ("cursor", "Cursor.exe"),
+            "Zed" => ("Zed", "Zed.exe"),
+            _ => return None,
+        };
+        [
+            dirs::data_local_dir().map(|p| p.join("Programs")),
+            std::env::var_os("ProgramFiles").map(PathBuf::from),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|p| p.join(dir).join(exe))
+        .find(|p| p.is_file())?
+    };
     Some((found, cli))
 }
 #[tauri::command]
@@ -152,48 +182,49 @@ pub(crate) fn open_local(
     line: Option<u32>,
     column: Option<u32>,
 ) -> Result<(), String> {
-    let path_str = path.to_str().ok_or("路径不可用")?;
+    let input = crate::platform::display(path);
+    let path_str = input.as_str();
     let target = document(path_str, None, true)?;
+    let ext = target
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let source = matches!(
+        ext.as_str(),
+        "py" | "pyi"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "js"
+            | "ts"
+            | "tsx"
+            | "jsx"
+            | "mjs"
+            | "cjs"
+            | "rs"
+            | "go"
+            | "java"
+            | "cpp"
+            | "h"
+            | "c"
+            | "swift"
+            | "css"
+            | "html"
+            | "xml"
+            | "toml"
+            | "yaml"
+            | "json"
+            | "ipynb"
+            | "sql"
+            | "rb"
+            | "php"
+            | "lua"
+    );
     #[cfg(target_os = "macos")]
     {
         use std::process::{Command, Stdio};
         let mut cmd = Command::new("/usr/bin/open");
-        let ext = target
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let source = matches!(
-            ext.as_str(),
-            "py" | "pyi"
-                | "sh"
-                | "bash"
-                | "zsh"
-                | "js"
-                | "ts"
-                | "tsx"
-                | "jsx"
-                | "mjs"
-                | "cjs"
-                | "rs"
-                | "go"
-                | "java"
-                | "cpp"
-                | "h"
-                | "c"
-                | "swift"
-                | "css"
-                | "html"
-                | "xml"
-                | "toml"
-                | "yaml"
-                | "json"
-                | "ipynb"
-                | "sql"
-                | "rb"
-                | "php"
-                | "lua"
-        );
         let mut arg = target.clone();
         match action {
             "reveal" => {
@@ -259,8 +290,134 @@ pub(crate) fn open_local(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (target, action, editor, line, column);
-        Err("请复制路径后打开".into())
+        use std::process::{Command, Stdio};
+        let dir = if target.is_dir() {
+            target.as_path()
+        } else {
+            target.parent().ok_or("找不到目录")?
+        };
+        let arg = crate::platform::display(&target);
+        let mut cmd = match action {
+            "editor" if target.is_file() => {
+                let (path, cli) =
+                    editor_path(editor.unwrap_or("VS Code")).ok_or("本机未安装对应编辑器")?;
+                let mut cmd = Command::new(path);
+                if let Some(row) = line {
+                    if cli != "zed" {
+                        cmd.arg("--goto");
+                    }
+                    cmd.arg(format!("{arg}:{row}:{}", column.unwrap_or(1)));
+                } else {
+                    cmd.arg(&arg);
+                }
+                cmd
+            }
+            "terminal" => {
+                #[cfg(windows)]
+                let mut cmd = Command::new(crate::platform::system(
+                    "WindowsPowerShell/v1.0/powershell.exe",
+                ));
+                #[cfg(target_os = "linux")]
+                let mut cmd = Command::new(
+                    [
+                        "/usr/bin/x-terminal-emulator",
+                        "/usr/bin/gnome-terminal",
+                        "/usr/bin/ptyxis",
+                    ]
+                    .into_iter()
+                    .find(|p| Path::new(p).is_file())
+                    .ok_or("没有可用的终端")?,
+                );
+                cmd.current_dir(dir);
+                cmd
+            }
+            "reveal" => {
+                #[cfg(windows)]
+                {
+                    let mut cmd = Command::new(crate::platform::windows_dir().join("explorer.exe"));
+                    cmd.arg("/select,").arg(&arg);
+                    cmd
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    if Path::new("/usr/bin/nautilus").exists() {
+                        let mut cmd = Command::new("/usr/bin/nautilus");
+                        cmd.arg("--select").arg(&target);
+                        cmd
+                    } else {
+                        let mut cmd = Command::new("/usr/bin/gio");
+                        cmd.arg("open").arg(dir);
+                        cmd
+                    }
+                }
+            }
+            "open" | "preview" if source && target.is_file() => {
+                #[cfg(windows)]
+                let mut cmd = Command::new(crate::platform::system("notepad.exe"));
+                #[cfg(target_os = "linux")]
+                let mut cmd = Command::new(
+                    [
+                        "/usr/bin/gnome-text-editor",
+                        "/usr/bin/gedit",
+                        "/usr/bin/kate",
+                        "/usr/bin/mousepad",
+                    ]
+                    .into_iter()
+                    .find(|p| Path::new(p).is_file())
+                    .ok_or("请使用打开方式选择编辑器")?,
+                );
+                cmd.arg(&arg);
+                cmd
+            }
+            "open" | "preview" => {
+                document(path_str, None, false)?;
+                #[cfg(windows)]
+                {
+                    use std::os::windows::ffi::OsStrExt;
+                    use windows_sys::Win32::UI::{
+                        Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL,
+                    };
+                    let file: Vec<_> = std::ffi::OsStr::new(&arg)
+                        .encode_wide()
+                        .chain([0])
+                        .collect();
+                    let null = std::ptr::null();
+                    // SAFETY: only the verified absolute document path is passed, without parameters.
+                    let result = unsafe {
+                        ShellExecuteW(
+                            std::ptr::null_mut(),
+                            null,
+                            file.as_ptr(),
+                            null,
+                            null,
+                            SW_SHOWNORMAL,
+                        )
+                    };
+                    return if result as isize > 32 {
+                        Ok(())
+                    } else {
+                        Err("未找到此文件的默认应用".into())
+                    };
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    let mut cmd = Command::new("/usr/bin/gio");
+                    cmd.arg("open").arg(&target);
+                    cmd
+                }
+            }
+            _ => return Err("此操作不可用".into()),
+        };
+        let mut child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("无法打开文件 · {e}"))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
     }
 }
 #[cfg(test)]

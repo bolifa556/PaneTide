@@ -980,7 +980,9 @@ impl Node {
         let path = reply.text;
         if part.offset + part.data.len() == part.length {
             crate::ssh::check_path(&path)?;
-            if !path.starts_with('/') || !path.ends_with(&format!("/{}", part.name)) {
+            if !crate::platform::absolute(&path)
+                || path.rsplit(['/', '\\']).next() != Some(&part.name)
+            {
                 return Err("目标设备未确认附件".into());
             }
         } else if !path.is_empty() {
@@ -1041,7 +1043,6 @@ impl Node {
                     let server = node.server(&remote.peer, &h.program)?;
                     return crate::runtime::write_attachment(&server, h.chat, channel, part);
                 }
-                #[cfg(unix)]
                 if node.station.config().share_agents {
                     let root = h.pool.local_uploads(h.chat, channel).ok_or("对话已关闭")?;
                     return crate::upload::local_part(

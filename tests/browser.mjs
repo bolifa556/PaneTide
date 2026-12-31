@@ -1,4 +1,4 @@
-// Explicit macOS integration fixture. The production manifest never has a
+// Disposable integration fixture. The production manifest never has a
 // pre-granted site. Only the temporary copy receives the local HTTP test grant.
 import { chromium } from 'playwright'
 import { createServer as http } from 'node:http'
@@ -10,8 +10,9 @@ import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const native = process.env.PANETIDE_QA_BROWSER_EXE
-if (!native || process.platform !== 'darwin')
-  throw Error('Set PANETIDE_QA_BROWSER_EXE to the ui-tests build on macOS')
+const linux = process.platform === 'linux'
+if (!native || (!linux && process.platform !== 'darwin'))
+  throw Error('Set PANETIDE_QA_BROWSER_EXE to the desktop test build')
 await access(native)
 const source = resolve('src-tauri/browser')
 const extension = 'chrome-extension://chiijkgnjacmdncdokgadpepkkpelcmj/'
@@ -25,7 +26,7 @@ web.listen(0, '127.0.0.1')
 await once(web, 'listening')
 const url = 'http://127.0.0.1:' + web.address().port + '/'
 async function test(channel) {
-  const base = await mkdtemp('/private/tmp/panetide-browser-')
+  const base = await mkdtemp(linux ? '/tmp/panetide-browser-' : '/private/tmp/panetide-browser-')
   const app = unix()
   let context, peer, product
   const requests = new Map()
@@ -86,6 +87,9 @@ async function test(channel) {
     await writeFile(join(ext, 'manifest.json'), JSON.stringify(manifest))
     for (const path of [
       profile,
+      ...(linux
+        ? ['google-chrome', 'google-chrome-for-testing', 'chromium'].map((v) => join(base, '.config', v))
+        : []),
       join(prefix, 'Microsoft Edge'),
       join(prefix, 'Google/Chrome'),
       join(prefix, 'Chromium'),
@@ -104,12 +108,20 @@ async function test(channel) {
         }),
       )
     }
-    app.listen(join(base, 'browser.sock'))
+    const local = linux ? join(base, '.panetide/desktop') : base
+    if (linux) await mkdir(local, { recursive: true, mode: 0o700 })
+    app.listen(join(local, 'browser.sock'))
     await once(app, 'listening')
     context = await chromium.launchPersistentContext(profile, {
       channel,
+      executablePath: linux ? process.env.PANETIDE_QA_CHROME : undefined,
       headless: true,
-      env: { ...process.env, HOME: base, PANETIDE_QA_BROWSER: base },
+      env: {
+        ...process.env,
+        HOME: base,
+        PANETIDE_QA_BROWSER: base,
+        ...(linux ? { XDG_CONFIG_HOME: join(base, '.config') } : {}),
+      },
       args: [
         '--enable-unsafe-extension-debugging',
         '--disable-background-networking',
@@ -371,7 +383,7 @@ async function test(channel) {
   }
 }
 try {
-  for (const channel of ['msedge', 'chromium']) await test(channel)
+  for (const channel of linux ? ['chromium'] : ['msedge', 'chromium']) await test(channel)
 } finally {
   web.close()
 }

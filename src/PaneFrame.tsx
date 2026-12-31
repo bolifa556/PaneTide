@@ -84,7 +84,7 @@ export function PaneFrame({
             <button
               className="icon small close-pane"
               aria-label="移出面板"
-              title={m.keys.mac ? '移出工作区  ⌘W' : '移出工作区'}
+              title={'移出工作区  ' + m.keys.label('W')}
               disabled={m.launches.includes(id)}
               onClick={() => m.hide(id)}
             >

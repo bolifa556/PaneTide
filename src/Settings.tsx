@@ -74,13 +74,14 @@ function BackgroundSlider({ m, field }: { m: Model; field: 'opacity' | 'blur' | 
   }
   useLayoutEffect(() => {
     if (input.current) input.current.value = String(original)
+    if (output.current) output.current.value = original + unit
     return () => {
       if (dragging.current) {
         clear()
         preview(original)
       }
     }
-  }, [original, field])
+  }, [original, field, unit])
   function finish(cancel: boolean) {
     if (!input.current || !dragging.current) return
     clear()
@@ -130,10 +131,7 @@ function BackgroundSlider({ m, field }: { m: Model; field: 'opacity' | 'blur' | 
             }
           }}
         />
-        <output ref={output}>
-          {original}
-          {unit}
-        </output>
+        <output ref={output} />
       </div>
     </div>
   )
@@ -145,7 +143,7 @@ function Appearance({ m }: { m: Model }) {
   const wallpaper = l.scene < 3 || l.scene === 4
   const lastWall = useRef(l.scene === 4 || l.scene < 3 ? l.scene : Math.min(l.theme, 2))
   if (wallpaper) lastWall.current = l.scene
-  const modes = m.keys.mac ? ['纯色', '壁纸', '毛玻璃'] : ['纯色', '壁纸']
+  const modes = ['纯色', '壁纸', '毛玻璃']
   const range = (
     key: 'line' | 'size',
     label: string,
@@ -324,7 +322,13 @@ function Appearance({ m }: { m: Model }) {
           {wallpaper ? (
             <BackgroundSlider field="blur" m={m} />
           ) : (
-            <span className="glass-hint">背景模糊由 macOS 控制</span>
+            <span className="glass-hint">
+              {m.keys.mac
+                ? '背景模糊由 macOS 控制'
+                : m.servers.machine.device.platform === 'linux'
+                  ? '使用主题色模拟磨砂背景'
+                  : '背景模糊由 Windows 控制'}
+            </span>
           )}
         </div>
       )}
@@ -342,7 +346,7 @@ function Appearance({ m }: { m: Model }) {
         {range('line', '行距', 1, 1.65, 0.01, '')}
         {toggle('compact', '紧凑侧栏')}
         {toggle('motion', '界面动效')}
-        {m.keys.mac && <BackgroundSlider field="windowOpacity" m={m} />}
+        <BackgroundSlider field="windowOpacity" m={m} />
       </div>
     </>
   )
@@ -570,7 +574,13 @@ export function Settings({ m, b }: { m: Model; b: Bridge }) {
                               m.servers.saved.find((s) => s.id === m.scope)?.nativePicker ?? onHost(m.c),
                           }
                     }
-                    home={station ? '/Applications' : m.c.runtimeHome || '~'}
+                    home={
+                      station
+                        ? station.platform === 'macos'
+                          ? '/Applications'
+                          : '~'
+                        : m.c.runtimeHome || '~'
+                    }
                     save={finish}
                   />
                 )}

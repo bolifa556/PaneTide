@@ -642,10 +642,7 @@ impl Node {
                 let msg: Message = serde_json::from_slice(&body).map_err(|_| "无效的设备操作")?;
                 match msg {
                     Message::Tool { id, call } => self.incoming(&link, id, call)?,
-                    #[cfg(unix)]
                     Message::Jump { id, target } => self.accept_jump(&link, id, target),
-                    #[cfg(not(unix))]
-                    Message::Jump { id, .. } => link.send(&Message::CloseTerminal(id))?,
                     Message::OpenTerminal(id) => self.accept_terminal(&link, id),
                     Message::CloseTerminal(id) => self.tunnels.close(&link, id),
                     Message::TerminalCredit(id) => self.tunnels.credit(&link, id),

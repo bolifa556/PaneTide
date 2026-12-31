@@ -5,7 +5,6 @@ fields. No tool calls, workspace access, commands, or transcripts are accepted.
 """
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -108,7 +107,7 @@ def query_menu(exe, kind, folder):
                 "initialize",
                 protocolVersion=1,
                 clientCapabilities={"session": {"configOptions": {"boolean": {}}}},
-                clientInfo={"name": "panetide", "version": "0.36.0"},
+                clientInfo={"name": "panetide", "version": "0.37.0"},
             )
             caps = init.get("agentCapabilities") or {}
             supported = caps.get("sessionCapabilities") or {}
@@ -167,7 +166,12 @@ def query_menu(exe, kind, folder):
                 proc.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    if os.name == "nt":
+                        from pt_windows import stop
+
+                        stop(proc)
+                    else:
+                        os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
 
 
@@ -177,8 +181,11 @@ def menu_snapshot(exe, kind, root):
         part.mkdir(mode=0o700, parents=True, exist_ok=True)
         if (
             part.is_symlink()
-            or part.stat().st_uid != os.getuid()
-            or part.stat().st_mode & 0o022
+            or (
+                os.name != "nt"
+                and (part.stat().st_uid != os.getuid() or part.stat().st_mode & 0o022)
+            )
+            or (os.name == "nt" and part.is_junction())
         ):
             raise PermissionError
     # Distinct gateway symlinks may dispatch to different providers.
@@ -200,16 +207,7 @@ def menu_snapshot(exe, kind, root):
         if file.is_file():
             s = file.stat()
             stamp.append([s.st_ino, s.st_size, s.st_mtime_ns])
-    fd = os.open(path, os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    try:
-        info = os.fstat(fd)
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.getuid()
-            or info.st_nlink != 1
-        ):
-            raise ValueError
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with menu_lock(path):
         if not path.is_symlink() and 0 < path.stat().st_size < 262144:
             with contextlib.suppress(ValueError, KeyError, TypeError):
                 saved = json.loads(path.read_bytes())
@@ -231,6 +229,31 @@ def menu_snapshot(exe, kind, root):
         finally:
             Path(f.name).unlink(missing_ok=True)
         return menu
+
+
+@contextlib.contextmanager
+def menu_lock(path):
+    if os.name == "nt":
+        from pt_windows import locked, check_private
+
+        with locked(path):
+            check_private(path)
+            path.touch(exist_ok=True)
+            yield
+        return
+    import fcntl
+
+    fd = os.open(path, os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_nlink != 1
+        ):
+            raise ValueError
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
     finally:
         os.close(fd)
 

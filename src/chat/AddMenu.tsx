@@ -79,7 +79,12 @@ function Folders({
       purpose="reference"
       session={session}
       choose={async (name) => {
-        select({ kind: 'folder', name, label: name.split('/').at(-1) || name, workspace: w.workspace })
+        select({
+          kind: 'folder',
+          name,
+          label: name.split(/[\\/]/).at(-1) || name,
+          workspace: w.workspace,
+        })
         close()
       }}
       close={close}
@@ -342,7 +347,7 @@ export function AddMenu({
                     >
                       <Paperclip />
                       <span>{fileLabel}</span>
-                      <kbd>⌘U</kbd>
+                      <kbd>{model.keys.mac ? '⌘U' : 'Ctrl+U'}</kbd>
                     </button>
                     <button
                       onClick={() => {
@@ -373,7 +378,7 @@ export function AddMenu({
                   >
                     <Paperclip />
                     <span>{workspace ? '文件和文件夹' : fileLabel}</span>
-                    <kbd>⌘U</kbd>
+                    <kbd>{model.keys.mac ? '⌘U' : 'Ctrl+U'}</kbd>
                   </button>
                 )}
                 {goal && (

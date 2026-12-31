@@ -88,11 +88,10 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
     setCycles((c) => ({ ...c, [id]: (c[id] || 0) + 1 }))
   }
   useLayoutEffect(() => {
-    if (!m.keys.mac || m.view || m.home || m.popup) return
+    if (m.view || m.home || m.popup) return
     const handle = (e: KeyboardEvent) => {
       if (
-        !e.metaKey ||
-        e.ctrlKey ||
+        (m.keys.mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) ||
         e.isComposing ||
         e.defaultPrevented ||
         document.querySelector('[role=dialog],.image-viewer')

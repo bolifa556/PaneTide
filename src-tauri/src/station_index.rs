@@ -235,12 +235,12 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
                     .ok_or("缺少原生记录，请仅从 PaneTide 移除")?;
                 let cwd = st.directory();
                 let args = json!({"agent":p.kind,"thread":thread,"id":chat,"executable":exe.path,"cwd":cwd});
-                let mut cmd = std::process::Command::new("python3");
-                cmd.args(["-I", "-c", agent_script!("acp.py"), "panetide-erase"])
-                    .env(
-                        "PATH",
-                        crate::station::tool_path(&st.dir, Some(std::path::Path::new(&exe.path))),
-                    );
+                let mut cmd = crate::platform::python_command();
+                crate::platform::script(&mut cmd, agent_script!("acp.py"));
+                cmd.arg("panetide-erase").env(
+                    "PATH",
+                    crate::station::tool_path(&st.dir, Some(std::path::Path::new(&exe.path))),
+                );
                 let answer = crate::ssh::execute(
                     cmd,
                     move |mut pipe| {
@@ -448,22 +448,9 @@ pub fn transport(
         let mut launcher = std::process::Command::new(if node.is_file() {
             node
         } else {
-            PathBuf::from("node")
+            crate::platform::node()
         });
-        // Embedded, version-matched JS. It opens only an owner-only Unix socket.
-        use base64::{engine::general_purpose::STANDARD, Engine};
-        static SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-            format!(
-                "eval(require('node:zlib').gunzipSync(Buffer.from('{}','base64')).toString())",
-                STANDARD.encode(include_bytes!(concat!(env!("OUT_DIR"), "/session.cjs.gz")))
-            )
-        });
-        launcher.args([
-            "--input-type=commonjs",
-            "-e",
-            SCRIPT.as_str(),
-            "panetide-station",
-        ]);
+        crate::platform::hidden(&mut launcher);
         launcher
     } else {
         let remote = workspace
@@ -481,14 +468,7 @@ pub fn transport(
             prompt.push_str(crate::native::BOUND_WORKSPACE);
         }
         options["context"] = json!(prompt);
-        let mut launcher = std::process::Command::new("python3");
-        launcher.args([
-            "-I",
-            "-c",
-            agent_script!("acp_workspace.py", "acp_pool.py", "acp.py"),
-            "panetide-station",
-        ]);
-        launcher
+        crate::platform::python_command()
     };
     launcher
         .current_dir(cwd)
@@ -498,6 +478,16 @@ pub fn transport(
                 .filter(|(k, _)| !k.starts_with("NODE_")),
         )
         .env("PANETIDE_BOOT", options.to_string());
+    if codex {
+        crate::platform::session(&mut launcher);
+    } else {
+        #[cfg(windows)]
+        let code = agent_script!("acp_workspace.py", "acp.py");
+        #[cfg(unix)]
+        let code = agent_script!("acp_workspace.py", "acp_pool.py", "acp.py");
+        crate::platform::script(&mut launcher, code);
+        launcher.arg("panetide-station");
+    }
     let capture = Capture {
         protocol: Some(writer),
         link: None,

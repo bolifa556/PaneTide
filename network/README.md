@@ -4,7 +4,7 @@
 
 ## 使用
 
-在两台 Mac 上分别打开「插件管理 → 网络增强 → 安装」。正式安装包随附同一证书签名的网络组件，点击安装时才启用。重新在「设备管理」中关联设备。普通局域网、已有 SSH 中转和 WebRTC 直连都无需此组件。
+在两台个人设备上分别打开「插件管理 → 网络增强 → 安装」。各平台的正式压缩包已随附对应的组件。macOS 校验同一签名身份，Windows 和 Ubuntu 校验发行清单签名及组件摘要。点击安装时才启用。重新在「设备管理」中关联设备。普通局域网、已有 SSH 中转和 WebRTC 直连都无需此组件。
 
 中继服务默认关闭。双方启用免费公共中继后可使用 n0 服务，也可以填写自建 HTTPS iroh 中继地址。切换策略会断开原组件的连接。禁止公共发现服务时，选择「设备管理 → 网络使用范围 → 仅局域网和自有服务器」。局域网和 SSH 仍然可用。
 
@@ -19,4 +19,4 @@
 
 ## 从源码构建
 
-需要 Rust 1.92 或更新版本。进入 `network` 目录后运行 `cargo test --locked` 和 `cargo build --release --locked`。开发者可在自己的构建机上运行 `bash scripts/build-network.sh` 完成独立打包。脚本要求已有自己的固定签名身份，密钥不在源码包中。签名主体必须与接收此组件的桌面版相同。构建产物旁的 `.source.zip` 包含对应源代码、锁文件、许可证与第三方声明。
+需要 Rust 1.92 或更新版本。进入 `network` 目录后运行 `cargo test --locked` 和 `cargo build --release --locked`。在仓库根目录中，macOS 的独立打包使用 `bash scripts/build-network.sh`，要求已有对应的本机签名身份。在 Ubuntu x64 上可以运行 `bash scripts/build-portable.sh Linux-x64 output/linux --network-only`，交叉编译 Windows 时将目标和目录换成 `Windows-x64 output/windows`，并准备对应 Rust 目标和 MinGW。每个发行渠道应使用自己的签名身份。发行页的 `.source.zip` 包含对应源代码、锁文件、许可证与第三方声明。

@@ -4,21 +4,14 @@
 use super::*;
 use crate::network::Node;
 use portable_pty::CommandBuilder;
-#[cfg(unix)]
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::{
-        fs::{DirBuilderExt, OpenOptionsExt},
-        net::{UnixListener, UnixStream},
-    },
 };
 
 pub(crate) struct Lease {
     pub monitor: Option<Arc<Mutex<crate::native::Monitor>>>,
-    #[cfg(unix)]
     pub(crate) dir: PathBuf,
-    #[cfg(unix)]
     _wake: crate::readiness::Wake,
     ended: Arc<AtomicBool>,
     jobs: Arc<Mutex<Vec<std::sync::Weak<AtomicBool>>>>,
@@ -46,9 +39,8 @@ impl Drop for Lease {
         if let Some(n) = self.node.upgrade() {
             n.revoke_tunnels(Some(self.owner))
         }
-        #[cfg(unix)]
         {
-            for name in ["link", "panetide", "pt"] {
+            for name in ["link", "panetide", "pt", "pt.cmd", "panetide.cmd"] {
                 let _ = fs::remove_file(self.dir.join(name));
             }
             let _ = fs::remove_dir_all(self.dir.join("attachments"));
@@ -57,7 +49,6 @@ impl Drop for Lease {
     }
 }
 #[derive(Clone)]
-#[cfg(unix)]
 struct Session {
     workspace: Option<Workspace>,
     node: std::sync::Weak<Node>,
@@ -67,7 +58,6 @@ struct Session {
     ended: Arc<AtomicBool>,
     jobs: Arc<Mutex<Vec<std::sync::Weak<AtomicBool>>>>,
 }
-#[cfg(unix)]
 impl Session {
     fn node(&self) -> Result<Arc<Node>, String> {
         let n = self.node.upgrade().ok_or("会话已结束")?;
@@ -193,7 +183,7 @@ impl Session {
             None,
         )
     }
-    fn handle(&self, mut socket: UnixStream) -> std::io::Result<()> {
+    fn handle(&self, mut socket: crate::ipc::Stream) -> std::io::Result<()> {
         socket.set_nonblocking(false)?;
         socket.set_read_timeout(Some(Duration::from_secs(4)))?;
         socket.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -245,7 +235,7 @@ impl Session {
                     socket.set_nonblocking(true)?;
                     let ended = self.ended.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Ok(s) = tokio::net::UnixStream::from_std(socket) {
+                        if let Ok(s) = crate::ipc::AsyncStream::from_std(socket) {
                             tokio::select! {_=crate::endpoint::serve(s,action)=>(),_=async{while !ended.load(Ordering::Acquire){tokio::time::sleep(Duration::from_millis(250)).await}}=>()}
                         }
                     });
@@ -358,7 +348,6 @@ pub(super) fn directory(
     }
     rows.join("\n")
 }
-#[cfg(unix)]
 pub(crate) fn expose(
     node: &Arc<Node>,
     cmd: &mut CommandBuilder,
@@ -366,11 +355,7 @@ pub(crate) fn expose(
     source: Option<String>,
 ) -> Result<Lease, String> {
     let owner = Uuid::new_v4();
-    let dir = PathBuf::from("/tmp").join(format!("panetide-agent-{}", Uuid::new_v4().simple()));
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|e| e.to_string())?;
+    let dir = crate::ipc::private_dir("agent-").map_err(|e| e.to_string())?;
     let (wake, wait) = crate::readiness::pair().map_err(|e| {
         let _ = fs::remove_dir(&dir);
         e.to_string()
@@ -385,15 +370,28 @@ pub(crate) fn expose(
         jobs: Default::default(),
     };
     let entry = dir.join("panetide");
-    fs::OpenOptions::new()
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o700);
+    }
+    options
         .create_new(true)
         .write(true)
-        .mode(0o700)
         .open(&entry)
         .and_then(|mut file| file.write_all(include_bytes!("../panetide_cli.py")))
         .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
     std::os::unix::fs::symlink("panetide", dir.join("pt")).map_err(|e| e.to_string())?;
-    let listener = UnixListener::bind(dir.join("link")).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        cmd.env("PANETIDE_PYTHON", crate::platform::python());
+        for name in ["pt.cmd", "panetide.cmd"] {
+            fs::write(dir.join(name), b"@echo off\r\nsetlocal\r\nset \"PANETIDE_ENTRY=%~n0\"\r\n\"%PANETIDE_PYTHON%\" -I -X utf8 \"%~dp0panetide\" %*\r\n").map_err(|e|e.to_string())?;
+        }
+    }
+    let listener = crate::ipc::Listener::bind(dir.join("link")).map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let old = cmd.get_env("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(old)))
@@ -430,19 +428,4 @@ pub(crate) fn expose(
         }
     });
     Ok(guard)
-}
-#[cfg(not(unix))]
-pub(crate) fn expose(
-    node: &Arc<Node>,
-    _: &mut CommandBuilder,
-    _: Uuid,
-    _: Option<String>,
-) -> Result<Lease, String> {
-    Ok(Lease {
-        monitor: None,
-        node: Arc::downgrade(node),
-        owner: Uuid::new_v4(),
-        ended: Default::default(),
-        jobs: Default::default(),
-    })
 }

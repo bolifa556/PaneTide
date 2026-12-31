@@ -53,7 +53,12 @@ class AcpWorkspace:
         relative = path.relative_to(self.root)
         current = self.root
         for part in relative.parts:
-            if part in {
+            key = part.casefold() if os.name == "nt" else part
+            if os.name == "nt" and (
+                ":" in part or part.endswith((" ", ".")) or os.path.isreserved(part)
+            ):
+                raise ValueError("此路径不可用")
+            if key in {
                 "..",
                 ".ssh",
                 ".gnupg",
@@ -65,10 +70,10 @@ class AcpWorkspace:
                 ".netrc",
                 ".env",
                 "auth.json",
-            } or part.startswith(".env."):
+            } or key.startswith(".env."):
                 raise ValueError("此路径不可用")
             current = current / part
-            if current.is_symlink():
+            if current.is_symlink() or (os.name == "nt" and current.is_junction()):
                 raise ValueError("请使用工作区内的真实路径")
         if directory and not current.is_dir():
             raise ValueError("找不到工作目录")
@@ -79,6 +84,12 @@ class AcpWorkspace:
     @contextlib.contextmanager
     def parent(self, path):
         # Walk by descriptor so swapping a directory after approval cannot redirect a write.
+        if os.name == "nt":
+            from pt_windows import workspace
+
+            with workspace(self.root, path) as folder:
+                yield folder
+            return
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         fd = os.open(self.root, flags)
         try:
@@ -92,7 +103,15 @@ class AcpWorkspace:
 
     def read(self, fd, name, missing=False):
         try:
-            item = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            if os.name == "nt":
+                from pt_windows import check_private
+
+                check_private(fd / name)
+                item = os.open(fd / name, os.O_RDONLY | os.O_BINARY)
+            else:
+                item = os.open(
+                    name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd
+                )
         except FileNotFoundError:
             if missing:
                 return "", None
@@ -119,6 +138,10 @@ class AcpWorkspace:
 
     def replace(self, path, expected, body):
         with self.parent(path) as folder:
+            if os.name == "nt":
+                from pt_windows import replace_file
+
+                return replace_file(self, folder, path, expected, body)
             tmp = ".pt-acp-" + uuid.uuid4().hex
             fd = os.open(
                 tmp,
@@ -253,7 +276,12 @@ class AcpWorkspace:
         p = t["proc"]
         if p.poll() is None or not p.stdout.closed:
             with contextlib.suppress(ProcessLookupError):
-                os.killpg(p.pid, signal.SIGKILL)
+                if os.name == "nt":
+                    from pt_windows import stop
+
+                    stop(p)
+                else:
+                    os.killpg(p.pid, signal.SIGKILL)
         p.wait(timeout=2)
 
     def clear(self, reply=True):

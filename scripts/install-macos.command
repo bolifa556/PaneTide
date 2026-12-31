@@ -1,5 +1,5 @@
 #!/bin/bash
-# Distributed alongside the signed app. No Python, private keys or admin rights.
+# Embedded in the signed app and used for local installation tests. No Python, private keys or admin rights.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
@@ -22,18 +22,20 @@ case "$mode" in
   install) ;;
   verify-update|apply-update)
     [[ "$token" =~ ^[a-f0-9-]{36}$ && "$requested" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail '更新请求无效。'
-    [[ "$source_dir" == "$HOME/Applications/.panetide-update-$token" && -d "$dest" ]] || fail '请先安装正式版本。'
+    parent="$(dirname "$source_dir")"
+    dest="$parent/PaneTide.app"
+    [[ "$source_dir" == "$parent/.panetide-update-$token" && -d "$dest" && -w "$parent" ]] || fail '请把应用移到可写目录后重试。'
     [[ "$mode" != apply-update || "$pid" =~ ^[1-9][0-9]*$ ]] || fail '无法确认当前进程。'
     ;;
   *) fail '无法识别安装方式。' ;;
 esac
 [[ -d "$source_dir/PaneTide.app" && ! -L "$source_dir/PaneTide.app" ]] || fail '请在解压后的文件夹中运行安装程序。'
 [[ ! -L "$dest" && ! -L "$state" && ! -L "$pin" ]] || fail '安装位置异常，未覆盖。'
-mkdir -p "$HOME/Applications"
+if [[ "$mode" == install ]]; then mkdir -p "$HOME/Applications"; fi
 if [[ -e "$pin" ]]; then
   [[ -f "$pin" && "$(cat "$pin")" == "$expected" ]] || fail '已记录的签名身份不一致，未更新。'
 fi
-work="$(mktemp -d "$HOME/Applications/.panetide.XXXXXXXX")"
+work="$(mktemp -d "$(dirname "$dest")/.panetide.XXXXXXXX")"
 installed=()
 replaced=0
 launch=0
@@ -83,7 +85,9 @@ if [[ -e "$dest" ]]; then
 fi
 if [[ "$mode" != install ]]; then
   [[ "$requested" == "$version" && "$(lipo -archs "$work/PaneTide.app/Contents/MacOS/panetide")" == "$(uname -m)" ]] || fail '下载的程序版本或架构与发布信息不符。'
-  [[ "$state" != "$legacy" && -f "$pin" ]] || fail '请使用安装包中的安装程序完成首次升级。'
+  # First launch from a portable ZIP has no installed pin yet. Both existing
+  # and incoming bundles have passed the same compiled certificate requirement.
+  [[ "$state" != "$legacy" ]] || fail '请先完成旧数据迁移后再更新。'
 fi
 mkdir -p "$HOME/.panetide"
 if [[ "$state" = "$legacy" ]]; then

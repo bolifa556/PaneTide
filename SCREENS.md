@@ -1,8 +1,20 @@
 # PaneTide 工作台
 
-[首页](README.md) · [设备与连接](CONNECTION.md) · [本版验收清单](docs/0.36/CHECKS.md)
+[首页](README.md) · [设备与连接](CONNECTION.md) · [本版验收记录](docs/0.37/CHECKS.md)
 
-以下图片来自 0.36.0 的 WebKit 界面，使用示例项目、模拟 Agent 事件和示例版本数据。图中的账号、额度、网页画面与可用更新仅用于演示。
+## 0.37.0 桌面实测
+
+以下图片来自隔离的 Windows 和 Ubuntu 桌面。测试用户、工作区和模型端点均为临时创建。
+
+| Windows 11 · OpenCode 工作模式 | Ubuntu 26.04 · 个人设置 |
+| --- | --- |
+| [![选择工作模式](docs/0.37/review/windows-11-mode.png)](docs/0.37/review/windows-11-mode.png) | [![个人设置](docs/0.37/review/ubuntu-26-personal.png)](docs/0.37/review/ubuntu-26-personal.png) |
+
+[Windows 10 首次启动](docs/0.37/review/windows-10-start.png) · [Windows 11 单次终端授权](docs/0.37/review/windows-11-approval.png) · [Ubuntu 24.04 设备管理](docs/0.37/review/ubuntu-24-devices.png) · [Ubuntu 26.04 重开草稿](docs/0.37/review/ubuntu-26-reopen.png) · [Wayland 单窗口截图](docs/0.37/review/ubuntu-26-capture.png)
+
+## 工作台与交互示例
+
+下面的图片来自 0.36.0 的 WebKit 界面，使用示例项目、模拟 Agent 事件和示例版本数据。图中的账号、额度、网页画面与可用更新仅用于演示。
 
 ## 在一条对话内分工
 

@@ -14,7 +14,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 extra = root / "docs/licenses"
-network, output = map(Path, sys.argv[1:])
+network, output = map(Path, sys.argv[1:3])
 index = []
 texts = defaultdict(list)
 
@@ -38,9 +38,13 @@ def add(name, location, license_id, directory, fallback=None):
 
 
 platform = (
-    subprocess.check_output(["rustc", "-vV"], text=True)
-    .split("host: ")[1]
-    .splitlines()[0]
+    sys.argv[3]
+    if len(sys.argv) > 3
+    else (
+        subprocess.check_output(["rustc", "-vV"], text=True)
+        .split("host: ")[1]
+        .splitlines()[0]
+    )
 )
 packages = json.loads(
     subprocess.check_output(

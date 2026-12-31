@@ -1,6 +1,6 @@
 //! One foreground OpenSSH master per login. Only this process authenticates.
 //! Channels cannot fall back to a separate TCP connection if the master dies.
-use crate::ssh::{executable, Target};
+use crate::ssh::{executable, login_error, Target};
 use std::{
     fs,
     io::Read,
@@ -11,46 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 use wait_timeout::ChildExt;
-
-fn login_error(msg: &str) -> String {
-    let reason = msg.to_lowercase();
-    if reason.contains("identification has changed") || reason.contains("offending ") {
-        return "服务器指纹已变化，已停止连接。请先向管理员核对新指纹".into();
-    }
-    if reason.contains("host key verification failed") || reason.contains("no matching host key") {
-        return "无法核实服务器指纹，请在系统终端核对主机身份后再连接".into();
-    }
-    if reason.contains("bad permissions") || reason.contains("unprotected private key") {
-        return "私钥权限过宽，请限制为仅当前用户可读".into();
-    }
-    if reason.contains("invalid format") || reason.contains("error in libcrypto") {
-        return "无法读取私钥，请选择对应的私钥文件，勿选 .pub 公钥".into();
-    }
-    if reason.contains("permission denied") {
-        return if reason.contains("keyboard-interactive") {
-            "SSH 验证未通过或已取消，请检查密钥和验证码".into()
-        } else {
-            "SSH 登录未通过，请检查用户和所选私钥".into()
-        };
-    }
-    if reason.contains("connection refused") {
-        return "服务器拒绝连接，请检查 SSH 端口和服务状态".into();
-    }
-    if reason.contains("could not resolve hostname") {
-        return "无法解析服务器地址，请检查主机名和网络".into();
-    }
-    if reason.contains("timed out")
-        || reason.contains("no route to host")
-        || reason.contains("network is unreachable")
-    {
-        return "SSH 连接超时，请检查网络和服务器地址".into();
-    }
-    if msg.is_empty() {
-        "SSH 验证已取消或连接已结束".into()
-    } else {
-        format!("SSH 连接失败 · {msg}")
-    }
-}
 
 #[derive(Debug)]
 pub struct Control {

@@ -1,3 +1,4 @@
+import { mustKeep } from './chat/retention'
 import { advanceControl, settleControl, watchControls } from './chat/controlStream'
 import { copyTranscript } from './chat/transcript'
 import { receiveQuota } from './agentInfo'
@@ -124,22 +125,9 @@ export default function Conversation({
   useLayoutEffect(() => {
     images.visible(foreground)
   }, [images, foreground])
-  useEffect(() => {
-    if (foreground) {
-      park(false)
-      return
-    }
-    const retire = () => {
-      images.trim()
-      park(true)
-    }
-    const timer = window.setTimeout(retire, 45000)
-    window.addEventListener('panetide:memory-pressure', retire)
-    return () => {
-      clearTimeout(timer)
-      window.removeEventListener('panetide:memory-pressure', retire)
-    }
-  }, [images, foreground])
+  const [retired, retire] = useState(false)
+  const dormant = retired && !foreground
+  const idleRelease = useRef<() => boolean>(() => false)
   const suspended = parked && !foreground
   const memory = useMemo(() => new ChatView(id), [id])
   useLayoutEffect(() => (page ? undefined : memory.mount()), [memory, !!page])
@@ -692,7 +680,7 @@ export default function Conversation({
     else void execute()
   }
   useEffect(() => {
-    if (page) return
+    if (page || dormant) return
     if (disconnected) {
       main.reset('closed')
       main.notice = '已关闭连接'
@@ -1225,13 +1213,90 @@ export default function Conversation({
       },
     }
     sessions.set(id, entry)
+    idleRelease.current = () => {
+      // The last decision is synchronous with dispatch. A pending approval,
+      // steering request or new turn can never be stopped by a UI timer.
+      if (
+        !alive ||
+        rendering.current ||
+        sessions.get(id) !== entry ||
+        first.current ||
+        !main.loaded ||
+        main.locked ||
+        list().some(mustKeep)
+      )
+        return false
+      clearTimeout(retryTimer)
+      close()
+      detached = true
+      retire(true)
+      void invoke('detach', { id: conn, drain: true }).catch(() => {
+        if (channel.current === '') retire(false)
+      })
+      return true
+    }
     return () => {
+      idleRelease.current = () => false
       if (sessions.get(id) === entry) sessions.delete(id)
       clearTimeout(retryTimer)
       close()
       if (!detached) void invoke('detach', { id: conn }).catch(() => {})
     }
-  }, [!!page, standby, connected, cycle, id, slot, rooms, sourceRoute, generation, disconnected])
+  }, [
+    !!page,
+    standby,
+    connected,
+    cycle,
+    id,
+    slot,
+    rooms,
+    sourceRoute,
+    generation,
+    disconnected,
+    dormant,
+  ])
+  useLayoutEffect(() => {
+    if (foreground) {
+      if (parked) park(false)
+      if (retired) retire(false)
+      for (const r of rooms.all.values()) r.transcript.restore()
+    }
+    if (page) return
+    model.retention.track(rooms, {
+      stage: () => {
+        if (rendering.current) return 'visible'
+        if (
+          first.current ||
+          tabs.includes(terminalTab.id) ||
+          goal?.status === 'active' ||
+          Array.from(rooms.all.values()).some(mustKeep)
+        )
+          return 'busy'
+        return main.loaded &&
+          main.caps.recoverable &&
+          !main.locked &&
+          !main.resumeOnly &&
+          !retired &&
+          !disconnected &&
+          connected &&
+          !!channel.current
+          ? 'restorable'
+          : 'idle'
+      },
+      park: () => {
+        images.trim()
+        park(true)
+      },
+      compact: () => {
+        for (const r of rooms.all.values()) {
+          r.edits.clear()
+          void r.transcript.compact()
+        }
+      },
+      retire: () => idleRelease.current(),
+    })
+  })
+  useLayoutEffect(() => () => model.retention.forget(rooms), [model.retention, rooms])
   const directory = () =>
     inspect({ id: '', name: '子智能体', kind: 'directory', type: 'summary', text: '' })
   const split = sideOpen || !!summary || shell

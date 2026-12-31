@@ -103,9 +103,10 @@ export function SplitMenu({
             >
               <Icon />
               {create ? '在' + label + '新建' : '移到' + label}
-              {create && m.keys.mac && (
+              {create && (
                 <kbd className="menu-hint" aria-hidden>
-                  ⌘⌥{{ left: '←', right: '→', top: '↑', bottom: '↓' }[edge]}
+                  {m.keys.mac ? '⌘⌥' : 'Ctrl+Alt+'}
+                  {{ left: '←', right: '→', top: '↑', bottom: '↓' }[edge]}
                 </kbd>
               )}
             </Menu.Item>
@@ -132,11 +133,9 @@ export function HidePane({
     <Menu.Item disabled={waiting} onSelect={() => m.hide(id)}>
       <PanelTopClose />
       移出工作区
-      {m.keys.mac && (
-        <kbd className="menu-hint" aria-hidden>
-          ⌘W
-        </kbd>
-      )}
+      <kbd className="menu-hint" aria-hidden>
+        {m.keys.label('W')}
+      </kbd>
     </Menu.Item>
   )
 }
@@ -159,11 +158,9 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
             <Menu.Item data-pane-action="KeyJ" onSelect={() => m.toggleInput(chat.id)}>
               {native ? <TextCursorInput /> : <TerminalSquare />}
               <span>{native ? '切换为输入框输入' : '切换为终端输入'}</span>
-              {m.keys.mac && (
-                <kbd aria-hidden className="menu-hint">
-                  ⌘J
-                </kbd>
-              )}
+              <kbd aria-hidden className="menu-hint">
+                {m.keys.mac ? '⌘J' : 'Ctrl+J'}
+              </kbd>
             </Menu.Item>
             <Menu.Separator />
           </>
@@ -177,11 +174,9 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
           >
             <LockKeyhole />
             锁定面板
-            {m.keys.mac && (
-              <kbd aria-hidden className="menu-hint">
-                ⌘⇧L
-              </kbd>
-            )}
+            <kbd aria-hidden className="menu-hint">
+              {m.keys.mac ? '⌘⇧L' : 'Ctrl+Shift+L'}
+            </kbd>
             <Menu.ItemIndicator className="end">
               <Check />
             </Menu.ItemIndicator>
@@ -204,11 +199,9 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
         <Menu.Item data-pane-action="KeyR" onSelect={reconnect}>
           <RefreshCw />
           重新连接
-          {m.keys.mac && (
-            <kbd aria-hidden className="menu-hint">
-              ⌘⇧R
-            </kbd>
-          )}
+          <kbd aria-hidden className="menu-hint">
+            {m.keys.mac ? '⌘⇧R' : 'Ctrl+Shift+R'}
+          </kbd>
         </Menu.Item>
         {(!chat.direct || chat.structured) && !m.saved.disconnected.includes(chat.id) && (
           <Menu.Item className="danger" onSelect={() => m.setPopup({ kind: 'stop', chat })}>

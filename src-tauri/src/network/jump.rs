@@ -96,20 +96,17 @@ impl Node {
         path: &Path,
     ) -> Result<(), String> {
         let link = self.best(peer).ok_or("中转设备离线")?;
-        let listener = std::os::unix::net::UnixListener::bind(path).map_err(|e| e.to_string())?;
+        let listener = crate::ipc::Listener::bind(path).map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let node = self.clone();
         let target = key(t);
         tauri::async_runtime::spawn(async move {
-            let Ok(listener) = tokio::net::UnixListener::from_std(listener) else {
-                return;
-            };
-            let Ok(Ok((sock, _))) =
-                tokio::time::timeout(Duration::from_secs(12), listener.accept()).await
+            let Ok(Ok(sock)) =
+                tokio::time::timeout(Duration::from_secs(12), crate::ipc::accept_one(listener))
+                    .await
             else {
                 return;
             };
-            drop(listener);
             let id = Uuid::new_v4();
             let Ok(rx) = node.tunnels.channel(&link, id, None, None) else {
                 return;
@@ -165,7 +162,7 @@ impl Node {
         });
     }
 }
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::network::tests::{establish, Temp};

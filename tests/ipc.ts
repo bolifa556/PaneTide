@@ -569,6 +569,7 @@ export async function mockIpc(page: Page) {
                     w.liveFields || (w.agents?.length && w.agents[0].kind !== 'codex')
                       ? { nativeDelete: w.nativeDelete }
                       : {
+                          recoverable: true,
                           steer: true,
                           images: true,
                           files: true,

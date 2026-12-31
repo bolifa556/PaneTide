@@ -53,6 +53,12 @@ def clean_acp_title(value):
     if not isinstance(value, str):
         return ""
     title = " ".join(value.split())
+    # Some providers put Markdown into the auto-generated session name.
+    # Keep a single plain label without changing the native transcript.
+    title = re.sub(r"^#{1,6} +", "", title)
+    title = re.sub(
+        r"\*\*([^*]+)\*\*|`([^`]+)`", lambda match: match[1] or match[2], title
+    )
     if re.search(
         r"panetide-context|PANETIDE_WORKSPACE|当前通过 PaneTide 工作", title, re.I
     ):
@@ -130,6 +136,19 @@ def uploaded_image(path, root, budget):
         )
     ):
         raise ValueError
+    if os.name == "nt":
+        from pt_windows import check_private, open_checked
+
+        check_private(root)
+        check_private(path.parent)
+        with open_checked(path) as handle:
+            info = os.fstat(handle.fileno())
+            if not 8 <= info.st_size <= budget:
+                raise ValueError
+            mime = picture_mime(handle.read(12))
+            handle.seek(0)
+            yield handle, mime, info.st_size
+        return
     directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     base = os.open(root, directory)
     try:
@@ -254,6 +273,7 @@ class AcpConversation:
         self.waiting_model = None
         self.model_request = None
         self.can_resume = False
+        self.can_load = False
         self.can_delete = False
         self.first_user = ""
         self.replay_preview = ""
@@ -1137,6 +1157,7 @@ class AcpConversation:
             self.can_image = (caps.get("promptCapabilities") or {}).get("image") is True
             supported = caps.get("sessionCapabilities") or {}
             self.list_titles = "list" in supported
+            self.can_load = bool(caps.get("loadSession")) or "load" in supported
             self.can_resume = isinstance(supported.get("resume"), dict)
             self.can_delete = isinstance(supported.get("delete"), dict)
             if r.get("protocolVersion") != 1:
@@ -1148,7 +1169,7 @@ class AcpConversation:
             if self.record is not None and not self.session:
                 self.session = read_session(self.record, self.kind)
             if self.session:
-                if caps.get("loadSession") or "load" in supported:
+                if self.can_load:
                     self.request("session/load", sessionId=self.session, **params)
                 elif "resume" in supported:
                     self.request("session/resume", sessionId=self.session, **params)
@@ -1234,6 +1255,7 @@ class AcpConversation:
             imageInput=self.can_image,
             capabilities=dict(
                 images=self.can_image,
+                recoverable=self.can_load and bool(self.session),
                 nativeDelete=self.can_delete or self.kind == "antigravity",
             ),
         )
@@ -1263,10 +1285,14 @@ class AcpConversation:
                     else {}
                 ),
             },
-            clientInfo=dict(name="panetide", version="0.36.0"),
+            clientInfo=dict(name="panetide", version="0.37.0"),
         )
         agent = self.child.stdout.fileno()
         parts = {agent: bytearray(), 0: bytearray()}
+        if os.name == "nt":
+            from pt_windows import PipeReader
+
+            pipes = PipeReader(agent, 0)
         while True:
             timeout = (
                 None
@@ -1276,7 +1302,11 @@ class AcpConversation:
             fds = self.client.watch() if self.client else []
             if self.client and self.client.running():
                 timeout = min(timeout, 0.25) if timeout is not None else 0.25
-            ready = select.select([agent, 0, *fds], [], [], timeout)[0]
+            ready = (
+                pipes.wait(timeout)
+                if os.name == "nt"
+                else select.select([agent, 0, *fds], [], [], timeout)[0]
+            )
             if self.client:
                 self.client.poll()
             if time.monotonic() >= self.deadline:
@@ -1312,7 +1342,7 @@ class AcpConversation:
             for fd in ready:
                 if fd not in parts:
                     continue
-                data = os.read(fd, 65536)
+                data = pipes.read(fd) if os.name == "nt" else os.read(fd, 65536)
                 if not data:
                     if fd == agent:
                         self.emit(
@@ -1352,9 +1382,18 @@ def control_call(session, pending, deadline, method, **params):
         if left <= 0:
             raise TimeoutError
         if b"\n" not in pending:
-            if not select.select([proc.stdout], [], [], left)[0]:
-                raise TimeoutError
-            part = os.read(proc.stdout.fileno(), 65536)
+            if os.name == "nt":
+                from pt_windows import PipeReader
+
+                if not hasattr(session, "reader"):
+                    session.reader = PipeReader(proc.stdout)
+                if not session.reader.wait(left):
+                    raise TimeoutError
+                part = session.reader.read(proc.stdout.fileno())
+            else:
+                if not select.select([proc.stdout], [], [], left)[0]:
+                    raise TimeoutError
+                part = os.read(proc.stdout.fileno(), 65536)
             if not part or len(pending) + len(part) > 2**20:
                 raise ValueError
             pending.extend(part)

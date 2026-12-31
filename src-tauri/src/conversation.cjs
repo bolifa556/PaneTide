@@ -587,7 +587,10 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       terminal = processId
       try {
         const result = await call('command/exec', {
-          command: ['/bin/sh', '-i'],
+          command:
+            process.platform === 'win32'
+              ? ['powershell.exe', '-NoLogo', '-NoProfile']
+              : ['/bin/sh', '-i'],
           cwd: environment.cwd,
           env: { TERM: 'xterm-256color' },
           processId,
@@ -1069,6 +1072,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       elapsedMs: active ? elapsed() : undefined,
       config,
       capabilities: {
+        recoverable: true,
         edit: canEdit,
         steer: true,
         prediction: !environment.noSamples,

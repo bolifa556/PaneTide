@@ -1,3 +1,4 @@
+import { localOS } from './devicePath'
 import { expand } from './chat/editing'
 import { PendingMessage } from './chat/PendingMessage'
 import { StartupStatus } from './chat/WorkStatus'
@@ -639,7 +640,19 @@ function TerminalImpl(props: Options) {
       )
     }
     surface.addEventListener('wheel', wheel, { capture: true, passive: false })
+    const mac = localOS() === 'macos'
     t.attachCustomKeyEventHandler((e) => {
+      if (!mac && e.ctrlKey && !e.altKey && !e.metaKey) {
+        const key = e.key.toLowerCase()
+        // With no selection Ctrl+C must still interrupt the remote job.
+        if (key === 'c' && selected()) return false
+        if (key === 'v') return false
+        if (e.shiftKey && key === 'a') {
+          if (e.type === 'keydown') t.selectAll()
+          e.preventDefault()
+          return false
+        }
+      }
       if (e.metaKey && ['c', 'v', 'a'].includes(e.key.toLowerCase())) {
         if (e.type === 'keydown' && e.key.toLowerCase() === 'a') {
           t.selectAll()

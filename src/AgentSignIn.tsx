@@ -99,7 +99,9 @@ export default function SignIn({
   }, [look])
   return (
     <div className="catalog-signin">
-      <small>按 {agentNames[plan.kind]} 的提示登录。按住 ⌘ 点击链接即可打开浏览器。</small>
+      <small>
+        按 {agentNames[plan.kind]} 的提示登录。按住 {m.keys.mac ? '⌘' : 'Ctrl'} 点击链接即可打开浏览器。
+      </small>
       <div ref={host} className="catalog-auth" aria-label="官方登录终端" />
     </div>
   )

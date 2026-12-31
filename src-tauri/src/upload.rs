@@ -16,7 +16,6 @@ pub const MAX: usize = 32 * 1024 * 1024;
 pub type Slot = Arc<Mutex<Option<Stream>>>;
 const INVALID: &str = "附件传输已中断，请重新发送";
 
-#[cfg(unix)]
 pub fn local_part(
     root: &std::path::Path,
     token: Uuid,
@@ -25,7 +24,14 @@ pub fn local_part(
     total: usize,
     data: &[u8],
 ) -> Result<String, String> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+    #[cfg(unix)]
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let private =
+        |path: &std::path::Path| crate::platform::create_private(path).map_err(|_| INVALID);
+    #[cfg(windows)]
+    if name.contains(['\\', ':']) || name.ends_with([' ', '.']) {
+        return Err(INVALID.into());
+    }
     if name.trim_matches('.').is_empty()
         || name.len() > 255
         || name.contains('/')
@@ -39,32 +45,37 @@ pub fn local_part(
     let folder = root.join(token.simple().to_string());
     if offset == 0 {
         if !root.exists() {
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(root)
-                .map_err(|_| INVALID)?
+            private(root)?
         }
         if root.is_symlink() {
             return Err(INVALID.into());
         }
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&folder)
-            .map_err(|_| INVALID)?;
+        private(&folder)?;
     }
     if root.is_symlink() || folder.is_symlink() {
         return Err(INVALID.into());
     }
     let path = folder.join(name);
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .create_new(offset == 0)
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create_new(offset == 0);
+    #[cfg(unix)]
+    options
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&path)
-        .map_err(|_| INVALID)?;
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options
+            .share_mode(0)
+            .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let mut file = options.open(&path).map_err(|_| INVALID)?;
     let info = file.metadata().map_err(|_| INVALID)?;
-    if !info.is_file() || info.nlink() != 1 || info.len() != offset as u64 {
+    #[cfg(unix)]
+    let unique = info.nlink() == 1;
+    #[cfg(windows)]
+    let unique = crate::platform::private_file(&file);
+    if !info.is_file() || !unique || info.len() != offset as u64 {
         return Err(INVALID.into());
     }
     file.write_all(data).map_err(|e| e.to_string())?;

@@ -10,6 +10,10 @@ test.beforeEach(async ({ page }) => {
   await page.locator('.quick-host:enabled').first().click()
 })
 test.afterEach(() => expect(errors.map((e) => e.message)).toEqual([]))
+async function chooseApp(page: Page, label: string, app: string) {
+  await page.getByRole('button', { name: label, exact: true }).click()
+  await page.getByRole('menuitemradio', { name: app, exact: true }).click()
+}
 async function reconnect(page: Page) {
   await page.locator('.server-row').click()
   await page.locator('.remote-detail').getByText('重新连接').click()
@@ -1048,7 +1052,7 @@ test('plugin choices survive restart and sign out, reconnect and clear after las
   await snap(page, 'plugin-terminal')
   await back()
   await page.getByLabel('安装电脑控制').click()
-  await page.getByLabel('选择允许的应用').selectOption('com.apple.calculator')
+  await chooseApp(page, '选择允许的应用', '计算器')
   await expect(
     page.locator('[data-plugin=desktop][data-installed=true] .plugin-go, .plugin-removal'),
   ).toBeVisible()
@@ -1181,6 +1185,13 @@ test('opacity drag previews in settings and persists without rerouting the termi
   await expect.poll(() => page.evaluate(() => (window as any).glass)).toBe(false)
   await expect(opacity).toHaveCount(0)
   await expect(page.locator('.theme-preview')).toBeVisible()
+  const windowAlpha = page.getByLabel('窗口不透明度')
+  const box = await windowAlpha.boundingBox()
+  await windowAlpha.click({ position: { x: box!.width * 0.4, y: box!.height / 2 } })
+  await expect(page.locator('[data-field="windowOpacity"] output')).not.toHaveText('100%')
+  await page.getByRole('button', { name: '恢复默认' }).click()
+  await expect(windowAlpha).toHaveValue('100')
+  await expect(page.locator('[data-field="windowOpacity"] output')).toHaveText('100%')
 })
 
 test('Command+B toggles once per press and keeps background pixels stable during the slide', async ({
@@ -3410,7 +3421,7 @@ test('plugin readiness reflects native connections and permissions without idle 
     ).toBe(true)
     await snap(page, 'plugin-list-' + theme)
   }
-  await page.getByLabel('选择允许的应用').selectOption('com.apple.calculator')
+  await chooseApp(page, '选择允许的应用', '计算器')
   await expect(
     page.locator('[data-plugin=desktop][data-installed=true] .plugin-go, .plugin-removal'),
   ).toBeVisible()
@@ -3479,13 +3490,13 @@ test('plugin detail stays within narrow light windows with long paths and applic
   await page.getByText('插件管理').click()
   await snap(page, 'plugin-light')
   await page.getByLabel('安装电脑控制').click()
-  await page.getByLabel('选择允许的应用').selectOption('com.apple.calculator')
+  await chooseApp(page, '选择允许的应用', '计算器')
   await expect(
     page.locator('[data-plugin=desktop][data-installed=true] .plugin-go, .plugin-removal'),
   ).toBeVisible()
   await page.getByLabel('电脑控制详情').click()
   await page.getByText('添加应用').click()
-  await page.getByLabel('选择应用').selectOption('com.apple.TextEdit')
+  await chooseApp(page, '选择应用', '文本编辑')
   await page.getByText('添加', { exact: true }).click()
   await expect(page.getByLabel('文本编辑权限')).toHaveText('只读')
   await page.getByLabel('文本编辑权限').click()
@@ -4857,7 +4868,7 @@ for (const [plugin, tool, title, project] of [
     await page.getByText('插件管理', { exact: true }).click()
     await page.getByLabel('安装' + plugin).click()
     if (plugin === '浏览器控制') await connectBrowser(page)
-    else await page.getByLabel('选择允许的应用').selectOption('com.apple.calculator')
+    else await chooseApp(page, '选择允许的应用', '计算器')
     await expect(page.locator('.plugin-go')).toBeVisible()
     await page.getByLabel(plugin + '详情').click()
     await expect(page.locator('.all-operations')).toBeVisible()

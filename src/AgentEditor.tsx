@@ -202,7 +202,7 @@ export function AgentEditor({
   const [error, fail] = useState('')
   // Peers advertise only the installation key. They may omit the path entirely.
   const { kind, path = '' } = candidate
-  const split = Math.max(path.lastIndexOf('/'), path.length - 18, 0)
+  const split = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'), path.length - 18, 0)
   const server = instance ? m : undefined
   const program = instance ?? device?.key
   const route = device?.id || m.c.device.route

@@ -152,13 +152,34 @@ extern "C" fn open_task(key: *const std::ffi::c_char) {
         return;
     };
     if let Some(app) = crate::APP.get() {
-        show(app);
-        let _ = app.emit_to("main", "panetide-open-task", id);
+        reveal(app, id);
     }
+}
+pub fn reveal(app: &AppHandle, id: uuid::Uuid) {
+    show(app);
+    let _ = app.emit_to("main", "panetide-open-task", id);
 }
 
 #[tauri::command]
 pub fn task_alert(key: uuid::Uuid, agent: String, event: String) -> bool {
+    if cfg!(feature = "ui-tests") {
+        return false;
+    }
+    let item = if event == "dismiss" {
+        None
+    } else {
+        let Some((_, name)) = crate::profile::PROGRAMS.iter().find(|(id, _)| *id == agent) else {
+            return false;
+        };
+        let message = match event.as_str() {
+            "approve" => "有一项操作等待批准",
+            "answer" => "等待你的回复",
+            "done" => "任务已完成",
+            "failed" => "任务未完成，点击查看原因",
+            _ => return false,
+        };
+        Some((*name, message))
+    };
     #[cfg(target_os = "macos")]
     {
         use std::ffi::{c_char, CString};
@@ -170,34 +191,18 @@ pub fn task_alert(key: uuid::Uuid, agent: String, event: String) -> bool {
                 open: extern "C" fn(*const c_char),
             ) -> bool;
         }
-        if cfg!(feature = "ui-tests") {
-            return false;
-        }
         let key = CString::new(key.to_string()).unwrap();
-        if event == "dismiss" {
+        let Some((title, message)) = item else {
             return unsafe {
                 panetide_task_alert(key.as_ptr(), std::ptr::null(), std::ptr::null(), open_task)
             };
-        }
-        let Some((_, name)) = crate::profile::PROGRAMS.iter().find(|(id, _)| *id == agent) else {
-            return false;
         };
-        let message = match event.as_str() {
-            "approve" => "有一项操作等待批准",
-            "answer" => "等待你的回复",
-            "done" => "任务已完成",
-            "failed" => "任务未完成，点击查看原因",
-            _ => return false,
-        };
-        let title = CString::new(*name).unwrap();
-        let text = CString::new(message).unwrap();
-        unsafe { panetide_task_alert(key.as_ptr(), title.as_ptr(), text.as_ptr(), open_task) }
+        let title = CString::new(title).unwrap();
+        let message = CString::new(message).unwrap();
+        unsafe { panetide_task_alert(key.as_ptr(), title.as_ptr(), message.as_ptr(), open_task) }
     }
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (key, agent, event);
-        false
-    }
+    crate::platform::alerts::send((key, item))
 }
 
 #[cfg(test)]

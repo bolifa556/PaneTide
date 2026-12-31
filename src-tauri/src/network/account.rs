@@ -3,7 +3,7 @@
 //! the SSH host for discovery. The host only handles encrypted bytes.
 use super::*;
 use crate::profile::{Auth, Device};
-use std::{io::Write, os::unix::net::UnixStream, process::Stdio};
+use std::{io::Write, process::Stdio};
 use tokio::process::Command;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,7 +41,7 @@ fn authentication(a: &Auth, device: Uuid) -> secure::Auth {
 }
 pub fn accept(
     app: &tauri::AppHandle,
-    mut stream: UnixStream,
+    mut stream: crate::ipc::Stream,
     owner: Uuid,
     hello: Hello,
 ) -> Result<(), String> {
@@ -67,7 +67,7 @@ pub fn accept(
     stream.write_all(b"1").map_err(|e| e.to_string())?;
     stream.set_nonblocking(true).map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn(async move {
-        if let Ok(stream) = tokio::net::UnixStream::from_std(stream) {
+        if let Ok(stream) = crate::ipc::AsyncStream::from_std(stream) {
             let (r, w) = stream.into_split();
             let _ = node
                 .link(

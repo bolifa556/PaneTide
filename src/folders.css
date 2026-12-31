@@ -126,6 +126,21 @@
   display: block;
   text-overflow: ellipsis;
 }
+.folder-path > div button.drive-choice {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+.drive-choice svg {
+  width: 13px;
+  height: 13px;
+}
+.menu.drive-options {
+  z-index: 65;
+  min-width: 128px;
+  max-height: min(300px, var(--radix-dropdown-menu-content-available-height));
+  overflow-y: auto;
+}
 .folder-path span svg,
 .folder-path > .icon svg {
   width: 13px;

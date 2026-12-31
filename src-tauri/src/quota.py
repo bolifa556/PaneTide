@@ -1,7 +1,6 @@
 """Read official quota windows on demand. Never infer plan limits from token usage."""
 
 import datetime
-import fcntl
 import hashlib
 import json
 import math
@@ -35,8 +34,11 @@ for folder in (directory.parent, directory):
     folder.mkdir(mode=0o700, exist_ok=True)
     if (
         folder.is_symlink()
-        or folder.stat().st_uid != os.getuid()
-        or folder.stat().st_mode & 0o022
+        or (
+            os.name != "nt"
+            and (folder.stat().st_uid != os.getuid() or folder.stat().st_mode & 0o022)
+        )
+        or (os.name == "nt" and folder.is_junction())
     ):
         sys.exit(1)
 root = {
@@ -48,10 +50,25 @@ root = {
 key = hashlib.sha256((os.path.realpath(exe) + "\0" + root).encode()).hexdigest()
 cache = directory / ("quota-" + key + ".json")
 # Lock only this instance. After atomic replacement waiters re-read the new path.
-lock = os.open(cache, os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-signal.alarm(52)
-fcntl.flock(lock, fcntl.LOCK_EX)
-signal.alarm(0)
+if os.name == "nt":
+    import atexit
+    from pt_windows import locked, check_private
+
+    guard = locked(cache)
+    guard.__enter__()
+    atexit.register(guard.__exit__, None, None, None)
+    check_private(cache)
+    if not cache.exists():
+        cache.touch()
+else:
+    import fcntl
+
+    lock = os.open(
+        cache, os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
+    )
+    signal.alarm(52)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    signal.alarm(0)
 if cache.is_symlink() or not cache.is_file():
     sys.exit(1)
 metadata = cache.stat()
@@ -72,7 +89,8 @@ def timeout(*args):
     raise TimeoutError()
 
 
-signal.signal(signal.SIGALRM, timeout)
+if os.name != "nt":
+    signal.signal(signal.SIGALRM, timeout)
 result = {}
 meters = []
 
@@ -156,7 +174,12 @@ def antigravity():
     try:
         out, _ = p.communicate(timeout=42)
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
+        if os.name == "nt":
+            from pt_windows import stop
+
+            stop(p)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
         p.wait()
         return
     if p.returncode or len(out) > 262144:
@@ -234,7 +257,14 @@ def codex():
         cwd=Path.home(),
     )
     try:
-        signal.alarm(17)
+        if os.name == "nt":
+            import threading
+
+            alarm = threading.Timer(17, lambda: p.kill() if p.poll() is None else None)
+            alarm.daemon = True
+            alarm.start()
+        else:
+            signal.alarm(17)
         rpc(1, "initialize", {"clientInfo": {"name": "panetide", "version": "1"}})
         rpc(None, "initialized")
         account = rpc(2, "account/read", {"refreshToken": False}).get("account") or {}
@@ -269,7 +299,10 @@ def codex():
             if isinstance(plan, str) and plan.isprintable() and len(plan) < 48:
                 result["plan"] = plan
     finally:
-        signal.alarm(0)
+        if os.name == "nt":
+            alarm.cancel()
+        else:
+            signal.alarm(0)
         try:
             p.stdin.close()
         except BrokenPipeError:

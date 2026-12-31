@@ -17,6 +17,28 @@ pub fn ssh_reply(id: Uuid, value: Option<String>) -> Result<(), String> {
     tx.send(value.map(Zeroizing::new))
         .map_err(|_| "连接已结束".into())
 }
+// OpenSSH presents an unknown host as a confirmation, not a credential.
+// Changed host keys are rejected by OpenSSH before this prompt can run.
+fn fingerprint(prompt: &str) -> Option<&str> {
+    if !prompt.starts_with("The authenticity of host ")
+        || !prompt.contains("Are you sure you want to continue connecting")
+    {
+        return None;
+    }
+    // OpenSSH 10.2 (Ubuntu 26.04) inserts a colon before the hash and
+    // omits the trailing period. Keep the full confirmation and hash checks.
+    let (_, rest) = prompt.split_once(" key fingerprint is")?;
+    let rest = rest
+        .strip_prefix(": ")
+        .or_else(|| rest.strip_prefix(' '))?
+        .strip_prefix("SHA256:")?;
+    let value = rest.split(['.', ' ', '\n', '\r']).next()?;
+    (value.len() == 43
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/'))
+    .then_some(value)
+}
 fn ask(host: &str, prompt: &str) -> Result<Zeroizing<String>, String> {
     let app = crate::APP.get().ok_or("无法打开验证窗口")?;
     let id = Uuid::new_v4();
@@ -26,7 +48,7 @@ fn ask(host: &str, prompt: &str) -> Result<Zeroizing<String>, String> {
         .emit_to(
             "main",
             "ssh-challenge",
-            serde_json::json!({"id":id,"host":host,"prompt":prompt}),
+            serde_json::json!({"id":id,"host":host,"prompt":prompt,"fingerprint":fingerprint(prompt)}),
         )
         .ok()
         .and_then(|_| rx.recv_timeout(Duration::from_secs(90)).ok())
@@ -55,22 +77,19 @@ fn password_prompt(prompt: &str) -> bool {
         || lower.ends_with("'s password:")
         || (lower.starts_with('(') && lower.ends_with(") password:"))
 }
-#[cfg(unix)]
 pub struct Prompt {
-    listener: std::os::unix::net::UnixListener,
+    listener: crate::ipc::Listener,
     path: std::path::PathBuf,
     token: Uuid,
     host: String,
     quiet: bool,
     password: Answer,
 }
-#[cfg(unix)]
 impl Drop for Prompt {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
 }
-#[cfg(unix)]
 impl Prompt {
     pub fn bind(
         dir: &std::path::Path,
@@ -78,7 +97,7 @@ impl Prompt {
         command: &mut std::process::Command,
     ) -> Result<Self, String> {
         let path = dir.join("ask");
-        let listener = std::os::unix::net::UnixListener::bind(&path).map_err(|e| e.to_string())?;
+        let listener = crate::ipc::Listener::bind(&path).map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let token = Uuid::new_v4();
         let (quiet, password) = MODE.take();
@@ -96,6 +115,11 @@ impl Prompt {
                 "-oPubkeyAuthentication=no",
                 "-oPreferredAuthentications=password,keyboard-interactive",
             ]);
+        }
+        // Only explicit, foreground connections may ask to trust a new
+        // fingerprint. A saved host, alias or quiet reconnect stays strict.
+        if !quiet && target.alias.is_empty() && crate::APP.get().is_some() {
+            command.arg("-oStrictHostKeyChecking=ask");
         }
         command
             .env("PANETIDE_ASK_SOCKET", &path)
@@ -119,7 +143,14 @@ impl Prompt {
         use std::io::{Read, Write};
         let (mut stream, _) = match self.listener.accept() {
             Ok(pair) => pair,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                return Ok(())
+            }
             Err(e) => return Err(e.to_string()),
         };
         stream
@@ -137,10 +168,19 @@ impl Prompt {
         if self.quiet {
             return Err("需要验证身份".into());
         }
-        let is_password = password_prompt(prompt);
-        let secret = match self.password.take() {
-            Some(p) if is_password => p,
-            _ => ask(&self.host, prompt)?,
+        let secret = if fingerprint(prompt).is_some() {
+            let choice = ask(&self.host, prompt)?;
+            if choice.as_str() != "yes" {
+                return Err("尚未信任服务器指纹".into());
+            }
+            choice
+        } else if password_prompt(prompt) {
+            match self.password.take() {
+                Some(p) => p,
+                None => ask(&self.host, prompt)?,
+            }
+        } else {
+            ask(&self.host, prompt)?
         };
         if secret.is_empty() || secret.contains(['\r', '\n', '\0']) {
             return Err("验证内容无效".into());
@@ -150,21 +190,23 @@ impl Prompt {
             .map_err(|_| "验证连接已关闭".into())
     }
 }
-#[cfg(unix)]
 pub fn helper(path: std::ffi::OsString) -> std::io::Result<()> {
     use std::io::{Read, Write};
-    if std::env::var_os("SSH_ASKPASS_PROMPT").is_some() {
-        return Err(std::io::ErrorKind::PermissionDenied.into());
-    }
-    let mut stream = std::os::unix::net::UnixStream::connect(path)?;
     let question: String = std::env::args_os()
         .nth(1)
         .unwrap_or_default()
         .to_string_lossy()
         .chars()
-        .filter(|c| !c.is_control())
-        .take(320)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(1024)
         .collect();
+    let host = fingerprint(&question).is_some();
+    if std::env::var_os("SSH_ASKPASS_PROMPT").is_some_and(|flag| flag != "confirm" || !host)
+        || (question.starts_with("The authenticity of host ") && !host)
+    {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    let mut stream = crate::ipc::connect(path)?;
     write!(
         stream,
         "{}\n{}",
@@ -223,6 +265,23 @@ mod tests {
         ] {
             assert!(!password_prompt(text));
         }
+    }
+    #[test]
+    fn only_openssh_host_confirmation_has_a_fingerprint() {
+        let fp = "X".repeat(43);
+        let prompt=format!("The authenticity of host 'test' can't be established. ED25519 key fingerprint is SHA256:{fp}. Are you sure you want to continue connecting (yes/no/[fingerprint])?");
+        assert_eq!(fingerprint(&prompt), Some(fp.as_str()));
+        let current = format!(
+            "The authenticity of host 'test' can't be established.\nED25519 key fingerprint is: SHA256:{fp}\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "
+        );
+        assert_eq!(fingerprint(&current), Some(fp.as_str()));
+        assert!(fingerprint(&current.replace("SHA256:", "MD5:")).is_none());
+        assert!(fingerprint(&current.replace("is: ", "is:: ")).is_none());
+        assert!(fingerprint(&current.replace(&fp, &format!("{fp}X"))).is_none());
+        assert!(!password_prompt(&prompt));
+        assert!(fingerprint("password:").is_none());
+        assert!(fingerprint(&prompt.replace(&fp, "invalid")).is_none());
+        assert!(fingerprint(&prompt.replace("The authenticity", "Offending key")).is_none());
     }
     #[test]
     fn silent_login_never_opens_a_prompt() {

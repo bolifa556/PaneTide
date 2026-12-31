@@ -1,7 +1,7 @@
 //! Device-specific providers. Only typed operations reach this boundary.
-#[cfg(target_os = "macos")]
+
 pub(crate) mod browser;
-#[cfg(target_os = "macos")]
+
 pub(crate) mod desktop;
 use crate::bridge::{
     catalog::{Access, Options, Plugin},
@@ -55,7 +55,6 @@ impl Task<'_> {
     pub fn plan(&self) -> Result<Plan, String> {
         self.check()?;
         match self.kind {
-            #[cfg(target_os = "macos")]
             Plugin::Terminal => {
                 crate::endpoint::Request::parse(self.call)?;
                 Ok(Plan {
@@ -80,24 +79,21 @@ impl Task<'_> {
                     confirm: true,
                 })
             }
-            #[cfg(target_os = "macos")]
+
             Plugin::Browser => browser::plan(self),
-            #[cfg(target_os = "macos")]
+
             Plugin::Desktop => desktop::plan(self),
-            #[cfg(not(target_os = "macos"))]
-            _ => Err("当前系统暂不支持此插件".into()),
         }
     }
     pub fn run(&self, _plan: Plan) -> Result<Output, String> {
         self.check()?;
         match self.kind {
-            #[cfg(target_os = "macos")]
             Plugin::Terminal => Ok(serde_json::json!({"route":self.owner,"terminal":1})
                 .to_string()
                 .into()),
             Plugin::Browser if self.call.tool == "browser_preview" => {
                 let port = self.arg("port")?.parse().map_err(|_| "端口无效")?;
-                #[cfg(target_os = "macos")]
+
                 if self
                     .app
                     .state::<crate::Desktop>()
@@ -109,12 +105,10 @@ impl Task<'_> {
                 crate::preview::launch(self.app, port, self.owner, Some(self.call.chat_id))
                     .map(Output::from)
             }
-            #[cfg(target_os = "macos")]
+
             Plugin::Browser => browser::run(self, _plan),
-            #[cfg(target_os = "macos")]
+
             Plugin::Desktop => desktop::run(self, _plan),
-            #[cfg(not(target_os = "macos"))]
-            _ => Err("当前系统暂不支持此插件".into()),
         }
     }
 }
@@ -123,11 +117,11 @@ pub fn validate_options(kind: Plugin, opts: &Options) -> Result<(), String> {
     if opts.apps.len() > 64 || opts.sites.len() > 128 {
         return Err("授权配置无效".into());
     }
-    #[cfg(target_os = "macos")]
+
     if opts.apps.keys().any(|id| !desktop::valid_app(id)) {
         return Err("不能授权该应用".into());
     }
-    #[cfg(target_os = "macos")]
+
     for key in opts.sites.keys() {
         if browser::site(key)? != *key {
             return Err("请仅输入 HTTPS 站点域名".into());
@@ -147,10 +141,6 @@ pub fn validate_options(kind: Plugin, opts: &Options) -> Result<(), String> {
     }
 }
 pub fn install(_data: &Path, kind: Plugin, _opts: &mut Options) -> Result<(), String> {
-    if !cfg!(target_os = "macos") {
-        return Err("当前版本的设备插件需要 macOS".into());
-    }
-    #[cfg(target_os = "macos")]
     match kind {
         Plugin::Browser => {
             browser::install(_data, _opts)?;
@@ -168,22 +158,21 @@ pub fn install(_data: &Path, kind: Plugin, _opts: &mut Options) -> Result<(), St
 pub fn ready(_root: &crate::Desktop, kind: Plugin, _options: &Options) -> Result<bool, String> {
     match kind {
         Plugin::Terminal => Ok(_options.terminal_enabled),
-        #[cfg(target_os = "macos")]
+
         Plugin::Browser => browser::ready(_root, _options),
-        #[cfg(target_os = "macos")]
+
         Plugin::Desktop => desktop::ready(_options),
-        #[cfg(not(target_os = "macos"))]
-        _ => Err("当前平台不支持此插件".into()),
     }
 }
 pub fn reset(app: &AppHandle, kind: Plugin, _remove: bool) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
     if kind == Plugin::Desktop {
-        app.state::<crate::Desktop>().controller.reset()
+        app.state::<crate::Desktop>().controller.reset();
+        #[cfg(not(target_os = "macos"))]
+        crate::platform::desktop::close()
     }
     if kind == Plugin::Browser {
         close_browser(app);
-        #[cfg(target_os = "macos")]
+
         browser::reset(app, _remove)?;
     }
     Ok(())

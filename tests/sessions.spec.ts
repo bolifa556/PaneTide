@@ -280,3 +280,62 @@ test('cold start shows only the local preview and draft offline, then prefers na
   await page.locator('.dialog').getByRole('button', { name: '删除', exact: true }).click()
   await expect.poll(readKeys).not.toContainEqual(expect.stringContaining('chat0'))
 })
+
+test('retention trims the view, preserves the transport through three hours and wakes the original chat after 72 idle hours', async ({
+  page,
+}) => {
+  await enter(page)
+  await page.locator('.nav-actions>button').first().click()
+  await startChat(page)
+  const chat = await page.locator('.pane.active').getAttribute('data-id')
+  const id = page.locator('[data-chat="' + chat + '"]').first()
+  await page.evaluate(() => {
+    const w = window as any
+    const initial = Date.now()
+    w.ageSession = (ms: number) => {
+      Date.now = () => initial + ms
+      window.dispatchEvent(new Event('focus'))
+    }
+    w.emitChat({ type: 'item', kind: 'userMessage', id: 'ask', text: '保留原来的内容' })
+    w.emitChat({
+      type: 'item',
+      kind: 'agentMessage',
+      id: 'reply',
+      text: '切换后能看到的回答。'.repeat(120),
+    })
+    w.originalStats = { ...w.stats }
+  })
+  await field(page).fill('未发送的草稿')
+  const nav = page.locator('[data-chat="chat1"]').first()
+  const hidden = page.locator('.retained-terminal[data-id="' + chat + '"]')
+  const getStats = () =>
+    page.evaluate(() => {
+      const w = window as any
+      return [w.stats.attach - w.originalStats.attach, w.stats.detach - w.originalStats.detach]
+    })
+  const age = (time: number) => page.evaluate((t) => (window as any).ageSession(t), time)
+  await nav.click()
+  await expect(hidden).toBeHidden()
+  const baseline = await getStats()
+  const hour = 3600000
+  await age(3 * hour - 1000)
+  await expect(hidden.locator('.thread-main textarea')).toHaveCount(1)
+  await age(3 * hour + 1000)
+  await expect(hidden.locator('.thread-main textarea')).toHaveCount(0)
+  await age(4 * hour)
+  expect(await getStats()).toEqual(baseline)
+  await id.click()
+  await expect(field(page)).toHaveValue('未发送的草稿')
+  await expect(page.locator('.thread-main:visible .thread-log')).toContainText('切换后能看到的回答')
+  expect(await getStats()).toEqual(baseline)
+  await nav.click()
+  await expect(hidden).toBeHidden()
+  await age(75 * hour)
+  expect(await getStats()).toEqual(baseline)
+  await age(77 * hour)
+  await expect.poll(getStats).toEqual([baseline[0], baseline[1] + 1])
+  await id.click()
+  await expect(field(page)).toHaveValue('未发送的草稿')
+  await expect.poll(getStats).toEqual([baseline[0] + 1, baseline[1] + 1])
+  await expect(page.getByText('已关闭连接', { exact: true })).toHaveCount(0)
+})

@@ -62,7 +62,7 @@ if [[ "$mode" != --finish ]]; then
   [[ -f "$module" && ! -L "$module" ]] || { echo "请先构建适配 $arch 的网络增强组件。"; exit 1; }
   codesign --verify --strict "$module"
   panetide_check_paths "$module"
-  python3 "$root/scripts/application-notices.py" "${module%.ptplugin}.source.zip" "$verify/THIRD-PARTY.txt"
+  python3 "$root/scripts/application-notices.py" "${PANETIDE_NETWORK_SOURCE:-${module%.ptplugin}.source.zip}" "$verify/THIRD-PARTY.txt"
   panetide_check_paths "$verify/THIRD-PARTY.txt"
   mkdir -p "$app/Contents/Resources"
   gzip -9 -nc "$module" > "$app/Contents/Resources/PaneTide-Network.ptplugin.gz"
@@ -82,17 +82,17 @@ archive="$name-macOS-$arch.zip"
 if [[ "$mode" == --prepare ]]; then
   ditto -c -k --norsrc --noextattr --keepParent "$app" "$verify/$archive"
 else
-  mkdir "$verify/release"
-  install -m 644 "$verify/THIRD-PARTY.txt" "$verify/release/THIRD-PARTY.txt"
-  ditto "$app" "$verify/release/PaneTide.app"
-  installer="安装或更新 PaneTide.command"
-  install -m 755 "$root/scripts/install-macos.command" "$verify/release/$installer"
-  ditto -c -k --norsrc --noextattr "$verify/release" "$verify/$archive"
+  # Keep the bundle layout readable by the previous signed in-app updater.
+  # Release notices ship alongside the ZIP. The installer remains embedded.
+  install -m 644 "$verify/THIRD-PARTY.txt" "$out/$name-macOS-NOTICES.txt"
+  ditto -c -k --norsrc --noextattr --keepParent "$app" "$verify/$archive"
 fi
 ditto -x -k "$verify/$archive" "$verify/unpacked"
 codesign --verify --strict --deep "$verify/unpacked/PaneTide.app"
 cmp "$app/Contents/MacOS/panetide" "$verify/unpacked/PaneTide.app/Contents/MacOS/panetide"
 if [[ "$mode" != --prepare ]]; then
+  installer="install.command"
+  install -m 755 "$root/scripts/install-macos.command" "$verify/unpacked/$installer"
   # Verify the shipped module against the same signer, test its offline
   # startup and exercise an upgrade for two profiles before publishing.
   python3 "$root/tests/network_package.py" "$verify/unpacked/PaneTide.app" \

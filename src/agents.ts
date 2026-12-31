@@ -1,3 +1,4 @@
+import { partsOf, windowsPath } from './devicePath'
 import registry from '../src-tauri/src/agent-registry.json'
 export { registry }
 import type { Connection } from './types'
@@ -114,6 +115,7 @@ export const deviceChoice = (id: string, program: string) => 'device:' + id + ':
 // Use a location that stays meaningful after an in-place update.
 // The menu's tooltip always carries the exact path.
 export function shortLocation(path = '') {
+  if (windowsPath(path)) path = path.replaceAll('\\', '/').replace(/\.(?:exe|cmd)$/i, '')
   const bundle = path.match(/\/([^/]+\.app)\/Contents\//)?.[1]
   if (bundle) return bundle
   const leaf = path.split('/').at(-1)
@@ -146,10 +148,17 @@ export function distinctPrograms<T extends { name: string; path: string; environ
     const label = shortLocation(item.path)
     if (label && peers.every((p) => shortLocation(p.path) !== label))
       return { ...item, name: item.name + ' · ' + label }
-    const parts = (item.path || '').split('/').filter(Boolean)
+    const parts = partsOf(item.path || '')
     for (let j = 2; j <= parts.length; j++) {
       const suffix = parts.slice(-j).join('/')
-      if (!peers.some((p) => p.path?.endsWith('/' + suffix)))
+      if (
+        !peers.some(
+          (p) =>
+            partsOf(p.path || '')
+              .slice(-j)
+              .join('/') === suffix,
+        )
+      )
         return { ...item, name: item.name + ' · ' + suffix }
     }
     return { ...item, name: item.name + ' · ' + (i + 1) }

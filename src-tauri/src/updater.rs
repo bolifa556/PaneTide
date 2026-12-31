@@ -12,17 +12,25 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
+#[cfg(target_os = "macos")]
+use std::time::Instant;
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const API: &str = "https://api.github.com/repos/bolifa556/PaneTide/releases/latest";
 const BASE: &str = "https://github.com/bolifa556/PaneTide/releases";
+#[cfg(target_os = "macos")]
 const INSTALLER: &str = include_str!("../../scripts/install-macos.command");
 const CANCEL: &str = "已取消下载";
-const MAX_SIZE: u64 = 128 * 1024 * 1024;
+// A Windows archive includes Microsoft's offline fixed runtime for machines without WebView2.
+const MAX_SIZE: u64 = if cfg!(windows) {
+    768 * 1024 * 1024
+} else {
+    128 * 1024 * 1024
+};
 
 #[derive(Deserialize)]
 struct Release {
@@ -66,7 +74,13 @@ fn plan(release: Release, current: &str, arch: &str) -> Result<Option<Offer>, St
     if !v.pre.is_empty() || !v.build.is_empty() || !v.cmp_precedence(&from).is_gt() {
         return Ok(None);
     }
-    let name = format!("PaneTide-{v}-macOS-{arch}.zip");
+    let platform = match arch {
+        "windows-x64" => "Windows-x64".to_string(),
+        "linux-x64" => "Linux-x64".to_string(),
+        "arm64" | "x86_64" => format!("macOS-{arch}"),
+        _ => return Err("未找到匹配的应用平台".into()),
+    };
+    let name = format!("PaneTide-{v}-{platform}.zip");
     let url = format!("{BASE}/download/{tag}/{name}");
     let a = release
         .assets
@@ -104,7 +118,18 @@ fn plan(release: Release, current: &str, arch: &str) -> Result<Option<Offer>, St
 }
 
 fn curl(url: &str, limit: u64) -> Command {
-    let mut c = Command::new("/usr/bin/curl");
+    #[cfg(target_os = "macos")]
+    let bin = PathBuf::from("/usr/bin/curl");
+    #[cfg(target_os = "linux")]
+    let bin = if Path::new("/usr/bin/curl").is_file() {
+        PathBuf::from("/usr/bin/curl")
+    } else {
+        crate::platform::root().join("runtime/bin/curl")
+    };
+    #[cfg(windows)]
+    let bin = crate::platform::system("curl.exe");
+    let mut c = Command::new(bin);
+    crate::platform::hidden(&mut c);
     c.args([
         "--disable",
         "--fail",
@@ -143,6 +168,8 @@ fn check() -> Result<Option<Offer>, String> {
     let arch = match std::env::consts::ARCH {
         "aarch64" if cfg!(target_os = "macos") => "arm64",
         "x86_64" if cfg!(target_os = "macos") => "x86_64",
+        "x86_64" if cfg!(windows) => "windows-x64",
+        "x86_64" if cfg!(target_os = "linux") => "linux-x64",
         _ => return Err("当前系统暂不支持应用内更新".into()),
     };
     let reply = curl(API, 2 * 1024 * 1024)
@@ -162,6 +189,16 @@ fn check() -> Result<Option<Offer>, String> {
     plan(release, CURRENT, arch)
 }
 
+#[cfg(target_os = "macos")]
+fn mac_base() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|_| "无法确认应用位置")?;
+    let root = exe.ancestors().nth(4).ok_or("无法定位应用目录")?;
+    let app = root.join("PaneTide.app");
+    if root.is_symlink() || app.is_symlink() || exe != app.join("Contents/MacOS/panetide") {
+        return Err("请将 PaneTide.app 放在可写目录后重试".into());
+    }
+    Ok(root.to_path_buf())
+}
 struct Prepared {
     root: PathBuf,
     id: Uuid,
@@ -170,29 +207,19 @@ struct Prepared {
 impl Prepared {
     fn new() -> Result<Self, String> {
         let id = Uuid::new_v4();
-        let home = dirs::home_dir().ok_or("无法确定个人目录")?;
-        let base = home.join("Applications");
-        let exe = std::env::current_exe().map_err(|_| "无法确认安装路径")?;
-        let app = base.join("PaneTide.app");
-        if base.is_symlink() || app.is_symlink() || exe != app.join("Contents/MacOS/panetide") {
-            return Err("请先使用安装包内的安装程序，将 PaneTide 安装到个人应用目录".into());
-        }
+        #[cfg(target_os = "macos")]
+        let base = mac_base()?;
+        #[cfg(not(target_os = "macos"))]
+        let base = crate::platform::updates::base()?;
         let root = base.join(format!(".panetide-update-{id}"));
-        let mut create = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            create.mode(0o700);
-        }
-        create
-            .create(&root)
-            .map_err(|_| "无法创建更新目录，请检查可用空间")?;
+        crate::platform::create_private(&root).map_err(|_| "无法创建更新目录，请检查可用空间")?;
         Ok(Self {
             root,
             id,
             committed: false,
         })
     }
+    #[cfg(target_os = "macos")]
     fn helper(&self, op: &str, version: &str) -> Command {
         let mut c = Command::new("/bin/bash");
         c.arg(self.root.join("install"))
@@ -343,7 +370,7 @@ fn verify(path: &Path, plan: &Offer) -> Result<(), String> {
 
 // Extract only the known bundle members, by streaming each one into a file
 // we create. Archive paths, permissions, links and scripts are never applied.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn unpack(archive: &Path, root: &Path, cancel: &AtomicBool) -> Result<(), String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
@@ -398,26 +425,31 @@ fn unpack(archive: &Path, root: &Path, cancel: &AtomicBool) -> Result<(), String
     }
     Ok(())
 }
-#[cfg(not(unix))]
-fn unpack(_: &Path, _: &Path, _: &AtomicBool) -> Result<(), String> {
-    Err("当前系统暂不支持".into())
-}
 fn download(app: &AppHandle, offer: &Offer, cancel: &AtomicBool) -> Result<Prepared, String> {
     let p = Prepared::new()?;
     let archive = p.root.join("package.zip");
     transfer(app, offer, &archive, cancel)?;
-    unpack(&archive, &p.root, cancel)?;
-    fs::remove_file(archive).map_err(|_| "无法清理下载文件")?;
-    fs::write(p.root.join("install"), INSTALLER).map_err(|_| "无法准备安装程序")?;
-    let status = p
-        .helper("verify-update", &offer.version)
-        .output()
-        .map_err(|_| "无法启动签名验证")?;
-    if !status.status.success() {
-        return Err(verification_error(&status.stderr));
+    #[cfg(not(target_os = "macos"))]
+    {
+        crate::platform::updates::unpack(&p.root, &offer.version, p.id, cancel)?;
+        fs::remove_file(archive).map_err(|_| "无法清理下载文件")?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        unpack(&archive, &p.root, cancel)?;
+        fs::remove_file(archive).map_err(|_| "无法清理下载文件")?;
+        fs::write(p.root.join("install"), INSTALLER).map_err(|_| "无法准备安装程序")?;
+        let status = p
+            .helper("verify-update", &offer.version)
+            .output()
+            .map_err(|_| "无法启动签名验证")?;
+        if !status.status.success() {
+            return Err(verification_error(&status.stderr));
+        }
     }
     Ok(p)
 }
+#[cfg(target_os = "macos")]
 fn verification_error(data: &[u8]) -> String {
     String::from_utf8_lossy(data)
         .lines()
@@ -461,6 +493,13 @@ pub fn update_cancel() {
         s.prepared = None
     }
 }
+#[cfg(not(target_os = "macos"))]
+fn launch(p: &mut Prepared, version: &str) -> Result<(), String> {
+    crate::platform::updates::apply(&p.root, version, p.id)?;
+    p.committed = true;
+    Ok(())
+}
+#[cfg(target_os = "macos")]
 fn launch(p: &mut Prepared, version: &str) -> Result<(), String> {
     // Recreate the trusted program rather than using an installer from the
     // archive. This remains in the same private directory on the app volume.
@@ -521,15 +560,15 @@ pub async fn update_restart(app: AppHandle, confirmed: bool) -> Result<(), Strin
     }
     result
 }
+#[cfg(target_os = "macos")]
 fn mark(name: &str, data: &str) {
     let id = std::env::args().skip(1).find_map(|a| {
         a.strip_prefix("--panetide-update=")
             .and_then(|v| Uuid::parse_str(v).ok())
     });
-    let (Some(id), Some(home)) = (id, dirs::home_dir()) else {
+    let (Some(id), Ok(base)) = (id, mac_base()) else {
         return;
     };
-    let base = home.join("Applications");
     let dir = base.join(format!(".panetide-update-{id}"));
     if dir.is_symlink()
         || base.is_symlink()
@@ -550,12 +589,20 @@ fn mark(name: &str, data: &str) {
     }
 }
 pub fn starting() {
+    #[cfg(not(target_os = "macos"))]
+    crate::platform::updates::mark("starting", &std::process::id().to_string());
+    #[cfg(target_os = "macos")]
     mark("starting", &std::process::id().to_string())
 }
 #[tauri::command]
 pub fn update_health() -> bool {
-    mark("healthy", CURRENT);
-    std::env::args().any(|v| v == "--panetide-rollback")
+    #[cfg(not(target_os = "macos"))]
+    return crate::platform::updates::mark("healthy", CURRENT);
+    #[cfg(target_os = "macos")]
+    {
+        mark("healthy", CURRENT);
+        std::env::args().any(|v| v == "--panetide-rollback")
+    }
 }
 
 #[cfg(test)]

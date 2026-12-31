@@ -1,6 +1,8 @@
 //! Only the user-chosen browser can service a request. Shared extension assets
 //! contain no account identifiers. A separate handle binds each chat and route.
 pub(crate) mod host;
+#[cfg(not(target_os = "macos"))]
+mod portable;
 use super::*;
 pub use host::Hub;
 use serde_json::{json, Value};
@@ -89,6 +91,8 @@ pub(crate) fn rollback(files: Vec<PathBuf>) {
     let expected = manifest(&exe).to_string();
     for file in files {
         if !file.is_symlink() && fs::read_to_string(&file).is_ok_and(|s| s == expected) {
+            #[cfg(windows)]
+            let _ = portable::unpublish(&file);
             let _ = fs::remove_file(file);
         }
     }
@@ -116,16 +120,23 @@ fn inventory(refresh: bool) -> Value {
     static CACHE: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
     let mut guard = CACHE.lock().unwrap();
     if refresh || guard.is_none() {
-        extern "C" {
-            fn pt_browser_info() -> *mut std::ffi::c_char;
+        #[cfg(not(target_os = "macos"))]
+        {
+            *guard = Some(portable::inventory());
         }
-        unsafe {
-            let ptr = pt_browser_info();
-            if ptr.is_null() {
-                return json!({});
+        #[cfg(target_os = "macos")]
+        {
+            extern "C" {
+                fn pt_browser_info() -> *mut std::ffi::c_char;
             }
-            *guard = serde_json::from_slice(std::ffi::CStr::from_ptr(ptr).to_bytes()).ok();
-            libc::free(ptr.cast());
+            unsafe {
+                let ptr = pt_browser_info();
+                if ptr.is_null() {
+                    return json!({});
+                }
+                *guard = serde_json::from_slice(std::ffi::CStr::from_ptr(ptr).to_bytes()).ok();
+                libc::free(ptr.cast());
+            }
         }
     }
     guard.clone().unwrap_or_default()
@@ -135,7 +146,10 @@ fn executable(name: &str) -> Option<PathBuf> {
         return None;
     }
     let path = PathBuf::from(inventory(false)[name].as_str()?);
-    path.is_dir().then_some(path)
+    #[cfg(target_os = "macos")]
+    return path.is_dir().then_some(path);
+    #[cfg(not(target_os = "macos"))]
+    path.is_file().then_some(path)
 }
 fn installed() -> Vec<&'static str> {
     ["edge", "chrome"]
@@ -144,7 +158,21 @@ fn installed() -> Vec<&'static str> {
         .collect()
 }
 fn registration(data: &Path, name: &str) -> Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
     let mut base = dirs::data_local_dir().ok_or("找不到浏览器目录")?;
+    #[cfg(target_os = "linux")]
+    let mut base = dirs::config_dir().ok_or("找不到浏览器目录")?;
+    #[cfg(windows)]
+    let mut base = browser_root(data).join("Browser");
+    #[cfg(target_os = "linux")]
+    let path = if name == "edge" {
+        "microsoft-edge"
+    } else {
+        "google-chrome"
+    };
+    #[cfg(windows)]
+    let path = name;
+    #[cfg(target_os = "macos")]
     let path = if name == "edge" {
         "Microsoft Edge"
     } else {
@@ -160,6 +188,7 @@ fn registration(data: &Path, name: &str) -> Result<PathBuf, String> {
         .join(format!("{HOST}.json")))
 }
 fn write_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     let parent = path.parent().ok_or("目录无效")?;
     let work = parent.join(format!(".{}.tmp", Uuid::new_v4()));
@@ -168,11 +197,10 @@ fn write_file(path: &Path, contents: &[u8]) -> Result<(), String> {
         if !parent.symlink_metadata()?.is_dir() || path.is_symlink() {
             return Err(std::io::Error::other("invalid path"));
         }
-        let mut f = fs::OpenOptions::new()
-            .mode(0o600)
-            .create_new(true)
-            .write(true)
-            .open(&work)?;
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut f = options.create_new(true).write(true).open(&work)?;
         f.write_all(contents)?;
         f.sync_all()?;
         drop(f);
@@ -210,6 +238,8 @@ pub(crate) fn unregister_bundle(data: &Path, exe: &Path) -> Result<(), String> {
                 .and_then(|v| serde_json::from_slice::<Value>(&v).ok())
                 .is_some_and(|v| v["path"] == json!(exe))
         {
+            #[cfg(windows)]
+            portable::unpublish(&path)?;
             fs::remove_file(path).map_err(|e| e.to_string())?;
         }
     }
@@ -241,6 +271,10 @@ fn register(data: &Path, program: &Path, browsers: &[&str]) -> Result<(), String
             if fs::read_to_string(&file).ok().as_deref() != Some(&content) {
                 return Err(format!("{name} 浏览器连接注册校验失败"));
             }
+        }
+        #[cfg(windows)]
+        if crate::storage::location().as_deref() == Some(browser_root(data)) {
+            portable::publish(name, &file)?
         }
     }
     Ok(())
@@ -328,6 +362,8 @@ pub fn remove_disabled(data: &Path, name: &str) -> Result<(), String> {
     }
     let file = registration(data, name)?;
     if ours(&file) {
+        #[cfg(windows)]
+        portable::unpublish(&file)?;
         fs::remove_file(file).map_err(|_| "浏览器已停用，连接文件未能移除")?;
     }
     Ok(())
@@ -371,6 +407,8 @@ pub(super) fn reset(app: &AppHandle, remove: bool) -> Result<(), String> {
     for name in ["edge", "chrome"] {
         let path = registration(base, name)?;
         if ours(&path) {
+            #[cfg(windows)]
+            portable::unpublish(&path)?;
             fs::remove_file(&path).map_err(|_| "本机已撤权，浏览器连接文件未能移除")?
         }
     }
@@ -410,12 +448,18 @@ pub async fn browser_control(
         match action.as_str() {
             "status" => {},
             "folder" => {
+                #[cfg(not(target_os="macos"))]
+                crate::documents::open_local(&extension(d.tools()),"open",None,None,None)?;
+                #[cfg(target_os="macos")]
                 open(Command::new("/usr/bin/open").arg("-R").arg(extension(d.tools())), "无法显示扩展目录")?;
             }
             "manage" => {
                 configure(d.tools(), &opts)?;
                 let url = if name == "edge" { "edge://extensions" } else { "chrome://extensions" };
                 let app=executable(name).ok_or("未找到该浏览器")?;
+                #[cfg(not(target_os="macos"))]
+                portable::launch(&app,Some(url))?;
+                #[cfg(target_os="macos")]
                 open(Command::new("/usr/bin/open").arg("-a").arg(app).arg(url), "无法打开扩展管理，请在浏览器中打开扩展页面")?;
             }
             "release" => {
@@ -427,6 +471,7 @@ pub async fn browser_control(
     }).await
 }
 
+#[cfg(target_os = "macos")]
 fn open(command: &mut Command, reason: &str) -> Result<(), String> {
     if command.status().is_ok_and(|s| s.success()) {
         Ok(())
@@ -496,6 +541,9 @@ pub(super) fn plan(task: &Task<'_>) -> Result<Plan, String> {
     let name = &task.options.browser;
     if !d.browser.connected(name) && !matches!(op, "browser_release" | "browser_capture") {
         let app = executable(name).ok_or("找不到目标浏览器")?;
+        #[cfg(not(target_os = "macos"))]
+        portable::launch(&app, None)?;
+        #[cfg(target_os = "macos")]
         Command::new("/usr/bin/open")
             .arg("-g")
             .arg(app)
@@ -586,6 +634,7 @@ pub(super) fn plan(task: &Task<'_>) -> Result<Plan, String> {
 fn upload(task: &Task<'_>, plan: &Plan) -> Result<Value, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use std::io::Read;
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     use tauri_plugin_dialog::DialogExt;
     let expected = plan.expected.as_ref().ok_or("网页尚未确认")?;
@@ -608,9 +657,16 @@ fn upload(task: &Task<'_>, plan: &Plan) -> Result<Value, String> {
         .and_then(|v| v.to_str())
         .filter(|s| !s.starts_with('.') && !s.chars().any(char::is_control))
         .ok_or("请选择普通文件")?;
-    let mut input = fs::OpenOptions::new()
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let mut input = options
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&path)
         .map_err(|_| "无法读取所选文件")?;
     let meta = input.metadata().map_err(|e| e.to_string())?;

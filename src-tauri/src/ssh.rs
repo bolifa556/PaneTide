@@ -57,7 +57,6 @@ pub struct Target {
     pub runtime: RuntimeKind,
     pub codex: String,
     pub root: String,
-    #[cfg(unix)]
     #[serde(skip)]
     pub control: Option<std::sync::Arc<crate::multiplex::Control>>,
 }
@@ -123,6 +122,46 @@ fn read_aliases(
         }
     }
 }
+pub(crate) fn login_error(msg: &str) -> String {
+    let reason = msg.to_lowercase();
+    if reason.contains("identification has changed") || reason.contains("offending ") {
+        return "服务器指纹已变化，已停止连接。请先向管理员核对新指纹".into();
+    }
+    if reason.contains("host key verification failed") || reason.contains("no matching host key") {
+        return "无法核实服务器指纹，请在系统终端核对主机身份后再连接".into();
+    }
+    if reason.contains("bad permissions") || reason.contains("unprotected private key") {
+        return "私钥权限过宽，请限制为仅当前用户可读".into();
+    }
+    if reason.contains("invalid format") || reason.contains("error in libcrypto") {
+        return "无法读取私钥，请选择对应的私钥文件，勿选 .pub 公钥".into();
+    }
+    if reason.contains("permission denied") {
+        return if reason.contains("keyboard-interactive") {
+            "SSH 验证未通过或已取消，请检查密钥和验证码".into()
+        } else {
+            "SSH 登录未通过，请检查用户和所选私钥".into()
+        };
+    }
+    if reason.contains("connection refused") {
+        return "服务器拒绝连接，请检查 SSH 端口和服务状态".into();
+    }
+    if reason.contains("could not resolve hostname") {
+        return "无法解析服务器地址，请检查主机名和网络".into();
+    }
+    if reason.contains("timed out")
+        || reason.contains("no route to host")
+        || reason.contains("network is unreachable")
+    {
+        return "SSH 连接超时，请检查网络和服务器地址".into();
+    }
+    if msg.is_empty() {
+        "SSH 验证已取消或连接已结束".into()
+    } else {
+        format!("SSH 连接失败 · {msg}")
+    }
+}
+
 pub fn executable() -> &'static str {
     #[cfg(target_os = "macos")]
     {
@@ -132,6 +171,12 @@ pub fn executable() -> &'static str {
     {
         "ssh"
     }
+}
+pub fn channel_program() -> PathBuf {
+    #[cfg(windows)]
+    return crate::platform::root().join("runtime/pt-channel.exe");
+    #[cfg(unix)]
+    PathBuf::from(executable())
 }
 #[cfg(target_os = "windows")]
 fn hide(cmd: &mut Command) {
@@ -186,7 +231,6 @@ pub fn hosts() -> Vec<Target> {
         .collect()
 }
 // Verify just this alias instead of spawning one ssh process per config entry.
-#[cfg(unix)]
 pub fn alias_matches(t: &Target) -> bool {
     if !safe_host(&t.alias) {
         return false;
@@ -221,6 +265,22 @@ impl Target {
         Ok(t)
     }
 
+    pub fn channel_args(&self, tty: bool, command: String) -> Result<Vec<String>, String> {
+        #[cfg(unix)]
+        {
+            let mut args = self.ssh_args(tty)?;
+            args.push(command);
+            Ok(args)
+        }
+        #[cfg(windows)]
+        {
+            self.control
+                .as_ref()
+                .ok_or("请先连接服务器")?
+                .channel(tty, command)
+        }
+    }
+    #[cfg(any(unix, test))]
     pub fn ssh_args(&self, tty: bool) -> Result<Vec<String>, String> {
         #[cfg(unix)]
         if let Some(control) = &self.control {
@@ -287,7 +347,6 @@ impl Target {
         Ok(args)
     }
     pub fn start_login(&mut self) -> Result<(), String> {
-        #[cfg(unix)]
         if self.control.is_none() {
             self.control = Some(std::sync::Arc::new(crate::multiplex::Control::connect(
                 self,
@@ -314,7 +373,6 @@ impl Target {
         timeout: u64,
     ) -> Result<String, String> {
         let result = execute(self.command(cmd)?, input, timeout);
-        #[cfg(unix)]
         if result
             .as_ref()
             .is_err_and(|e| e.starts_with("SSH 通道被拒绝"))
@@ -326,10 +384,10 @@ impl Target {
         result
     }
     pub(crate) fn command(&self, cmd: &str) -> Result<Command, String> {
-        let mut proc = Command::new(executable());
+        let mut proc = Command::new(channel_program());
         hide(&mut proc);
         // Host-side profile and picker calls run outside a container.
-        proc.args(self.ssh_args(false)?).arg(private_command(cmd));
+        proc.args(self.channel_args(false, private_command(cmd))?);
         Ok(proc)
     }
     pub fn inside(&self, cmd: &str) -> String {
@@ -344,7 +402,7 @@ impl Target {
 
 // The launcher may change HOME. Resolve the private tools inside the selected
 // runtime, and only for PaneTide helpers. No login shell startup file is touched.
-fn private_command(cmd: &str) -> String {
+pub(crate) fn private_command(cmd: &str) -> String {
     if !cmd.starts_with("python3 ") {
         return cmd.into();
     }
@@ -377,7 +435,9 @@ pub(crate) fn execute_reporting(
     timeout: u64,
     progress: Option<tauri::ipc::Channel<serde_json::Value>>,
 ) -> Result<String, String> {
-    let local = cmd.get_program() != std::ffi::OsStr::new(executable());
+    let local = cmd.get_program() != channel_program().as_os_str()
+        && cmd.get_program() != std::ffi::OsStr::new(executable());
+    crate::platform::hidden(&mut cmd);
     let mut p = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -26,20 +26,17 @@ fn migrate(old: &Path, dest: &Path) -> io::Result<()> {
             return Err(io::Error::other("PaneTide 数据目录异常"));
         }
     }
-    let private = |d: &Path| -> io::Result<()> {
-        let mut b = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            b.mode(0o700);
-        }
-        b.create(d)
-    };
+    let private = crate::platform::create_private;
     if !base.exists() {
         private(base)?
     }
     if !dest.exists() {
-        if old.exists() {
+        // WebView2 creates and locks its own profile before setup. Move a
+        // legacy PaneTide store only when its application marker is present.
+        if old.join("device-id").is_file()
+            || old.join("personal.json").is_file()
+            || old.join("accounts.json").is_file()
+        {
             fs::rename(old, dest)?
         } else {
             private(dest)?
@@ -189,10 +186,9 @@ pub async fn usage_remote(
     .await
 }
 
-#[cfg(target_os = "macos")]
 fn check_desktop(root: &Path, id: &str) -> Result<Vec<Uuid>, String> {
     if root.join("accounts").exists() {
-        return Err("这台 Mac 有其他 PaneTide 账号，卸载时会保留本机数据。".into());
+        return Err("这台设备有其他 PaneTide 账号，卸载时会保留本机数据。".into());
     }
     if root.is_symlink()
         || root.parent().is_none_or(|p| p.is_symlink())
@@ -209,6 +205,21 @@ fn check_desktop(root: &Path, id: &str) -> Result<Vec<Uuid>, String> {
         let kind = item.file_type().map_err(|e| e.to_string())?;
         if kind.is_dir() && matches!(name, "agents" | "environment" | "toolchain") {
             return Err("数据目录内有程序或依赖，卸载时会保留本机数据。".into());
+        }
+        #[cfg(windows)]
+        if kind.is_dir() && name == "credentials" {
+            for entry in fs::read_dir(item.path()).map_err(|e| e.to_string())? {
+                let credential = entry.map_err(|e| e.to_string())?;
+                let key = credential.file_name();
+                let key = key.to_str().ok_or("凭据目录异常")?;
+                if key.len() != 64
+                    || !key.bytes().all(|b| b.is_ascii_hexdigit())
+                    || !credential.file_type().is_ok_and(|t| t.is_file())
+                {
+                    return Err("凭据目录内有未知文件，卸载时会保留本机数据。".into());
+                }
+            }
+            continue;
         }
         if kind.is_dir()
             && matches!(
@@ -277,18 +288,10 @@ pub async fn check_local_cleanup(
 ) -> Result<(), String> {
     let data = state.data.clone();
     blocking(move || {
-        #[cfg(target_os = "macos")]
-        {
-            if location().as_ref() != Some(&data) {
-                return Err("卸载时会保留本机各账号的数据。".into());
-            }
-            check_desktop(&data, &device).map(|_| ())
+        if location().as_ref() != Some(&data) {
+            return Err("卸载时会保留本机各账号的数据。".into());
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (device, data);
-            Err("请通过系统应用管理卸载".into())
-        }
+        check_desktop(&data, &device).map(|_| ())
     })
     .await
 }
@@ -304,66 +307,70 @@ pub async fn uninstall_desktop(
     if node.station.id != device || !installation_root(&state.data, &base) {
         return Err("仅可在本机正式应用操作".into());
     }
-    if node.serving()
-        || state.pool.in_use()
-        || servers::entries(&state)
-            .iter()
-            .any(|s| s.pool.in_use() || s.session.lock().unwrap().is_some())
-    {
-        return Err("请先断开服务器并关闭终端".into());
+    if node.serving() {
+        return Err("其他设备正在使用本机，请结束共享会话后再卸载。".into());
     }
-    #[cfg(target_os = "macos")]
+    if state.pool.in_use() {
+        return Err("本机仍有会话。请在对话标题菜单中选择「关闭连接」或「结束终端」。".into());
+    }
+    if servers::entries(&state)
+        .iter()
+        .any(|s| s.pool.in_use() || s.session.lock().unwrap().is_some())
     {
+        return Err("请先在「设备管理」中断开服务器连接，再卸载应用。".into());
+    }
+    if purge && base != state.data {
+        return Err("卸载时会保留本机各账号的数据。".into());
+    }
+    blocking(move || {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        if !exe.ends_with("PaneTide.app/Contents/MacOS/panetide") {
-            return Err("请使用已安装的应用".into());
-        }
-        let bundle = exe.ancestors().nth(3).unwrap().to_owned();
-        let root = base;
-        if purge && root != state.data {
-            return Err("卸载时会保留本机各账号的数据。".into());
-        }
-        blocking(move || {
-            if purge {
-                let ids = check_desktop(&root, &device)?;
-                for id in ids {
-                    crate::profile::remember::forget(id)?
-                }
-                for suffix in ["", ".internet", ".activity"] {
-                    if let Err(e) = security_framework::passwords::delete_generic_password(
-                        "dev.panetide.desktop.node.v1",
-                        &format!("{device}{suffix}"),
-                    ) {
-                        if e.code() != -25300 {
-                            return Err("请解锁钥匙串后重试".into());
-                        }
-                    }
-                }
+        #[cfg(target_os = "macos")]
+        let bundle = {
+            if !exe.ends_with("PaneTide.app/Contents/MacOS/panetide") {
+                return Err("请使用已安装的应用".into());
             }
-            crate::local_tools::browser::unregister_bundle(&root, &exe)?;
+            exe.ancestors().nth(3).unwrap().to_owned()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let bundle = crate::platform::removal::inspect()?;
+        if purge {
+            for id in check_desktop(&base, &device)? {
+                crate::profile::remember::forget(id)?
+            }
+            for suffix in ["", ".internet", ".activity"] {
+                crate::platform::vault::remove(
+                    "dev.panetide.desktop.node.v1",
+                    &format!("{device}{suffix}"),
+                )?;
+            }
+        }
+        crate::local_tools::browser::unregister_bundle(&base, &exe)?;
+        #[cfg(target_os = "macos")]
+        {
             let mut trash = std::process::Command::new("/usr/bin/osascript");
             trash
                 .args(["-l", "JavaScript", "-e", include_str!("trash.js")])
                 .arg(bundle);
             if purge {
-                trash.arg(root);
+                trash.arg(base);
             }
             if !trash.status().map_err(|e| e.to_string())?.success() {
                 return Err("移到废纸篓失败，请检查目录权限".into());
             }
-            app.exit(0);
-            Ok(())
-        })
-        .await
-    }
-    #[cfg(not(target_os = "macos"))]
-    Err("请通过系统应用管理卸载".into())
+        }
+        #[cfg(not(target_os = "macos"))]
+        crate::platform::removal::trash(bundle, purge.then_some(base.as_path()))?;
+        #[cfg(windows)]
+        crate::platform::alerts::unregister();
+        app.exit(0);
+        Ok(())
+    })
+    .await
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    #[cfg(target_os = "macos")]
     fn uninstall_keeps_other_accounts_and_managed_programs() {
         let base = std::env::temp_dir().join(Uuid::new_v4().to_string());
         fs::create_dir(&base).unwrap();
@@ -383,6 +390,17 @@ mod tests {
         fs::create_dir(base.join("agents")).unwrap();
         assert!(check_desktop(&base, &id.to_string()).is_err());
         fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn browser_profile_is_not_a_legacy_user_store() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let old = root.join("app");
+        let dest = root.join(".panetide/desktop");
+        fs::create_dir_all(old.join("EBWebView")).unwrap();
+        migrate(&old, &dest).unwrap();
+        assert!(old.join("EBWebView").is_dir());
+        assert!(dest.is_dir() && !dest.join("EBWebView").exists());
+        fs::remove_dir_all(root).unwrap()
     }
     #[test]
     fn only_managed_cache_is_removed() {

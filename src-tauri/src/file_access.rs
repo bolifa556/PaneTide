@@ -177,7 +177,7 @@ pub(crate) fn shared_part(target: ssh::Target, cwd: &str, args: &Value) -> Resul
         || path.starts_with("//")
         || path.split('/').any(|s| s == "..")
         || (path.starts_with('~') && !path.starts_with("~/"))
-        || !Path::new(cwd).is_absolute()
+        || !cwd.starts_with('/')
         || cwd == "/"
     {
         return Err("无法确认共享文件路径".into());
@@ -197,7 +197,11 @@ pub(crate) fn shared_part(target: ssh::Target, cwd: &str, args: &Value) -> Resul
 impl Source {
     fn resolve(app: &tauri::AppHandle, state: &Desktop, r: &Request) -> Result<Self, String> {
         ssh::check_path(&r.path)?;
-        if r.path.is_empty() || r.path.starts_with("//") || r.path.split('/').any(|v| v == "..") {
+        if r.path.is_empty()
+            || r.path.starts_with("//")
+            || r.path.starts_with('\\')
+            || r.path.split(['/', '\\']).any(|v| v == "..")
+        {
             return Err("无法确认文件路径".into());
         }
         let node = state.node()?;
@@ -677,7 +681,7 @@ mod tests {
     use super::*;
     use std::process::Command;
     fn remote(base: &Path) -> Command {
-        let mut cmd = Command::new("python3");
+        let mut cmd = crate::platform::python_command();
         cmd.env("HOME", base)
             .args(["-I", "-c", include_str!("document_read.py")]);
         cmd

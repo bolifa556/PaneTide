@@ -68,13 +68,39 @@ impl Shell {
         vars
     }
     fn command(&self, cmd: &str) -> std::process::Command {
+        #[cfg(windows)]
+        if let Some(mut c) = copy_command(cmd) {
+            c.current_dir(&self.home).env_clear().envs(self.env());
+            return c;
+        }
         let mut c = std::process::Command::new(&self.exe);
+        crate::platform::hidden(&mut c);
         c.current_dir(&self.home)
             .env_clear()
             .envs(self.env())
             .args(self.args(Some(cmd)));
         c
     }
+}
+// pt cp sends the same audited Python transfer worker on every OS.
+// Match the complete worker before translating its POSIX argument quoting.
+#[cfg(windows)]
+fn copy_command(text: &str) -> Option<std::process::Command> {
+    if !text.starts_with("python3 -I -c ") {
+        return None;
+    }
+    let args = shell_words::split(text).ok()?;
+    let source = include_str!("panetide_cli.py")
+        .split_once("COPY_WORKER = r\"\"\"")?
+        .1
+        .split_once("\"\"\"")?
+        .0;
+    if args.len() != 8 || args[3] != source || !matches!(args[4].as_str(), "read" | "write") {
+        return None;
+    }
+    let mut cmd = crate::platform::python_command();
+    cmd.args(&args[1..]);
+    Some(cmd)
 }
 pub fn shell_path() -> Result<String, String> {
     Ok(Shell::current()?.exe.display().to_string())
@@ -242,12 +268,13 @@ async fn serve_in<T: AsyncRead + AsyncWrite + Unpin>(
             stream_pty(&mut r, &mut w, c).await
         }
         Request::Ssh(args, false) => {
-            let mut c = std::process::Command::new(crate::ssh::executable());
+            let mut c = std::process::Command::new(crate::ssh::channel_program());
+            crate::platform::hidden(&mut c);
             c.args(args);
             stream_command(&mut r, &mut w, c).await
         }
         Request::Ssh(args, true) => {
-            let mut c = CommandBuilder::new(crate::ssh::executable());
+            let mut c = CommandBuilder::new(crate::ssh::channel_program());
             c.args(args);
             stream_pty(&mut r, &mut w, c).await
         }

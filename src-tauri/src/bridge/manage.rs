@@ -66,7 +66,7 @@ fn view(d: &Desktop) -> Result<PluginState, String> {
             .filter(|a| a.conn.device.route == route)
             .ok_or("登录状态已变化")?;
     }
-    #[cfg(target_os = "macos")]
+
     if state.active.installed.contains_key(&Plugin::Browser) {
         state.browser_fault = local_tools::browser::ensure(d, route).err();
     }
@@ -80,7 +80,6 @@ fn view(d: &Desktop) -> Result<PluginState, String> {
     if !state.link {
         inner.cancel(None);
         inner.seen.clear();
-        #[cfg(unix)]
         {
             inner.connecting = None;
             inner.link.take();
@@ -99,7 +98,6 @@ pub async fn plugin_state(state: crate::servers::Scope) -> Result<PluginState, S
     let d = state.inner().clone();
     blocking(move || {
         let state = view(&d)?;
-        #[cfg(unix)]
         if state.active.online {
             crate::network::account::sync(&d);
         }
@@ -126,12 +124,6 @@ fn connect(app: AppHandle, d: &Desktop, route: Uuid) -> Result<PluginState, Stri
     if !status.link || status.active.online {
         return Ok(status);
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (app, c);
-        Err("当前系统暂不支持回连".into())
-    }
-    #[cfg(unix)]
     {
         // Serialize with a simultaneous first turn on this same SSH route.
         // Re-read settings only after releasing the publication lock.
@@ -171,7 +163,6 @@ fn connect(app: AppHandle, d: &Desktop, route: Uuid) -> Result<PluginState, Stri
 // WKWebView may suspend its visibility timer while another window is in front.
 // Do not require TCP/Unix forwarding on a server used only for native work.
 pub(crate) fn prepare_channel(d: &Desktop, c: &Connection, required: bool) -> Result<(), String> {
-    #[cfg(unix)]
     if !d.bridge.0.lock().unwrap().status().online {
         if let Some(app) = crate::APP.get() {
             let route = c.device.route;
@@ -193,8 +184,6 @@ pub(crate) fn prepare_channel(d: &Desktop, c: &Connection, required: bool) -> Re
             }
         }
     }
-    #[cfg(not(unix))]
-    let _ = required;
     d.bridge.prepare_program(c)
 }
 
@@ -331,7 +320,7 @@ pub async fn plugin_inventory(
             ensure_history(&root)?;
         }
         let mut browser_fault = None;
-        #[cfg(target_os = "macos")]
+
         let mut removed_browsers = Vec::new();
         if let Some(plugin) = plugin {
             match action.as_deref() {
@@ -345,10 +334,10 @@ pub async fn plugin_inventory(
                     }
                     let mut package = Component::new(plugin);
                     local_tools::validate_options(plugin, &package.options)?;
-                    #[cfg(target_os = "macos")]
+
                     let fresh_browser = plugin == Plugin::Browser
                         && local_tools::browser::extension_missing(&root.data);
-                    #[cfg(target_os = "macos")]
+
                     let new_files = if plugin == Plugin::Browser {
                         local_tools::browser::unregistered(root.tools())
                     } else {
@@ -357,7 +346,6 @@ pub async fn plugin_inventory(
                     let installed =
                         local_tools::install(root.tools(), plugin, &mut package.options).and_then(
                             |()| {
-                                #[cfg(target_os = "macos")]
                                 if plugin == Plugin::Browser && !package.options.browsers.is_empty()
                                 {
                                     root.browser.start(
@@ -372,7 +360,6 @@ pub async fn plugin_inventory(
                             },
                         );
                     if let Err(error) = installed {
-                        #[cfg(target_os = "macos")]
                         if plugin == Plugin::Browser {
                             root.browser.shutdown(false);
                             local_tools::browser::rollback(new_files);
@@ -403,7 +390,6 @@ pub async fn plugin_inventory(
                     }
                 }
                 Some("configure") => {
-                    #[cfg(target_os = "macos")]
                     let mut new_files = Vec::new();
                     let entry = prefs
                         .packages
@@ -419,7 +405,7 @@ pub async fn plugin_inventory(
                         {
                             crate::endpoint::check()?;
                         }
-                        #[cfg(target_os = "macos")]
+
                         if plugin == Plugin::Browser && entry.options.browsers != options.browsers {
                             new_files = local_tools::browser::unregistered(root.tools());
                             removed_browsers.extend(
@@ -434,7 +420,6 @@ pub async fn plugin_inventory(
                         entry.options = options;
                     }
                     if let Err(e) = preferences::save(&dir, plugin, &prefs) {
-                        #[cfg(target_os = "macos")]
                         if plugin == Plugin::Browser {
                             local_tools::browser::rollback(new_files);
                         }
@@ -498,7 +483,7 @@ pub async fn plugin_inventory(
                     std::thread::spawn(move || publish(&d, route));
                 }
             }
-            #[cfg(target_os = "macos")]
+
             if kind == Plugin::Browser && action.as_deref() != Some("uninstall") {
                 let mut enabled = root.bridge.setup_options(root.pool.owner(), kind)?.browsers;
                 for d in crate::servers::entries(&root) {
@@ -542,7 +527,7 @@ pub async fn plugin_inventory(
             .filter(|(k, p)| p.pending && p.intact(**k))
             .map(|(k, p)| (*k, p.options.clone()))
             .collect();
-        #[cfg(target_os = "macos")]
+
         if (plugin.is_none() || plugin == Some(Plugin::Browser))
             && (result.active.installed.contains_key(&Plugin::Browser)
                 || result.preparing.contains_key(&Plugin::Browser))
@@ -588,7 +573,7 @@ mod tests {
             set_permissions(&mut inner, saved.clone());
         }
         assert!(bridge.options(route, kind).is_err());
-        #[cfg(target_os = "macos")]
+
         {
             assert!(bridge.setup_options(route, kind).is_err());
             bridge.0.lock().unwrap().local = true;

@@ -314,7 +314,7 @@ export function HostForm({
   )
 }
 
-type Challenge = { id: string; host: string; prompt: string }
+type Challenge = { id: string; host: string; prompt: string; fingerprint?: string }
 export function SSHVerification() {
   const [queue, set] = useState<Challenge[]>([])
   const [q] = queue
@@ -344,34 +344,49 @@ export function SSHVerification() {
       <Dialog.Portal>
         <Dialog.Overlay className="ssh-shade" />
         <Dialog.Content className="ssh-dialog">
-          <Dialog.Title>{password || passphrase ? 'SSH 验证' : '双重验证'}</Dialog.Title>
+          <Dialog.Title>
+            {q.fingerprint ? '核对服务器指纹' : password || passphrase ? 'SSH 验证' : '双重验证'}
+          </Dialog.Title>
           <Dialog.Description>{q.host}</Dialog.Description>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              reply(e.currentTarget.answer.value)
-            }}
-          >
-            {!password &&
-              !passphrase &&
-              !/^(?:\([^)]*\)\s*)?(?:verification code|otp|验证码)[:：]?$/i.test(q.prompt.trim()) &&
-              q.prompt && <p className="quiet">{q.prompt}</p>}
-            <div className="field">
-              <input
-                name="answer"
-                autoFocus
-                required
-                aria-label={label}
-                type="password"
-                placeholder={'输入' + label}
-                autoComplete={password || passphrase ? 'off' : 'one-time-code'}
-              />
-            </div>
-            <div className="ssh-buttons">
-              <Dialog.Close type="button">取消</Dialog.Close>
-              <button className="primary">验证</button>
-            </div>
-          </form>
+          {q.fingerprint ? (
+            <>
+              <code className="host-fingerprint">SHA256:{q.fingerprint}</code>
+              <p>首次连接此服务器。请从可信来源确认指纹一致后再继续。</p>
+              <div className="ssh-buttons">
+                <Dialog.Close type="button">取消</Dialog.Close>
+                <button type="button" className="primary" onClick={() => reply('yes')}>
+                  信任并连接
+                </button>
+              </div>
+            </>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                reply(e.currentTarget.answer.value)
+              }}
+            >
+              {!password &&
+                !passphrase &&
+                !/^(?:\([^)]*\)\s*)?(?:verification code|otp|验证码)[:：]?$/i.test(q.prompt.trim()) &&
+                q.prompt && <p className="quiet">{q.prompt}</p>}
+              <div className="field">
+                <input
+                  name="answer"
+                  autoFocus
+                  required
+                  aria-label={label}
+                  type="password"
+                  placeholder={'输入' + label}
+                  autoComplete={password || passphrase ? 'off' : 'one-time-code'}
+                />
+              </div>
+              <div className="ssh-buttons">
+                <Dialog.Close type="button">取消</Dialog.Close>
+                <button className="primary">验证</button>
+              </div>
+            </form>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

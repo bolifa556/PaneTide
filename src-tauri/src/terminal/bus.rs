@@ -552,7 +552,6 @@ impl Driver {
                 self.notify(1)
             }
             attempt += 1;
-            #[cfg(unix)]
             if self.target.control.as_ref().is_some_and(|c| !c.usable()) {
                 let owner = self.owner;
                 let launcher = self.target.launcher.clone();
@@ -577,7 +576,6 @@ impl Driver {
     }
 }
 
-#[cfg(unix)]
 fn repair(owner: Uuid, launcher: &str) -> Result<Arc<crate::multiplex::Control>, String> {
     let app = crate::APP.get().ok_or("应用已退出")?;
     let desktop = crate::servers::owner(app, owner)?;

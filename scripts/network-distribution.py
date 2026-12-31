@@ -10,24 +10,36 @@ import sys
 import zipfile
 
 root = Path(__file__).resolve().parent.parent
-binary = Path(sys.argv[1]).resolve(strict=True)
-archive = binary.with_suffix(".source.zip")
-packages = json.loads(
-    subprocess.check_output(
+artifact = Path(sys.argv[1]).resolve()
+archive = (
+    artifact
+    if artifact.name.endswith(".source.zip")
+    else artifact.with_suffix(".source.zip")
+)
+targets = sys.argv[2:] or [
+    subprocess.check_output(["rustc", "-vV"], text=True)
+    .split("host: ")[1]
+    .splitlines()[0]
+]
+sources = {}
+for target in targets:
+    data = subprocess.check_output(
         [
             "cargo",
             "metadata",
+            "--manifest-path",
+            "Cargo.toml",
             "--offline",
             "--locked",
             "--format-version",
             "1",
             "--filter-platform",
-            subprocess.check_output(["rustc", "-vV"], text=True)
-            .split("host: ")[1]
-            .splitlines()[0],
+            target,
         ]
     )
-)["packages"]
+    for package in json.loads(data)["packages"]:
+        sources[package["id"]] = package
+packages = sources.values()
 credits = []
 notices = collections.defaultdict(list)
 for crate in sorted(packages, key=lambda a: (a["name"], a["version"])):
@@ -58,6 +70,7 @@ with zipfile.ZipFile(
         ):
             out.write(f, f.relative_to(root))
     out.write(root / "scripts/build-network.sh", "scripts/build-network.sh")
+    out.write(root / "scripts/build-portable.sh", "scripts/build-portable.sh")
     out.write(root / "scripts/release-paths.sh", "scripts/release-paths.sh")
     out.write(root / "scripts/sign-macos.py", "scripts/sign-macos.py")
     out.write(

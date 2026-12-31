@@ -63,6 +63,7 @@ export function targetOf(raw?: string) {
     .replace(/:\d+(?::\d+)?$/, '')
   try {
     path = decodeURIComponent(path)
+    if (/^file:\/\//i.test(raw)) path = path.replace(/^\/([a-z]:\/)/i, '$1')
   } catch {
     return
   }

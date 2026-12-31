@@ -16,6 +16,10 @@
       "linux-x64": [
         "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz",
         "5d27b2b25f8a142815bf412d9a0bbde5e0cba4839f04616e6032f142b190736a"
+      ],
+      "windows-x64": [
+        "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/windows-x64/cli_windows_x64.exe",
+        "3f01a04dff7563f0d88090016de55a3efcbc30fce91b129b0e74565474eb1054"
       ]
     },
     "version": "1.6.2"
@@ -37,6 +41,10 @@
       "linux-x64": [
         "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.358.tgz",
         "849ceaecafa85b02d901ee95969080be4d961376502b26f34af7811376bef550f920240792873e279c2ed5a89a6c9b9369f308987112f62f4241823a2df17528"
+      ],
+      "windows-x64": [
+        "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.358.tgz",
+        "6fdc92e6012741319b36cbb714885baa5810f60ed8a6573d542656b8e1d1d98e1673df7a899feef3edc113c5b62243c69f4fa2aa7697ffb810f8d65b2f738718"
       ]
     },
     "version": "2.1.358"
@@ -76,6 +84,10 @@
       "linux-x64": [
         "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz",
         "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937"
+      ],
+      "windows-x64": [
+        "https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip",
+        "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
       ]
     },
     "version": "24.24.0"
@@ -97,6 +109,10 @@
       "linux-x64": [
         "https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-linux-x64.tar.gz",
         "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217"
+      ],
+      "windows-x64": [
+        "https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-windows-x64-baseline.zip",
+        "3c983d26dba540fd984ba5c49af219ac5dc59067ee45ed3b293e500b6dbd3ea6"
       ]
     },
     "version": "2.6.7"

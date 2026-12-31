@@ -2,7 +2,7 @@
 
 import base64
 import ctypes
-import fcntl
+import contextlib
 import json
 import os
 import re
@@ -28,6 +28,9 @@ if TYPE_CHECKING or __name__ != "__main__":
         marker,
         package_inventory,
         publish,
+        entry,
+        node_package,
+        private,
         release,
         semver,
         target_key,
@@ -124,14 +127,10 @@ def latest_release(index, kind):
 
 def owned(path, kind):
     meta = marker(path.parent)
-    if path.name != kind or not (meta.is_symlink() or meta.exists()):
+    if path != entry(path.parent, kind) or not (meta.is_symlink() or meta.exists()):
         return None
     for obj in (path.parent, meta, path):
-        if (
-            obj.is_symlink()
-            or obj.stat().st_uid != os.getuid()
-            or obj.stat().st_mode & 0o022
-        ):
+        if obj.is_symlink() or not private(obj, 0o022):
             raise ReleaseError("安装目录归属或权限发生变化")
     if not meta.is_file() or meta.stat().st_size > 4096 or not path.is_file():
         raise ReleaseError("安装信息损坏")
@@ -160,15 +159,14 @@ def current_agent(row):
     if marker_info and row["kind"] in NODE:
         modules = exe.parent / "node_modules"
         if modules.is_symlink() or (
-            modules.exists()
-            and (
-                not modules.is_dir()
-                or modules.stat().st_uid != os.getuid()
-                or modules.stat().st_mode & 0o022
-            )
+            modules.exists() and (not modules.is_dir() or not private(modules, 0o022))
         ):
             raise ReleaseError("依赖目录已更改，已保留原目录")
-        if row["kind"] == "codex":
+        if (
+            row["kind"] == "codex"
+            and os.name != "nt"
+            and not marker_info.get("bundledNode")
+        ):
             link = exe.parent / ".panetide-node"
             if (
                 not link.is_symlink()
@@ -230,6 +228,21 @@ def check_updates(rows, index):
 def swap(a, b):
     # Both paths have been built on the same volume. An atomic exchange leaves
     # the last good package in place even when the target filesystem refuses it.
+    if os.name == "nt":
+        backup = b.parent / "previous"
+        a.rename(backup)
+        try:
+            b.rename(a)
+        except BaseException:
+            backup.rename(a)
+            raise
+        try:
+            backup.rename(b)
+        except BaseException:
+            a.rename(b)
+            backup.rename(a)
+            raise
+        return
     libc = ctypes.CDLL(None, use_errno=True)
     x, y = os.fsencode(a), os.fsencode(b)
     if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
@@ -245,10 +258,29 @@ def swap(a, b):
 def active_program(root):
     # Library updates must not replace code under a long-lived CLI. Inspect
     # locally within the target user; never return command lines to the UI.
+    if os.name == "nt":
+        # The desktop has already checked its own sessions. Windows also
+        # prevents moving a mapped image, including a second app's launcher.
+        return False
     result = launch(["ps", "-U", str(os.getuid()), "-ww", "-o", "command="], timeout=5)
     if result.returncode:
         raise ReleaseError("无法检查程序是否仍在使用")
     return any(os.fsencode(root) + b"/" in line for line in result.stdout.splitlines())
+
+
+@contextlib.contextmanager
+def installation_lock(root):
+    if os.name == "nt":
+        from pt_windows import locked
+
+        with locked(root, 0):
+            yield marker(root).stat()
+    else:
+        import fcntl
+
+        with marker(root).open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield os.fstat(lock.fileno())
 
 
 def replace_program(row, index, expected):
@@ -257,15 +289,9 @@ def replace_program(row, index, expected):
     root = exe.parent
     if current_agent(row)["source"] != "managed":
         raise ReleaseError("请使用原安装来源更新")
-    with marker(root).open("rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ReleaseError("此程序正在更新")
+    with installation_lock(root) as acquired:
         old = owned(exe, kind)
-        if not old or not os.path.samestat(
-            os.fstat(lock.fileno()), marker(root).stat()
-        ):
+        if not old or not os.path.samestat(acquired, marker(root).stat()):
             raise ReleaseError("程序已变更，请重新检查")
         if active_program(root):
             raise ReleaseError("此 Agent 仍在运行，请在任务结束后更新")
@@ -280,7 +306,12 @@ def replace_program(row, index, expected):
         ) as tmp:
             stage = Path(tmp)
             node, npm = None, None
-            if kind in NODE:
+            if kind in NODE and (os.name == "nt" or old.get("bundledNode")):
+                node = shutil.which("node")
+                npm = node_package(node) or shutil.which("npm")
+                if not usable_node(kind, node) or not npm:
+                    raise ReleaseError("请使用完整安装包或配置 Node.js")
+            elif kind in NODE:
                 # Preserve the runtime chosen for this installation, even if
                 # another valid Node is first on PATH during the update.
                 with exe.open() as launcher:
@@ -296,7 +327,7 @@ def replace_program(row, index, expected):
                 if len(parts) != 1 or not Path(parts[0]).is_absolute():
                     raise ReleaseError("无法识别 Node.js 目录")
                 node = str(Path(parts[0]) / "node")
-                npm = shutil.which(
+                npm = node_package(node) or shutil.which(
                     "npm",
                     path=parts[0] + os.pathsep + os.environ.get("PATH", os.defpath),
                 )
@@ -319,19 +350,21 @@ def replace_program(row, index, expected):
                 if key.exists():
                     if (
                         not key.is_file()
-                        or key.stat().st_uid != os.getuid()
-                        or key.stat().st_mode & 0o077
-                        or key.stat().st_size > 1030
+                        or not private(key, 0o077)
+                        or key.stat().st_size > (4096 if os.name == "nt" else 1030)
                     ):
                         raise ReleaseError("请检查授权文件权限")
-                    os.link(key, fresh / key.name, follow_symlinks=False)
+                    if os.name == "nt":
+                        shutil.copyfile(key, fresh / key.name)
+                    else:
+                        os.link(key, fresh / key.name, follow_symlinks=False)
                     accepted.add(key.name)
             if any(p.name not in accepted for p in root.iterdir()):
                 raise ReleaseError("安装目录含额外文件，已保留原目录")
             if active_program(root):
                 raise ReleaseError("此 Agent 仍在运行，请在任务结束后更新")
             if (
-                not os.path.samestat(os.fstat(lock.fileno()), marker(root).stat())
+                not os.path.samestat(acquired, marker(root).stat())
                 or owned(exe, kind) != old
             ):
                 raise ReleaseError("程序已变更，请重新检查")
@@ -370,15 +403,11 @@ def uninstall_candidate(row, index, apply):
         return False
     if not apply:
         return True
-    with marker(root).open("rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ReleaseError("程序正在更新")
+    with installation_lock(root) as acquired:
         if active_program(root):
             raise ReleaseError("请先关闭正在使用该程序的对话")
         if (
-            not os.path.samestat(os.fstat(lock.fileno()), marker(root).stat())
+            not os.path.samestat(acquired, marker(root).stat())
             or owned(exe, kind) != saved
             or not intact()
         ):

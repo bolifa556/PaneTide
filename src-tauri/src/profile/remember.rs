@@ -25,16 +25,12 @@ pub fn provision(dir: &Path, machine: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 mod vault {
     use super::*;
-    use security_framework::passwords::{
-        delete_generic_password, get_generic_password, set_generic_password,
-    };
+    use crate::platform::vault as system;
     use zeroize::Zeroizing;
 
     const SERVICE: &str = "dev.panetide.desktop.login.v1";
-    const NOT_FOUND: i32 = -25300;
     const INVALID: &str = "登录信息已失效，请重新登录。";
 
     #[derive(Serialize, Deserialize)]
@@ -45,7 +41,7 @@ mod vault {
     }
 
     pub fn save(dir: &Path, auth: &Auth, options: Options) -> Result<(), String> {
-        #[cfg(all(debug_assertions, feature = "ui-tests"))]
+        #[cfg(all(target_os = "macos", debug_assertions, feature = "ui-tests"))]
         if crate::qa::disposable() {
             return Ok(());
         }
@@ -55,33 +51,27 @@ mod vault {
             options,
         };
         let bytes = Zeroizing::new(serde_json::to_vec(&remembered).map_err(|_| INVALID)?);
-        set_generic_password(SERVICE, &credential(dir)?.to_string(), &bytes)
-            .map_err(|_| "未能保存到钥匙串，下次启动需要重新登录。".into())
+        system::save(SERVICE, &credential(dir)?.to_string(), &bytes)
     }
 
     pub fn forget(device: Uuid) -> Result<(), String> {
-        #[cfg(all(debug_assertions, feature = "ui-tests"))]
+        #[cfg(all(target_os = "macos", debug_assertions, feature = "ui-tests"))]
         if crate::qa::disposable() {
             return Ok(());
         }
-        match delete_generic_password(SERVICE, &device.to_string()) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == NOT_FOUND => Ok(()),
-            Err(_) => Err("无法清除自动登录，请解锁钥匙串后再退出。".into()),
-        }
+        system::remove(SERVICE, &device.to_string())
     }
 
     pub fn restore(dir: &Path, desktop: Option<&crate::Desktop>) -> Result<Option<Auth>, String> {
-        #[cfg(all(debug_assertions, feature = "ui-tests"))]
+        #[cfg(all(target_os = "macos", debug_assertions, feature = "ui-tests"))]
         if crate::qa::disposable() {
             return Ok(None);
         }
         let device = device_id(dir)?;
-        let bytes = match get_generic_password(SERVICE, &credential(dir)?.to_string()) {
-            Ok(bytes) => Zeroizing::new(bytes),
-            Err(e) if e.code() == NOT_FOUND => return Ok(None),
-            Err(_) => return Err("无法读取钥匙串，请手动登录。".into()),
+        let Some(bytes) = system::read(SERVICE, &credential(dir)?.to_string())? else {
+            return Ok(None);
         };
+        let bytes = Zeroizing::new(bytes);
         let data = bytes.as_slice();
         let Remembered {
             account,
@@ -134,21 +124,7 @@ mod vault {
     }
 }
 
-#[cfg(target_os = "macos")]
 pub use vault::*;
-
-#[cfg(not(target_os = "macos"))]
-pub fn restore(_: &Path, _: Option<&crate::Desktop>) -> Result<Option<Auth>, String> {
-    Ok(None)
-}
-#[cfg(not(target_os = "macos"))]
-pub fn forget(_: Uuid) -> Result<(), String> {
-    Ok(())
-}
-#[cfg(not(target_os = "macos"))]
-pub fn save(_: &Path, _: &Auth, _: Options) -> Result<(), String> {
-    Ok(())
-}
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {

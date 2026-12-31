@@ -9,10 +9,17 @@ module.exports = async function station(request) {
   const cli = env.PANETIDE_CLI
   if (!cli || !env.PANETIDE_CONTEXT || !env.PANETIDE_MACHINE) throw Error('missing bridge')
   const vars = {}
-  for (const key of ['PANETIDE_CLI', 'PANETIDE_CONTEXT', 'PANETIDE_MACHINE', 'PANETIDE_WORKSPACE']) {
+  for (const key of [
+    'PANETIDE_CLI',
+    'PANETIDE_CONTEXT',
+    'PANETIDE_MACHINE',
+    'PANETIDE_WORKSPACE',
+    'PANETIDE_PYTHON',
+  ]) {
     if (env[key]) vars['shell_environment_policy.set.' + key] = env[key]
   }
-  const toolPath = env.PATH
+  const toolPath = env.PATH || env.Path || ''
+  delete env.Path
   env.PATH = toolPath
     .split(path.delimiter)
     .filter((x) => x !== path.dirname(cli))
@@ -20,6 +27,9 @@ module.exports = async function station(request) {
   for (const key of Object.keys(env)) {
     if (key.startsWith('PANETIDE_') || key.startsWith('NODE_') || key === 'CODEX_THREAD_ID')
       delete env[key]
+  }
+  if (process.platform === 'win32') {
+    return { ...request, toolPath, local: true, vars, stdio: true, childEnv: env, structured: true }
   }
   async function daemon(action) {
     try {

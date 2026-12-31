@@ -131,6 +131,17 @@ fn paths() -> Vec<PathBuf> {
         versions.sort();
         folders.extend(versions.into_iter().rev().take(5))
     }
+    #[cfg(windows)]
+    {
+        if let Some(local) = dirs::data_local_dir() {
+            folders.push(local.join("Programs"));
+            folders.push(local.join("Microsoft/WindowsApps"));
+        }
+        if let Some(data) = dirs::data_dir() {
+            folders.push(data.join("npm"));
+        }
+    }
+    #[cfg(unix)]
     for p in [
         "/opt/homebrew/bin",
         "/usr/local/bin",
@@ -153,23 +164,49 @@ fn executable(path: &Path) -> bool {
         path.metadata()
             .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        true
+        path.extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("exe") || s.eq_ignore_ascii_case("cmd"))
     }
 }
 pub(crate) fn tool_path(root: &Path, exe: Option<&Path>) -> std::ffi::OsString {
     let private = root.join("toolchain");
+    let bundled = crate::platform::node();
     env::join_paths(
         (!private.is_symlink() && private.is_dir())
             .then_some(private)
             .into_iter()
+            .chain(
+                bundled
+                    .parent()
+                    .and_then(Path::parent)
+                    .filter(|p| p.is_absolute() && p.join("bin").is_dir())
+                    .map(|p| p.join("bin")),
+            )
+            .chain(
+                bundled
+                    .parent()
+                    .filter(|p| p.is_absolute() && bundled.is_file())
+                    .map(Path::to_path_buf),
+            )
             .chain(exe.and_then(Path::parent).map(Path::to_path_buf))
             .chain(paths()),
     )
     .unwrap_or_else(|_| env::var_os("PATH").unwrap_or_default())
 }
 fn bundle_paths(base: &Path, mut add: impl FnMut(PathBuf)) {
+    #[cfg(windows)]
+    for child in [
+        "resources/codex.exe",
+        "app/resources/codex.exe",
+        "Codex/resources/codex.exe",
+        "vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+        "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+    ] {
+        add(base.join(child));
+    }
+    #[cfg(not(windows))]
     for dir in ["", "ChatGPT.app", "Codex.app"] {
         let resources = base.join(dir).join("Contents/Resources");
         let wrapper = resources.join("codex-cli/bin/codex");
@@ -216,6 +253,19 @@ fn indexed_bundles() -> Vec<PathBuf> {
 
 // One bounded inventory for an explicit search. No recursive home walk and
 // no third-party programs are started until a result is selected.
+fn program_paths(folder: &Path, name: &str, mut add: impl FnMut(PathBuf)) {
+    for binary in profile::binaries(name) {
+        let candidate = folder.join(binary);
+        #[cfg(unix)]
+        add(candidate);
+        #[cfg(windows)]
+        {
+            add(candidate.with_extension("exe"));
+            add(candidate.with_extension("cmd"));
+        }
+    }
+}
+
 fn inventory(dir: &Path, h: &Path, mut roots: Vec<PathBuf>) -> serde_json::Value {
     for p in [
         ".local/share/pnpm",
@@ -288,15 +338,11 @@ fn inventory(dir: &Path, h: &Path, mut roots: Vec<PathBuf>) -> serde_json::Value
             Path::new("/opt").join(name),
         ];
         for root in &roots {
-            for exe in profile::binaries(name) {
-                add(root.join(exe))
-            }
+            program_paths(root, name, &mut add);
         }
         for location in &candidates {
-            for exe in profile::binaries(name) {
-                add(location.join(exe));
-                add(location.join("bin").join(exe))
-            }
+            program_paths(location, name, &mut add);
+            program_paths(&location.join("bin"), name, &mut add);
         }
         if !found.is_empty() {
             index.insert(name, found);
@@ -346,9 +392,7 @@ pub fn browse(
             }
         };
         for bin in ["", "bin", ".bin", "node_modules/.bin"] {
-            for exe in profile::binaries(name) {
-                add(root.join(bin).join(exe));
-            }
+            program_paths(&root.join(bin), name, &mut add);
         }
         if name == "codex" {
             bundle_paths(&root, &mut add)
@@ -369,10 +413,10 @@ pub fn browse(
             .file_name()
             .and_then(|v| v.to_str())
             .ok_or("文件名无效")?;
-        return Ok(json!({
-            "path": root.parent(), "count":1, "selected":name,
+        return Ok(crate::platform::local_page(json!({
+            "path": root.parent().map(crate::platform::display), "count":1, "selected":name,
             "folders":[name], "files":[name], "writable":false,
-        }));
+        })));
     }
     let mut entries = Vec::new();
     let needle = filter.to_lowercase();
@@ -382,13 +426,20 @@ pub fn browse(
         .flatten()
     {
         let n = item.file_name().to_string_lossy().to_string();
-        if (!hidden && n.starts_with('.')) || !n.to_lowercase().contains(&needle) {
+        if (!hidden && crate::platform::hidden_entry(&item, &n))
+            || !n.to_lowercase().contains(&needle)
+        {
             continue;
         }
         let ty = if item.path().is_dir() {
             1
         } else if executable(&item.path()) {
-            if n == name {
+            if n == name
+                || cfg!(windows)
+                    && Path::new(&n)
+                        .file_stem()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            {
                 0
             } else {
                 2
@@ -405,9 +456,9 @@ pub fn browse(
         .skip(offset as usize)
         .take(300)
         .collect();
-    Ok(
-        json!({"path":root,"count":count,"folders":rows.iter().map(|(_,n)|n).collect::<Vec<_>>(),"files":rows.iter().filter_map(|(t,n)|(*t!=1).then_some(n)).collect::<Vec<_>>(),"writable":false}),
-    )
+    Ok(crate::platform::local_page(
+        json!({"path":crate::platform::display(&root),"count":count,"folders":rows.iter().map(|(_,n)|n).collect::<Vec<_>>(),"files":rows.iter().filter_map(|(t,n)|(*t!=1).then_some(n)).collect::<Vec<_>>(),"writable":false}),
+    ))
 }
 fn inspect(root: &Path, kind: &str, exe: &Path) -> Result<Program, String> {
     let (_, name) = PROGRAMS
@@ -421,7 +472,9 @@ fn inspect(root: &Path, kind: &str, exe: &Path) -> Result<Program, String> {
     }
     // Probe just the selected local CLI. Do not use a shell, pass user input
     // as flags, or call the model to determine its version.
-    let mut child = Command::new(exe)
+    let mut process = Command::new(exe);
+    crate::platform::hidden(&mut process);
+    let mut child = process
         .arg("--version")
         .env("PATH", tool_path(root, Some(exe)))
         .stdin(Stdio::null())

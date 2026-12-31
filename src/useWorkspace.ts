@@ -17,6 +17,7 @@ import {
 import type { Rooms } from './chat/room'
 import { preferences } from './desktopStore'
 import { stationChange } from './useServers'
+import { Retention } from './chat/retention'
 import { forgetChatView } from './chat/viewState'
 import { discardDraft, pageKey, draftKey, writeText, restoreDraft } from './drafts'
 import { useStations } from './useStations'
@@ -344,6 +345,8 @@ export function useWorkspace(
 
   const fresh = useRef(new Set<string>())
   const firstPosts = useRef(new Map<string, FirstPost>())
+  const [retention] = useState(() => new Retention())
+  useEffect(() => retention.mount(), [retention])
   const liveChats = useRef(
     new Map<
       string,
@@ -1409,7 +1412,7 @@ export function useWorkspace(
       setToast('未能保存本机布局')
     }
   }, [saved, tree, active, zoom, original, view, home, key])
-  const glass = look.scene === 5 && machine.device.platform === 'macos'
+  const glass = look.scene === 5 && machine.device.platform !== 'linux'
   useLayoutEffect(() => {
     let live = true
     void setMaterial(glass).catch(() => {
@@ -1423,9 +1426,10 @@ export function useWorkspace(
     }
   }, [glass])
   useLayoutEffect(() => {
+    document.documentElement.dataset.platform = machine.device.platform
     applyLook(look)
     setWindowOpacity(look.windowOpacity)
-  }, [look])
+  }, [look, machine.device.platform])
   useEffect(() => {
     if (machine.device.platform === 'macos') syncControlColors()
   }, [look.theme])
@@ -1543,6 +1547,7 @@ export function useWorkspace(
     promote,
     firstPosts,
     liveChats,
+    retention,
     finishLaunch,
     launches,
     pluginPage,

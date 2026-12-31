@@ -1,5 +1,5 @@
 // Read-only app-server handshake. No thread, project creation, tool call or login.
-const { spawn } = require('node:child_process')
+const { spawnCodex } = require('./codex-stdio.cjs')
 const { createInterface } = require('node:readline')
 const { discover, settings, modelsForAccount } = require('./codex-settings.cjs')
 const skillIndex = require('./codex-skills.cjs')
@@ -35,7 +35,10 @@ async function menu(call, cwd, needModels) {
 }
 
 async function inspect(executable, cwd, needModels) {
-  const child = spawn(executable, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] })
+  const child = spawnCodex(executable, ['app-server'], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  })
   const pending = new Map()
   let seq = 0
   function end() {
@@ -77,7 +80,7 @@ async function inspect(executable, cwd, needModels) {
   const timer = setTimeout(end, 20000)
   try {
     await call('initialize', {
-      clientInfo: { name: 'panetide_terminal', title: 'PaneTide', version: '0.36.0' },
+      clientInfo: { name: 'panetide_terminal', title: 'PaneTide', version: '0.37.0' },
       capabilities: { experimentalApi: true },
     })
     write({ method: 'initialized' })

@@ -15,18 +15,30 @@ mod direct;
 mod endpoint;
 mod environment;
 mod folder_reader;
+mod ipc;
 mod local_tools;
 #[cfg(unix)]
 mod multiplex;
+#[cfg(windows)]
+#[path = "platform/mux.rs"]
+mod multiplex;
 mod network;
+mod platform;
 mod preview;
 mod profile;
 #[cfg(all(debug_assertions, feature = "ui-tests", target_os = "macos"))]
 mod qa;
-#[cfg(unix)]
 mod quota;
+#[cfg(unix)]
+mod readiness;
+#[cfg(windows)]
+#[path = "platform/readiness.rs"]
 mod readiness;
 mod updater;
+#[cfg(all(test, unix))]
+#[allow(dead_code)]
+#[path = "platform/mux.rs"]
+mod windows_mux_test;
 
 mod documents;
 mod file_access;
@@ -65,9 +77,7 @@ struct Desktop {
     pool: terminal::Pool,
     folders: folder_reader::Folders,
     bridge: bridge::Bridge,
-    #[cfg(target_os = "macos")]
     browser: local_tools::browser::Hub,
-    #[cfg(target_os = "macos")]
     controller: local_tools::desktop::Controller,
     preview: preview::Preview,
     data: PathBuf,
@@ -84,7 +94,6 @@ impl Desktop {
         let Err(err) = target.start_login() else {
             return Ok(());
         };
-        #[cfg(unix)]
         if err.contains("连接超时")
             || err.contains("无法解析服务器地址")
             || err.contains("服务器拒绝连接")
@@ -104,7 +113,6 @@ impl Desktop {
     fn prepare_ssh(&self, target: &mut ssh::Target) -> Result<(), String> {
         let mut cached = self.ssh_handshake.lock().unwrap();
         if let Some(old) = cached.as_ref() {
-            #[cfg(unix)]
             if old.alias == target.alias
                 && old.host == target.host
                 && old.user == target.user
@@ -138,21 +146,18 @@ impl Desktop {
                 node.shutdown()
             }
         }
-        #[cfg(unix)]
         crate::network::account::disconnect(self);
         let (done, finished) = std::sync::mpsc::channel::<()>();
         servers::drain(self, &done);
         let pool = self.pool.clone();
         let active = pool.in_use() || self.local.is_none() && self.network.get().is_some();
         let bridge = self.bridge.clone();
-        #[cfg(target_os = "macos")]
         let browser = self.local.is_none().then(|| self.browser.clone());
         let preview = self.preview.clone();
         let links = done.clone();
         std::thread::spawn(move || {
             preview.close();
             bridge.quit();
-            #[cfg(target_os = "macos")]
             if let Some(browser) = browser {
                 browser.shutdown(false);
             }
@@ -165,7 +170,6 @@ impl Desktop {
         std::thread::spawn(move || {
             pool.quit();
             // A pending/direct login can outlive its session or be held by a worker.
-            #[cfg(unix)]
             if let Ok(mut saved) = handshake.try_lock() {
                 if let Some(control) = saved.take().and_then(|t| t.control) {
                     control.close();
@@ -173,7 +177,6 @@ impl Desktop {
             }
             if let Some(auth) = session.lock().unwrap().take() {
                 // Other background tasks can still hold clones of this master.
-                #[cfg(unix)]
                 if let Some(control) = auth.conn.target.control.as_ref() {
                     control.close();
                 }
@@ -223,7 +226,6 @@ async fn bootstrap(
             }) {
                 Ok(Some(auth)) => {
                     desktop.pool.bind(auth.conn.device.route);
-                    #[cfg(unix)]
                     if let Ok(n) = desktop.node() {
                         n.station.bind_identity(&auth.conn.profile)?;
                         n.register_jump(&auth.conn);
@@ -242,7 +244,6 @@ async fn bootstrap(
         }
         if let Some(auth) = active.as_ref() {
             boot["connection"] = serde_json::json!(auth.visible());
-            #[cfg(unix)]
             if let Some(control) = auth.conn.target.control.as_ref() {
                 boot["connection"]["viaDevice"] = serde_json::json!(control.via);
             }
@@ -321,13 +322,11 @@ async fn open_agent(
         #[cfg(all(debug_assertions, feature = "ui-tests", target_os = "macos"))]
         let auth = qa::terminal_history(auth)?;
         if active.is_some() {
-            #[cfg(unix)]
             network::account::disconnect(&desktop);
             desktop.pool.close_all();
             desktop.bridge.shutdown();
         }
         let mut conn = serde_json::json!(auth.visible());
-        #[cfg(unix)]
         if let Some(control) = auth.conn.target.control.as_ref() {
             conn["viaDevice"] = serde_json::json!(control.via);
         }
@@ -343,7 +342,6 @@ async fn open_agent(
             conn["loginWarning"] = reason.into();
         }
         desktop.pool.bind(auth.conn.device.route);
-        #[cfg(unix)]
         if let Ok(n) = desktop.node() {
             n.station.bind_identity(&auth.conn.profile)?;
             n.register_jump(&auth.conn);
@@ -464,10 +462,39 @@ fn window_opacity(window: tauri::WebviewWindow, percent: u8) -> Result<(), Strin
             .with_webview(move |view| unsafe { panetide_alpha(view.inner(), alpha) })
             .map_err(|_| "无法调整窗口不透明度".into())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
-        let _ = (window, percent);
-        Err("当前系统不支持窗口不透明度".into())
+        use gtk::prelude::WidgetExt;
+        let view = window.clone();
+        window
+            .run_on_main_thread(move || {
+                if let Ok(native) = view.gtk_window() {
+                    native.set_opacity(f64::from(percent.clamp(50, 100)) / 100.0)
+                }
+            })
+            .map_err(|_| "无法调整窗口不透明度".into())
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let hwnd = window.hwnd().map_err(|_| "无法访问主窗口")?.0;
+        let alpha = ((u16::from(percent.clamp(50, 100)) * 255 + 50) / 100) as u8;
+        // SAFETY: this HWND belongs to the invoking Tauri webview. Change
+        // only the layered bit, keeping all the other extended styles.
+        unsafe {
+            let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            if style & WS_EX_LAYERED as i32 == 0 {
+                if alpha == 255 {
+                    return Ok(());
+                }
+                SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
+            }
+            if SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA) == 0 {
+                SetWindowLongW(hwnd, GWL_EXSTYLE, style);
+                return Err("无法调整窗口不透明度".into());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -486,14 +513,23 @@ fn window_material(window: tauri::WebviewWindow, glass: bool) -> Result<(), Stri
             .set_effects(effect)
             .map_err(|_| "无法切换系统毛玻璃效果".into())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     {
+        use tauri::window::{Effect, EffectsBuilder};
+        let effect = glass.then(|| EffectsBuilder::new().effect(Effect::Acrylic).build());
+        window
+            .set_effects(effect)
+            .map_err(|_| "无法切换系统毛玻璃效果".into())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // GTK has no portable way to blur other windows. The WebView uses
+        // a translucent, theme-coloured backdrop, without capturing the screen.
         let _ = (window, glass);
-        Err("当前平台不支持系统毛玻璃".into())
+        Ok(())
     }
 }
 fn main() {
-    #[cfg(unix)]
     if let Some(path) = std::env::var_os("PANETIDE_ASK_SOCKET") {
         std::process::exit(if ssh_prompt::helper(path).is_ok() {
             0
@@ -501,21 +537,47 @@ fn main() {
             1
         });
     }
-    #[cfg(target_os = "macos")]
     if local_tools::browser::host::as_native_host() {
         return;
     }
     updater::starting();
-    tauri::Builder::default()
+    #[cfg(windows)]
+    if let Err(reason) = platform::webview::initialize() {
+        platform::webview::error(&reason);
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    platform::launcher::register();
+    let builder = tauri::Builder::default();
+    // Native Messaging and SSH prompts above must remain separate, short-lived
+    // helpers. Only normal launches bring the existing workspace forward.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        let ui = app.clone();
+        let _ = app.run_on_main_thread(move || background::show(&ui));
+    }));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             #[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
-            let data = storage::init(&app.path().app_local_data_dir()?)?;
+            let data = storage::init(&app.path().app_local_data_dir()?)
+                .map_err(|e| format!("无法准备 PaneTide 数据目录 · {e}"))?;
             #[cfg(all(debug_assertions, feature = "ui-tests", target_os = "macos"))]
             let data = qa::install(app)?;
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
                 window.with_webview(|view| unsafe { panetide_observe_resize(view.inner()) })?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            if let Some(window) = app.get_webview_window("main") {
+                if let (Ok(Some(monitor)), Ok(outer)) =
+                    (window.current_monitor(), window.outer_size())
+                {
+                    let area = monitor.work_area().size;
+                    if outer.width > area.width || outer.height > area.height {
+                        let _ = window.maximize();
+                    }
+                }
             }
             let _ = APP.set(app.handle().clone());
             #[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
@@ -556,15 +618,11 @@ fn main() {
                 documents::document_editors,
                 file_access::document_action,
                 file_access::cancel_document,
-                #[cfg(target_os = "macos")]
                 bridge::terminal_control,
                 bridge::device_folders,
                 runtime::save_preview,
-                #[cfg(target_os = "macos")]
                 local_tools::browser::browser_control,
-                #[cfg(target_os = "macos")]
                 local_tools::desktop::desktop_control,
-                #[cfg(target_os = "macos")]
                 local_tools::desktop::control_appearance,
                 bridge::plugin_inventory,
                 bridge::receipt::log::plugin_history,
@@ -682,6 +740,10 @@ fn main() {
                 background::show(app);
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(not(target_os = "macos"))]
+                crate::platform::desktop::close();
+                #[cfg(target_os = "linux")]
+                crate::platform::launcher::unregister();
                 updater::update_cancel();
                 if let Some(state) = app.try_state::<Desktop>() {
                     state.quit();

@@ -45,7 +45,7 @@ pub(crate) fn merge(s: &mut station::Settings, id: &str, next: &Record) -> Resul
         match data {
             Item::Project { path, name, .. }
                 if project
-                    && path.starts_with('/')
+                    && crate::platform::absolute(path)
                     && path.len() <= 2048
                     && !name.trim().is_empty()
                     && name.len() <= 512

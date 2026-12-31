@@ -16,6 +16,7 @@ import { Delivery, type Letter } from './delivery'
 import type { ModelCatalog } from '../catalog'
 
 export type Capabilities = {
+  recoverable?: boolean
   nativeDelete?: boolean
   edit?: boolean
   steer?: boolean

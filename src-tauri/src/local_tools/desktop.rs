@@ -4,10 +4,13 @@ use super::*;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    ffi::{c_char, CStr, CString},
-    process::Command,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
+};
+#[cfg(target_os = "macos")]
+use std::{
+    ffi::{c_char, CStr, CString},
+    process::Command,
 };
 use uuid::Uuid;
 type Owner = (Uuid, Option<Uuid>, Uuid);
@@ -122,6 +125,7 @@ impl Controller {
     }
 }
 
+#[cfg(target_os = "macos")]
 extern "C" {
     fn panetide_desktop(
         data: *const c_char,
@@ -129,10 +133,12 @@ extern "C" {
         ctx: *const AtomicBool,
     ) -> *mut c_char;
 }
+#[cfg(target_os = "macos")]
 extern "C" fn stopped(ctx: *const AtomicBool) -> bool {
     // SAFETY: synchronous calls never retain the supplied cancellation token.
     unsafe { (*ctx).load(Ordering::Acquire) }
 }
+#[cfg(target_os = "macos")]
 fn native(value: Value, cancel: &AtomicBool) -> Result<Value, String> {
     let data = CString::new(value.to_string()).map_err(|_| "无效参数")?;
     // SAFETY: data and cancellation token stay alive for the entire call.
@@ -151,6 +157,11 @@ fn native(value: Value, cancel: &AtomicBool) -> Result<Value, String> {
         return Err(err.to_owned());
     }
     Ok(result)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn native(value: Value, cancel: &AtomicBool) -> Result<Value, String> {
+    crate::platform::desktop::call(value, cancel)
 }
 
 pub(super) fn preflight() -> Result<(), String> {
@@ -213,6 +224,18 @@ pub(crate) fn valid_app(id: &str) -> bool {
         "com.microsoft.edgemac",
         "firefox",
         "brave.browser",
+        "powershell",
+        "pwsh.",
+        "cmd.exe",
+        "conhost",
+        "keepass",
+        "pinentry",
+        "credential",
+        "msedge",
+        "chrome.exe",
+        "chromium",
+        "polkit",
+        "gcr-prompter",
         "com.apple.mobilephone",
         "com.apple.wallet",
     ]
@@ -483,14 +506,19 @@ pub(super) fn run(task: &Task<'_>, plan: Plan) -> Result<Output, String> {
         rule(task.options, app, op == "desktop_open")?;
         if op == "desktop_open" {
             native(json!({"op":"available"}), task.cancel)?;
-            let status = Command::new("/usr/bin/open")
-                .args(["-g", "-b", app])
-                .status()
-                .map_err(|_| "无法打开该应用")?;
-            if !status.success() {
-                return Err("应用未安装或不可用".into());
+            #[cfg(not(target_os = "macos"))]
+            native(json!({"op":op,"app":app}), task.cancel)?;
+            #[cfg(target_os = "macos")]
+            {
+                let status = Command::new("/usr/bin/open")
+                    .args(["-g", "-b", app])
+                    .status()
+                    .map_err(|_| "无法打开该应用")?;
+                if !status.success() {
+                    return Err("应用未安装或不可用".into());
+                }
             }
-            return Ok("已请求在后台打开应用".to_owned().into());
+            return Ok("已请求打开应用".to_owned().into());
         }
         let result = wait_result(
             || {
@@ -585,18 +613,23 @@ pub async fn desktop_control(
                 d.controller.reset();
             }
             "accessibility" | "screen" => {
-                let pane = if action == "screen" {
-                    "ScreenCapture"
-                } else {
-                    "Accessibility"
-                };
-                let url = format!(
-                    "x-apple.systempreferences:com.apple.preference.security?Privacy_{pane}"
-                );
-                Command::new("/usr/bin/open")
-                    .arg(url)
-                    .status()
-                    .map_err(|_| "无法打开系统设置")?;
+                #[cfg(not(target_os = "macos"))]
+                native(json!({"op":action}), &cancel)?;
+                #[cfg(target_os = "macos")]
+                {
+                    let pane = if action == "screen" {
+                        "ScreenCapture"
+                    } else {
+                        "Accessibility"
+                    };
+                    let url = format!(
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_{pane}"
+                    );
+                    Command::new("/usr/bin/open")
+                        .arg(url)
+                        .status()
+                        .map_err(|_| "无法打开系统设置")?;
+                }
             }
             _ => return Err("无效操作".into()),
         }

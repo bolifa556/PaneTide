@@ -546,7 +546,7 @@ for kind in ("antigravity", "qoder"):
         )
     chat.ready("session/load")
     chat.suggest_title("后续消息")
-    chat.update(dict(sessionUpdate="session_info_update", title="网络诊断"))
+    chat.update(dict(sessionUpdate="session_info_update", title="# **网络诊断**"))
     chat.update(dict(sessionUpdate="session_info_update", title="网络诊断"))
     assert names == [
         dict(name="检查 网络", previous=""),

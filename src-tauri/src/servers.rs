@@ -159,7 +159,6 @@ pub async fn reserve_server(state: State<'_, Desktop>, id: Uuid) -> Result<(), S
 // Check the local master only. A nonzero command or PTY exit never proves a broken transport.
 #[tauri::command]
 pub fn ssh_alive(state: Scope) -> Option<bool> {
-    #[cfg(unix)]
     {
         let guard = state.session.try_lock().ok()?;
         let master = guard.as_ref()?.conn.target.control.as_ref()?;
@@ -170,11 +169,6 @@ pub fn ssh_alive(state: Scope) -> Option<bool> {
         } else {
             Some(false)
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = state;
-        None
     }
 }
 
@@ -189,7 +183,6 @@ pub async fn close_server(
     blocking(move || {
         let slot = root.servers.lock().unwrap().remove(&id);
         if let Some(d) = slot {
-            #[cfg(unix)]
             d.bridge.disconnect_tools(&d, remove.unwrap_or(false));
             d.quit();
         }

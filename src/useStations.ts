@@ -168,7 +168,7 @@ export function deviceConnection(
           id: chatId,
           agent: agent.kind,
           projectId: null,
-          name: agent.name,
+          name: protocol(agent.kind) === 'terminal' ? agent.name : '新对话',
           cwd: root,
           created: now,
           updated: now,

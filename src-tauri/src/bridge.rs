@@ -32,9 +32,7 @@ use catalog::{Options, Plugin};
 pub use manage::*;
 use preferences::Preferences;
 pub(crate) use workspace::*;
-#[cfg(unix)]
 mod reverse;
-#[cfg(unix)]
 mod unix;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -111,22 +109,14 @@ struct Inner {
     seen: HashMap<Uuid, u64>,
     pending: HashMap<Uuid, Pending>,
     running: HashMap<Uuid, Running>,
-    #[cfg(unix)]
     link: Option<unix::Link>,
-    #[cfg(unix)]
     connecting: Option<Uuid>,
 }
 #[derive(Default, Clone)]
-pub struct Bridge(
-    Arc<Mutex<Inner>>,
-    #[cfg(unix)] unix::Endpoints,
-    #[cfg(not(unix))] (),
-    Arc<Mutex<()>>,
-);
+pub struct Bridge(Arc<Mutex<Inner>>, unix::Endpoints, Arc<Mutex<()>>);
 
 impl Inner {
     fn status(&mut self) -> Capabilities {
-        #[cfg(unix)]
         if !self.local && self.permissions.online && !self.link.as_mut().is_some_and(|l| l.alive())
         {
             self.cancel(None);
@@ -139,7 +129,6 @@ impl Inner {
         if plugin.is_none_or(|k| k == Plugin::Terminal) {
             self.revision = self.revision.wrapping_add(1)
         }
-        #[cfg(unix)]
         if plugin.is_none_or(|p| p == Plugin::Terminal) {
             if let Some(link) = self.link.as_mut() {
                 link.gate.revoke(None);
@@ -177,7 +166,6 @@ pub(crate) fn installed(data: &std::path::Path) -> Vec<String> {
     manage::inventory(base).unwrap_or_default().plugins()
 }
 impl Bridge {
-    #[cfg(target_os = "macos")]
     pub fn cancel_plugin(&self, plugin: Plugin) {
         self.0.lock().unwrap().cancel(Some(plugin))
     }
@@ -186,7 +174,7 @@ impl Bridge {
     }
     // Only the local setup UI can inspect incomplete options. Tool requests
     // still resolve through options() and the verified capabilities snapshot.
-    #[cfg(target_os = "macos")]
+
     pub(crate) fn setup_options(&self, route: Uuid, kind: Plugin) -> Result<Options, String> {
         self.checked_options(route, kind, true)
     }
@@ -231,7 +219,6 @@ impl Bridge {
             .map(|p| p.name().to_string())
             .collect()
     }
-    #[cfg(unix)]
     pub fn has_station_route(&self) -> bool {
         self.0
             .lock()
@@ -248,7 +235,6 @@ impl Bridge {
             .unwrap_or(true)
     }
     pub(crate) fn prepare_program(&self, c: &Connection) -> Result<(), String> {
-        #[cfg(unix)]
         if !c.runtime_launcher.is_empty() {
             let routes = {
                 let inner = self.0.lock().unwrap();
@@ -265,7 +251,6 @@ impl Bridge {
     }
     // Explicit disconnect/removal still has its authenticated SSH master.
     // Never reconnect, prompt for credentials, or delay application shutdown.
-    #[cfg(unix)]
     pub fn disconnect_tools(&self, desktop: &Desktop, removing: bool) {
         let link = {
             let mut inner = self.0.lock().unwrap();
@@ -304,7 +289,6 @@ impl Bridge {
         }
     }
     pub fn quit(&self) {
-        #[cfg(unix)]
         self.1.close_all();
         self.shutdown();
     }
@@ -752,7 +736,7 @@ fn execute_call(
                 "help" => catalog::help(&caps, &call).map(Output::from),
                 "device_info" => {
                     let mut result = json!({"device":name,"plugins":catalog::available(&caps)});
-                    #[cfg(target_os = "macos")]
+
                     if allowed(&caps, Plugin::Browser) {
                         let opts = &caps.installed[&Plugin::Browser];
                         result["browsers"] = json!(opts.browsers);
@@ -794,11 +778,11 @@ fn execute_call(
     let mut summary = receipt::Summary::new(id, &call, origin.as_ref().map(|o| o.name.as_str()));
     let result = (|| {
         let mut options = component.options.clone();
-        #[cfg(target_os = "macos")]
+
         if kind == Plugin::Browser && desktop.local.is_none() {
             local_tools::browser::ensure(desktop, owner)?;
         }
-        #[cfg(target_os = "macos")]
+
         if kind == Plugin::Browser {
             options.browser =
                 local_tools::browser::select(&options, call.args["browser"].as_str())?;
@@ -865,7 +849,6 @@ fn execute_call(
             }
         }
         let mut output = task.run(plan)?;
-        #[cfg(unix)]
         if kind == Plugin::Terminal && desktop.local.is_some() {
             desktop.bridge.authorize_terminal(
                 owner,

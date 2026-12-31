@@ -75,11 +75,8 @@ impl Provider for Codex {
         request: &Value,
     ) -> Result<String, String> {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        use std::{
-            io::Write,
-            process::{Command, Stdio},
-        };
-        let mut cmd = Command::new("python3");
+        use std::{io::Write, process::Stdio};
+        let mut cmd = crate::platform::python_command();
         cmd.args(["-I", "-c", include_str!("link_project.py"), exe, thread]);
         if request["action"] == "delete" {
             cmd.arg(STANDARD.encode(include_bytes!(concat!(env!("OUT_DIR"), "/session.cjs.gz"))));
@@ -476,7 +473,7 @@ pub struct Monitor {
     pending: Option<String>,
     confirmed: bool,
     path: Option<PathBuf>,
-    last: Option<(u64, std::time::SystemTime)>,
+    last: Option<(u64, std::time::SystemTime, u64)>,
     running: Option<String>,
     submitted: Option<Instant>,
     own: Option<String>,
@@ -553,7 +550,21 @@ impl Monitor {
         }
         let mut file = std::fs::File::open(path).map_err(|_| "无法确认原生对话状态")?;
         let meta = file.metadata().map_err(|e| e.to_string())?;
-        let signature = (meta.len(), meta.modified().map_err(|e| e.to_string())?);
+        // Equal-length event replacements can share a filesystem timestamp.
+        // A tiny tail fingerprint avoids parsing the full log on each check.
+        let mut tail = [0u8; 128];
+        let n = meta.len().min(tail.len() as u64) as usize;
+        file.seek(SeekFrom::Start(meta.len() - n as u64))
+            .and_then(|_| file.read_exact(&mut tail[..n]))
+            .map_err(|e| e.to_string())?;
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut state = DefaultHasher::new();
+        tail[..n].hash(&mut state);
+        let signature = (
+            meta.len(),
+            meta.modified().map_err(|e| e.to_string())?,
+            state.finish(),
+        );
         if self.last != Some(signature) {
             let mut bytes = vec![];
             file.seek(SeekFrom::Start(meta.len().saturating_sub(128 * 1024)))

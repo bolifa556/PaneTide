@@ -77,7 +77,11 @@ def invalidate(paths, base, kind):
             if directory.is_symlink() or directory.parent.is_symlink():
                 continue
             f = directory / name
-            if f.is_file() and not f.is_symlink() and f.stat().st_uid == os.getuid():
+            if (
+                f.is_file()
+                and not f.is_symlink()
+                and (os.name == "nt" or f.stat().st_uid == os.getuid())
+            ):
                 f.unlink(missing_ok=True)
 
 

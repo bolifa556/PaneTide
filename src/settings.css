@@ -1210,7 +1210,25 @@
 .auth-choice[data-key='true']::before {
   transform: translateX(100%);
 }
+.ssh-dialog:has(.host-fingerprint) {
+  width: min(474px, 92vw);
+}
+.host-fingerprint {
+  display: block;
+  font:
+    13px/1.65 ui-monospace,
+    'Cascadia Mono',
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+  user-select: text;
+  padding: 10px 12px;
+  margin: 12px 0;
+  border-radius: 9px;
+  background: var(--hover);
+}
 .auth-choice button {
+  border-radius: 7px;
   font-size: 13px;
   color: var(--muted);
   height: 28px;

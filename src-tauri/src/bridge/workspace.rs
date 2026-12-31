@@ -52,9 +52,10 @@ impl Workspace {
         }
         crate::ssh::check_path(&self.path)?;
         if !matches!(self.kind.as_str(), "server" | "device")
-            || !self.path.starts_with('/')
+            || !crate::platform::absolute(&self.path)
+            || (self.kind == "server" && !self.path.starts_with('/'))
             || self.path == "/"
-            || self.path.split('/').any(|s| s == "..")
+            || (!self.path.starts_with('/') && self.path.len() <= 3)
             || Uuid::parse_str(&self.id).is_err()
         {
             return Err("工作区信息无效".into());
@@ -72,9 +73,11 @@ impl Workspace {
             return Err("工作区由对话指定".into());
         }
         call.tool = "terminal_connect".into();
+        // Validate the command before attaching the destination directory.
+        // The local OS cannot parse another machine's native path separator.
+        crate::endpoint::Request::parse(call)?;
         call.args["cwd"] = json!(self.path);
         catalog::validate(call)?;
-        crate::endpoint::Request::parse(call)?;
         if self.kind == "device" {
             call.args["device"] = json!(self.id)
         }
@@ -109,15 +112,17 @@ impl Workspace {
             return Err("工作区的登录身份已变化，请恢复原服务器连接和账号".into());
         }
         let command = call.args["command"].as_str();
-        let mut args = c.target.ssh_args(command.is_none())?;
         let run = command
             .map(|s| format!("exec \"$SHELL\" -c {}", crate::ssh::quote(s)))
             .unwrap_or_else(|| "exec \"$SHELL\" -i".into());
-        args.push(format!("cd {} && {run}", crate::ssh::quote(&self.path)));
+        let args = c.target.channel_args(
+            command.is_none(),
+            format!("cd {} && {run}", crate::ssh::quote(&self.path)),
+        )?;
         Ok(crate::endpoint::Request::Ssh(args, command.is_none()))
     }
 }
-fn folders(req: &Value, peer: bool) -> Result<Value, String> {
+pub(crate) fn folders(req: &Value, peer: bool) -> Result<Value, String> {
     let path = req["path"].as_str().ok_or("请选择目录")?;
     let home = dirs::home_dir()
         .ok_or("本机用户目录不可用")?
@@ -144,7 +149,7 @@ fn folders(req: &Value, peer: bool) -> Result<Value, String> {
                 return Err("路径已被文件或链接占用，请选择其他目录".into());
             }
         }
-        return Ok(json!({"path":root,"exists":exists}));
+        return Ok(json!({"path":crate::platform::display(&root),"exists":exists}));
     }
     let root = if path == "~" {
         home.clone()
@@ -178,7 +183,7 @@ fn folders(req: &Value, peer: bool) -> Result<Value, String> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            if (!hidden && name.starts_with('.'))
+            if (!hidden && crate::platform::hidden_entry(&e, &name))
                 || !name.to_lowercase().contains(&q)
                 || !e.file_type().ok()?.is_dir()
             {
@@ -190,9 +195,12 @@ fn folders(req: &Value, peer: bool) -> Result<Value, String> {
         .collect();
     names.sort_by_cached_key(|n| n.to_lowercase());
     let start = (req["offset"].as_u64().unwrap_or_default() as usize).min(names.len());
-    Ok(
-        json!({"path":dir,"home":home,"folders":&names[start..names.len().min(start+160)],"count":names.len(),"writable":true}),
-    )
+    let page = json!({"path":crate::platform::display(&dir),"home":crate::platform::display(&home),"folders":&names[start..names.len().min(start+160)],"count":names.len(),"writable":true});
+    Ok(if peer {
+        page
+    } else {
+        crate::platform::local_page(page)
+    })
 }
 #[tauri::command]
 pub async fn device_folders(
@@ -336,6 +344,20 @@ mod tests {
         ws.prepare(&mut call).unwrap();
         assert_eq!(call.args["device"], ws.id);
         assert_eq!(call.args["cwd"], ws.path);
+        for (kind, path) in [
+            ("device", r"D:\Projects\Example"),
+            ("server", "/home/test/Project"),
+        ] {
+            ws.kind = kind.into();
+            ws.path = path.into();
+            let mut remote = Call {
+                chat_id: Uuid::new_v4(),
+                tool: "workspace".into(),
+                args: json!({"mode":"exec","command":"pwd"}),
+            };
+            ws.prepare(&mut remote).unwrap();
+            assert_eq!(remote.args["cwd"], path);
+        }
         ws.path = "/tmp/../".into();
         assert!(ws.validate().is_err());
     }

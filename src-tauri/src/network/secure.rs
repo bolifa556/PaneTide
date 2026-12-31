@@ -25,31 +25,26 @@ pub enum Auth {
 }
 
 pub fn identity(dir: &std::path::Path, id: &str) -> Result<Key, String> {
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(not(test))]
     {
-        #[cfg(all(debug_assertions, feature = "ui-tests"))]
+        #[cfg(all(target_os = "macos", debug_assertions, feature = "ui-tests"))]
         if crate::qa::disposable() {
             // The disposable fixture must not touch the login keychain.
             return generate();
         }
-        use security_framework::passwords::{get_generic_password, set_generic_password};
-        let _ = dir;
         const SERVICE: &str = "dev.panetide.desktop.node.v1";
-        match get_generic_password(SERVICE, id) {
-            Ok(buf) => {
-                let data = Zeroizing::new(buf);
-                return Ok(Zeroizing::new(
-                    data.as_slice().try_into().map_err(|_| "本机配对密钥无效")?,
-                ));
-            }
-            Err(e) if e.code() == -25300 => {}
-            Err(_) => return Err("请解锁登录钥匙串以使用设备互联".into()),
+        let _ = dir;
+        if let Some(data) = crate::platform::vault::read(SERVICE, id)? {
+            let data = Zeroizing::new(data);
+            return Ok(Zeroizing::new(
+                data.as_slice().try_into().map_err(|_| "本机配对密钥无效")?,
+            ));
         }
         let secret = generate()?;
-        set_generic_password(SERVICE, id, &secret[..]).map_err(|_| "无法保存设备密钥到钥匙串")?;
+        crate::platform::vault::save(SERVICE, id, &secret[..])?;
         Ok(secret)
     }
-    #[cfg(any(not(target_os = "macos"), test))]
+    #[cfg(test)]
     {
         let _ = id;
         let path = dir.join(if id.ends_with(".internet") {

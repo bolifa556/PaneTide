@@ -223,6 +223,11 @@ svg {
 :root[data-surface='glass'] .workspace-backdrop {
   background: transparent;
 }
+:root[data-surface='glass'][data-platform='linux'] .workspace-backdrop {
+  background:
+    radial-gradient(ellipse at 18% 6%, color-mix(in srgb, var(--link) 9%, transparent), transparent 72%),
+    color-mix(in srgb, var(--bg) 90%, transparent);
+}
 :root[data-surface='glass'] .rail {
   background: color-mix(in srgb, var(--sidebar) 83%, transparent);
 }

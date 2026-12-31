@@ -233,7 +233,6 @@ fn route(
 ) -> Result<Command, String> {
     // The request is already on the desktop. One channel on the target's
     // authenticated login needs neither a probe nor another MFA challenge.
-    #[cfg(unix)]
     if let Some(master) = &dest.target.control {
         if !master.alive() {
             return Err("目标服务器已断开，命令未运行".into());

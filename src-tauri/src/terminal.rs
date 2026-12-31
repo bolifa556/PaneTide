@@ -3,7 +3,7 @@ mod launch;
 use crate::{
     blocking,
     profile::{Agent, Auth, Connection},
-    ssh::{executable, quote},
+    ssh::{channel_program, quote},
     Desktop,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -229,7 +229,6 @@ impl Pool {
                 && !h.exited.load(std::sync::atomic::Ordering::Acquire)
         })
     }
-    #[cfg(unix)]
     pub fn local_uploads(&self, chat: Uuid, channel: Uuid) -> Option<std::path::PathBuf> {
         let sessions = self.0.lock().unwrap();
         let h = sessions.get(&channel)?;
@@ -444,10 +443,9 @@ impl Pool {
         emit: impl Fn(Vec<u8>) -> bool + Send + 'static,
         ended: impl Fn(u32) + Send + 'static,
     ) -> Result<(), String> {
-        let mut cmd = CommandBuilder::new(executable());
+        let mut cmd = CommandBuilder::new(channel_program());
         // Each PTY has an independent channel on the authenticated SSH master.
-        cmd.args(target.ssh_args(true)?);
-        cmd.arg(command);
+        cmd.args(target.channel_args(true, command)?);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         self.start_transport(
@@ -675,7 +673,6 @@ pub async fn attach(
         let registry = d.network.clone();
         let owner = d.pool.owner();
         let ended = move |code| {
-            #[cfg(unix)]
             bridge.revoke_chat(chat);
             if let Some(node) = registry.get() {
                 node.revoke_chat_tunnels(owner, chat)
@@ -813,10 +810,8 @@ pub fn detach(state: crate::servers::Scope, id: Uuid, drain: Option<bool>) {
             n.detach(state.pool.owner(), id)
         }
     }
-    #[cfg(unix)]
     let chat = state.pool.0.lock().unwrap().get(&id).map(|h| h.chat_id);
     state.pool.detach_channel(id, drain.unwrap_or(false));
-    #[cfg(unix)]
     if let Some(chat) = chat.filter(|chat| !state.pool.connected(*chat)) {
         state.bridge.revoke_chat(chat);
         if let Some(node) = state.network.get() {
@@ -1109,7 +1104,6 @@ pub async fn sync_threads(
             a.conn.catalog = Some(next.clone());
         }
         drop(guard);
-        #[cfg(unix)]
         if c.agent != Agent::Codex {
             crate::network::account::sync(&d)
         }
@@ -1173,7 +1167,6 @@ pub async fn terminal_status(
 fn sweep(desktop: &Desktop, ids: &[Uuid]) -> Result<HashMap<Uuid, String>, String> {
     let auth = desktop.session.lock().unwrap().clone().ok_or("请先登录")?;
     let results = inspect_detached(&auth.conn, ids)?;
-    #[cfg(unix)]
     for (id, state) in &results {
         if matches!(state.as_str(), "failed" | "other" | "detached") && !desktop.pool.connected(*id)
         {
@@ -1263,7 +1256,6 @@ mod live {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    #[cfg(unix)]
     #[test]
     fn delete_drains_one_protocol_without_touching_another() {
         let pool = Pool::default();

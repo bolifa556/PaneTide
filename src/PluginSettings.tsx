@@ -1,3 +1,4 @@
+import { localOS } from './devicePath'
 import { Arrow, FoldPanel } from './Disclosure'
 import { useCallback, useEffect, useState, useRef } from 'react'
 import { listen } from '@tauri-apps/api/event'
@@ -37,23 +38,31 @@ type Choices = {
   value: string
   disabled?: boolean
   entries: Record<string, string>
+  placeholder?: string
+  running?: Set<string>
   change: (k: string) => void
 }
-export function Choice({ label, value, entries, disabled, change }: Choices) {
+export function Choice({ label, value, entries, disabled, change, placeholder, running }: Choices) {
   return (
     <Menu.Root modal={false}>
       <Menu.Trigger asChild>
-        <button className="pref-choice" aria-label={label} disabled={disabled}>
-          {entries[value] ?? value}
+        <button type="button" className="pref-choice" aria-label={label} disabled={disabled}>
+          <span>{entries[value] ?? placeholder ?? value}</span>
           <ChevronDown />
         </button>
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content className="menu plugin-menu" align="end" sideOffset={4} collisionPadding={8}>
+        <Menu.Content
+          className={'menu plugin-menu' + (running ? ' app-options' : '')}
+          align="end"
+          sideOffset={4}
+          collisionPadding={8}
+        >
           <Menu.RadioGroup value={value} onValueChange={change}>
             {Object.entries(entries).map(([id, text]) => (
-              <Menu.RadioItem key={id} value={id}>
+              <Menu.RadioItem key={id} value={id} textValue={text}>
                 {text}
+                {running?.has(id) && <small aria-hidden>正在运行</small>}
                 <Menu.ItemIndicator className="end">
                   <Check />
                 </Menu.ItemIndicator>
@@ -172,7 +181,36 @@ type BrowserState = {
   folder: string
 }
 type App = { id: string; name: string; running: boolean }
+function AppChoice({
+  apps,
+  value = '',
+  label,
+  change,
+  disabled,
+}: {
+  apps: App[]
+  value?: string
+  label: string
+  change: (value: string) => void
+  disabled: boolean
+}) {
+  const sorted = [...apps].sort(
+    (a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name),
+  )
+  return (
+    <Choice
+      label={label}
+      value={value}
+      placeholder={apps.length ? '选择应用' : '暂无其他应用'}
+      change={change}
+      disabled={disabled || !sorted.length}
+      running={new Set(sorted.filter((a) => a.running).map((a) => a.id))}
+      entries={Object.fromEntries(sorted.map((a) => [a.id, a.name]))}
+    />
+  )
+}
 type DesktopState = {
+  wayland?: boolean
   accessibility: boolean
   screen: boolean
   canCapture: boolean
@@ -391,25 +429,12 @@ export function PluginSetup({
         <>
           <span>选择允许操作的应用，默认每次询问。</span>
           {info.applications?.length ? (
-            <select
-              value=""
-              aria-label="选择允许的应用"
+            <AppChoice
+              label="选择允许的应用"
+              apps={info.applications}
               disabled={!!b.working}
-              onChange={(e) =>
-                void b.configure('desktop', { apps: { ...opts.apps, [e.target.value]: 'ask' } })
-              }
-            >
-              <option value="" disabled>
-                选择应用
-              </option>
-              {[...info.applications]
-                .sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name))
-                .map((a) => (
-                  <option value={a.id} key={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-            </select>
+              change={(id) => void b.configure('desktop', { apps: { ...opts.apps, [id]: 'ask' } })}
+            />
           ) : (
             <button onClick={() => void execute()}>重新检测应用</button>
           )}
@@ -510,28 +535,13 @@ function Permissions({ b, opts, apps }: { b: Bridge; opts: Options; apps?: App[]
               maxLength={253}
             />
           ) : (
-            <select
-              aria-label="选择应用"
-              required
+            <AppChoice
+              label="选择应用"
+              apps={candidates}
               value={chosen}
-              onChange={(e) => choose(e.target.value)}
-              autoFocus
-            >
-              <option value="" disabled>
-                选择这台 Mac 上的应用
-              </option>
-              {[true, false].map((online) => (
-                <optgroup key={String(online)} label={online ? '正在运行' : '其他应用'}>
-                  {candidates
-                    .filter((a) => a.running === online)
-                    .map((a) => (
-                      <option value={a.id} key={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-            </select>
+              disabled={!!b.working}
+              change={choose}
+            />
           )}
           <button
             type="button"
@@ -794,7 +804,12 @@ export function ComputerSettings({ b, opts }: Settings) {
         <LoaderCircle className="spin" />
       ) : granted ? (
         <span className="good">
-          <Check /> 已授权
+          <Check />{' '}
+          {action === 'screen' && info?.wayland
+            ? '使用时确认'
+            : localOS() === 'macos'
+              ? '已授权'
+              : '可用'}
         </span>
       ) : (
         <button
@@ -846,7 +861,11 @@ export function ComputerSettings({ b, opts }: Settings) {
         <Toggle
           b={b}
           label="允许前台操作"
-          tip="切换窗口、鼠标和按键需要确认。⌘ ⇧ Esc 可紧急停止。"
+          tip={
+            localOS() === 'macos'
+              ? '切换窗口、鼠标和按键需要确认。⌘ ⇧ Esc 可紧急停止。'
+              : '切换窗口、鼠标和按键需要确认。可在控制提示或托盘菜单中停止。'
+          }
           value={opts.foreground}
           change={(foreground) => edit({ foreground })}
         />

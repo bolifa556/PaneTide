@@ -111,6 +111,22 @@
   justify-content: space-between;
   gap: 23px;
 }
+.plugin-menu.app-options {
+  min-width: min(232px, var(--pt-fit-width));
+  max-height: min(340px, var(--pt-fit-height));
+}
+.plugin-menu.app-options small {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.pref-choice > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.scope-form .pref-choice {
+  justify-content: space-between;
+}
 .plugin-menu .end svg {
   width: 14px;
   color: var(--accent);
@@ -311,7 +327,7 @@
   align-items: center;
   margin: 12px 0;
 }
-.scope-form :is(input, select) {
+.scope-form :is(input, .pref-choice) {
   flex: 1;
   min-width: 0;
   padding: 6px 10px;
@@ -322,7 +338,7 @@
   border: 1px solid var(--line);
   height: 33px;
 }
-.scope-form :is(input, select):focus {
+.scope-form :is(input, .pref-choice):focus {
   border-color: var(--accent);
 }
 .extension-guide {
@@ -504,8 +520,7 @@
   font-weight: 530;
   margin-bottom: 2px;
 }
-.plugin-setup button,
-.plugin-setup select {
+.plugin-setup button {
   color: var(--fg);
   background: var(--panel);
   border: 1px solid var(--line);

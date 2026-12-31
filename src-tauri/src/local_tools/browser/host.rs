@@ -1,4 +1,4 @@
-//! Browser-initiated Native Messaging. No TCP listener, no debugging port.
+//! Browser-initiated Native Messaging. Private local transport, no debugging port.
 //! Native messages and local frames use the same bounded length prefix.
 use super::{data_dir, extension_id, VERSION};
 use serde_json::{json, Value};
@@ -7,10 +7,6 @@ use std::{
     fs,
     io::{self, Read, Write},
     net::Shutdown,
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -51,7 +47,7 @@ fn socket(dir: &Path) -> PathBuf {
     }
 }
 fn relay() -> io::Result<()> {
-    let mut channel = UnixStream::connect(socket(
+    let mut channel = crate::ipc::connect(socket(
         &data_dir().ok_or_else(|| io::Error::other("no home"))?,
     ))?;
     let mut outbound = channel.try_clone()?;
@@ -83,7 +79,7 @@ pub fn as_native_host() -> bool {
     true
 }
 struct Peer {
-    writer: Mutex<UnixStream>,
+    writer: Mutex<crate::ipc::Stream>,
     pending: Mutex<HashMap<Uuid, mpsc::Sender<Value>>>,
 }
 impl Peer {
@@ -112,7 +108,7 @@ impl Drop for Service {
         for (_, peer) in self.clients.lock().unwrap().drain() {
             peer.close()
         }
-        let _ = UnixStream::connect(&self.socket);
+        let _ = crate::ipc::connect(&self.socket);
         let _ = fs::remove_file(&self.socket);
     }
 }
@@ -124,7 +120,7 @@ fn connection_changed() {
     }
 }
 
-fn accept_client(mut stream: UnixStream, service: Weak<Service>) -> io::Result<()> {
+fn accept_client(mut stream: crate::ipc::Stream, service: Weak<Service>) -> io::Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let start: Value = serde_json::from_slice(&read(&mut stream)?)?;
@@ -197,14 +193,23 @@ impl Hub {
         }
         let path = socket(dir);
         if let Ok(meta) = fs::symlink_metadata(&path) {
-            use std::os::unix::fs::FileTypeExt;
-            if !meta.file_type().is_socket() || UnixStream::connect(&path).is_ok() {
+            #[cfg(unix)]
+            let ours = {
+                use std::os::unix::fs::FileTypeExt;
+                meta.file_type().is_socket()
+            };
+            #[cfg(windows)]
+            let ours = meta.is_file() && meta.len() < 48;
+            if !ours || crate::ipc::connect(&path).is_ok() {
                 return Err("浏览器连接已由另一个 PaneTide 窗口管理".into());
             }
             fs::remove_file(&path).map_err(|_| "无法清理过期浏览器连接")?;
         }
-        let listener =
-            UnixListener::bind(&path).map_err(|e| format!("无法建立本机浏览器连接 · {e}"))?;
+        let listener = crate::ipc::Listener::bind(&path)
+            .map_err(|e| format!("无法建立本机浏览器连接 · {e}"))?;
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt;
+        #[cfg(unix)]
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
             .map_err(|_| "无法保护浏览器连接")?;
         let service = Arc::new(Service {
@@ -217,8 +222,12 @@ impl Hub {
         let weak = Arc::downgrade(&service);
         thread::spawn(move || {
             let count = Arc::new(());
-            for connection in listener.incoming() {
-                let Ok(stream) = connection else { break };
+            loop {
+                let stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
                 if weak
                     .upgrade()
                     .is_none_or(|s| s.done.load(Ordering::Acquire))
@@ -339,7 +348,7 @@ mod tests {
         let epoch = Uuid::new_v4();
         hub.start(&dir, epoch, ["edge".into()].into_iter().collect())
             .unwrap();
-        let mut client = UnixStream::connect(socket(&dir)).unwrap();
+        let mut client = crate::ipc::connect(socket(&dir)).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
@@ -353,7 +362,7 @@ mod tests {
         let welcome: Value = serde_json::from_slice(&read(&mut client).unwrap()).unwrap();
         assert_eq!(welcome["epoch"], epoch.to_string());
         assert!(hub.connected("edge") && !hub.connected("chrome"));
-        let mut second = UnixStream::connect(socket(&dir)).unwrap();
+        let mut second = crate::ipc::connect(socket(&dir)).unwrap();
         second
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
@@ -371,7 +380,7 @@ mod tests {
             ["edge".into(), "chrome".into()].into_iter().collect(),
         )
         .unwrap();
-        let mut second = UnixStream::connect(socket(&dir)).unwrap();
+        let mut second = crate::ipc::connect(socket(&dir)).unwrap();
         second
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
@@ -411,7 +420,7 @@ mod tests {
         assert!(!socket(&dir).exists() && !hub.active());
         hub.start(&dir, epoch, ["edge".into()].into_iter().collect())
             .unwrap();
-        let mut client = UnixStream::connect(socket(&dir)).unwrap();
+        let mut client = crate::ipc::connect(socket(&dir)).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();

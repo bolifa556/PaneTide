@@ -8,6 +8,7 @@ fn main() {
         "src/workspace-shell.cjs",
         "src/codex-settings.cjs",
         "src/codex-menu.cjs",
+        "src/codex-stdio.cjs",
         "src/codex-skills.cjs",
         "src/images.cjs",
         "src/station.cjs",

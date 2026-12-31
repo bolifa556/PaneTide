@@ -20,7 +20,6 @@ fn instance(program: &str) -> Result<Uuid, String> {
 }
 impl Node {
     pub(crate) fn register_server(&self, c: &profile::Connection) {
-        #[cfg(unix)]
         if c.target
             .control
             .as_ref()
@@ -356,9 +355,8 @@ impl Node {
             ));
         }
         let command = crate::runtime::command(&c.target, &payload);
-        let mut cmd = CommandBuilder::new(crate::ssh::executable());
-        cmd.args(c.target.ssh_args(true)?);
-        cmd.arg(command);
+        let mut cmd = CommandBuilder::new(crate::ssh::channel_program());
+        cmd.args(c.target.channel_args(true, command)?);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         Ok((

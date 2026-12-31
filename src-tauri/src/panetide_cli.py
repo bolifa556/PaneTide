@@ -36,6 +36,26 @@ def endpoint(owner=None):
     return str(ROOT / ("d-" + uuid.UUID(str(route)).hex + ".sock"))
 
 
+def channel(owner=None, timeout=None):
+    dest = endpoint(owner)
+    if os.name == "nt" and LOCAL:
+        port, proof = Path(dest).read_text(encoding="ascii").split("\n")
+        if len(proof) != 32 or uuid.UUID(proof).hex != proof:
+            raise ValueError("无效的会话入口")
+        peer = socket.create_connection(("127.0.0.1", int(port)), timeout=5)
+        peer.sendall(proof.encode("ascii"))
+        peer.settimeout(timeout)
+        return peer
+    peer = socket.socket(socket.AF_UNIX)
+    peer.settimeout(timeout)
+    try:
+        peer.connect(dest)
+        return peer
+    except OSError:
+        peer.close()
+        raise
+
+
 def resolve_chat(explicit):
     if explicit:
         return uuid.UUID(explicit)
@@ -130,9 +150,7 @@ def request(chat, op, args):
     data = local_packet({"chatId": str(chat), "tool": op, "args": args})
     if len(data) > 65535:
         raise ValueError("Request too large")
-    with socket.socket(socket.AF_UNIX) as conn:
-        conn.settimeout(None if op == "server_ssh" else 160)
-        conn.connect(endpoint(owner))
+    with channel(owner, None if op == "server_ssh" else 160) as conn:
         conn.sendall(data + b"\n")
         reply = json.loads(conn.makefile("rb").readline(1024 * 1024))
     if reply.get("ok") is not True:
@@ -181,7 +199,7 @@ def interact(sock, interactive):
                     send(4)
                 if eof:
                     stopped.wait(0.2)
-                elif select.select([source], [], [], 0.2)[0]:
+                elif os.name == "nt" or select.select([source], [], [], 0.2)[0]:
                     chunk = os.read(source, 32768)
                     send(1 if chunk else 2, chunk)
                     eof = not chunk
@@ -195,7 +213,7 @@ def interact(sock, interactive):
     old = None
     previous = {}
     try:
-        if interactive and os.isatty(source):
+        if interactive and os.name != "nt" and os.isatty(source):
             import termios
             import tty
 
@@ -234,9 +252,7 @@ def connect(chat, fields, command, tool="terminal_connect"):
     if LOCAL and tool == "workspace":
         ws = json.loads(os.environ.get("PANETIDE_WORKSPACE", "{}"))
         if "server" in fields or ws.get("kind") == "server":
-            with socket.socket(socket.AF_UNIX) as sock:
-                sock.settimeout(160)
-                sock.connect(endpoint())
+            with channel(timeout=160) as sock:
                 sock.sendall(
                     local_packet(
                         {
@@ -261,6 +277,11 @@ def connect(chat, fields, command, tool="terminal_connect"):
         ):
             if ws:
                 os.chdir(ws["path"])
+            if os.name == "nt":
+                program = ["powershell.exe", "-NoLogo", "-NoProfile"]
+                if command is not None:
+                    program.extend(["-Command", command])
+                return subprocess.call(program)
             shell = os.environ.get("SHELL") or "/bin/sh"
             os.execv(
                 shell, [shell, "-i"] if command is None else [shell, "-c", command]
@@ -274,9 +295,7 @@ def connect(chat, fields, command, tool="terminal_connect"):
     else:
         path = uuid.UUID(info["route"])
         header = {"reverse": str(uuid.UUID(info["reverse"]))}
-    with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(8)
-        sock.connect(endpoint(path))
+    with channel(path, 8) as sock:
         sock.sendall(local_packet(header) + b"\n")
         if sock.recv(1) != b"1":
             raise ValueError("终端授权已失效，请检查目标设备的终端控制")
@@ -296,7 +315,7 @@ mode,raw,recurse,base=sys.argv[1:]
 p=Path(raw).expanduser()
 if not p.name:sys.exit("请选择具体的文件或目录")
 def name(path):
-    if not isinstance(path,str) or not path or path in ('.','..') or '/' in path or '\\' in path or not path.isprintable():
+    if not isinstance(path,str) or not path or path in ('.','..') or '/' in path or '\\' in path or not path.isprintable() or (os.name=="nt" and (":" in path or path.endswith((" ",".")))):
         raise ValueError("文件名无效")
     return path
 def frame(row):
@@ -307,6 +326,7 @@ def read():
     return json.loads(line)
 def send(item,parts):
     m=item.lstat()
+    if os.name=="nt" and item.is_junction():raise ValueError("不复制目录连接")
     if stat.S_ISDIR(m.st_mode):
         if recurse!='1':raise ValueError("复制目录需要 -r")
         frame(["dir",parts])
@@ -316,7 +336,7 @@ def send(item,parts):
                 send(item/entry.name,parts+[name(entry.name)])
         return
     if not stat.S_ISREG(m.st_mode):raise ValueError("不复制链接或特殊文件 · "+str(item))
-    with os.fdopen(os.open(item,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+    with os.fdopen(os.open(item,os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)|getattr(os,"O_BINARY",0)),'rb') as f:
         if not os.path.samestat(m,os.fstat(f.fileno())):raise ValueError("来源文件发生变化")
         frame(["file",parts,m.st_size])
         digest=hashlib.sha256()
@@ -363,7 +383,7 @@ def receive(path):
         else:raise ValueError("目标目录已存在")
         print(str(path),total,"bytes")
 def stop(*args):raise SystemExit(130)
-for sig in (signal.SIGTERM,signal.SIGHUP):signal.signal(sig,stop)
+for sig in {signal.SIGTERM,getattr(signal,"SIGHUP",signal.SIGTERM)}:signal.signal(sig,stop)
 os.umask(0o077)
 try:
     if mode=="read":
@@ -457,7 +477,9 @@ def copy_files(args, chat):
 
 
 def main(argv):
-    if Path(sys.argv[0]).name == "pt":
+    if Path(sys.argv[0]).name == "pt" or (
+        LOCAL and os.name == "nt" and os.getenv("PANETIDE_ENTRY") == "pt"
+    ):
         pt = argparse.ArgumentParser(
             prog="pt",
             description="pt [@目标] [命令]，pt list [--json]，pt cp [-r] 来源 目标，pt [@目标] browser|desktop help",
@@ -611,7 +633,9 @@ def main(argv):
                 ):
                     raise ValueError("截图目录不可用")
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if folder.is_symlink() or folder.stat().st_uid != os.getuid():
+        if folder.is_symlink() or (
+            os.name != "nt" and folder.stat().st_uid != os.getuid()
+        ):
             raise ValueError("截图目录不可用")
         os.chmod(folder, 0o700)
         with tempfile.NamedTemporaryFile(

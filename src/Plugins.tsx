@@ -24,7 +24,7 @@ const plugins = [
     desc: '允许已连接的服务器和关联设备在本机执行命令',
   },
   { id: 'browser', name: '浏览器控制', Icon: Globe2, desc: '在 Edge 或 Chrome 中操作你共享的网页' },
-  { id: 'desktop', name: '电脑控制', Icon: MousePointer2, desc: '读取窗口内容，操作你指定的 Mac 应用' },
+  { id: 'desktop', name: '电脑控制', Icon: MousePointer2, desc: '读取窗口内容，操作你指定的应用' },
 ] as const
 type Item = (typeof plugins)[number]
 function Glyph({ item }: { item: Item }) {

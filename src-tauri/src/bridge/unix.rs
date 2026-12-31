@@ -3,10 +3,6 @@ use crate::ssh::quote;
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::{
-        fs::DirBuilderExt,
-        net::{UnixListener, UnixStream},
-    },
     sync::atomic::{AtomicBool, Ordering},
     thread,
 };
@@ -30,17 +26,13 @@ fn unlink(dir: &std::path::Path) {
 }
 
 impl Endpoints {
-    fn bind(&self) -> Result<(Endpoint, UnixListener), String> {
+    fn bind(&self) -> Result<(Endpoint, crate::ipc::Listener), String> {
         let mut paths = self.paths.lock().unwrap();
         if self.closed.load(Ordering::Acquire) {
             return Err("应用正在退出".into());
         }
-        let dir = PathBuf::from("/tmp").join(format!("panetide-{}", Uuid::new_v4().simple()));
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|e| e.to_string())?;
-        let listener = UnixListener::bind(dir.join("link")).map_err(|e| {
+        let dir = crate::ipc::private_dir("").map_err(|e| e.to_string())?;
+        let listener = crate::ipc::Listener::bind(dir.join("link")).map_err(|e| {
             let _ = fs::remove_dir(&dir);
             e.to_string()
         })?;
@@ -243,7 +235,7 @@ impl Link {
         Ok(link)
     }
 }
-fn handle(app: &AppHandle, mut stream: UnixStream, owner: Uuid) -> std::io::Result<()> {
+fn handle(app: &AppHandle, mut stream: crate::ipc::Stream, owner: Uuid) -> std::io::Result<()> {
     // Darwin can inherit O_NONBLOCK from the listener. Wait for the SSH channel's first frame.
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;

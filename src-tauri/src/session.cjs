@@ -8,12 +8,15 @@ const { accessLabel, modelsForAccount } = require('./codex-settings.cjs')
 
 async function prepare(request) {
   const { socket, cwd, thread, context } = request
-  if (!/^\/[a-zA-Z0-9_./-]+$/.test(socket)) throw Error('invalid private socket')
-  const ws = new WebSocket('ws+unix:' + socket + ':/', {
-    handshakeTimeout: 4500,
-    perMessageDeflate: false,
-    maxPayload: 48 * 1024 * 1024,
-  })
+  const stdio = request.local && request.stdio && process.platform === 'win32'
+  if (!stdio && !/^\/[a-zA-Z0-9_./-]+$/.test(socket)) throw Error('invalid private socket')
+  const ws = stdio
+    ? require('./codex-stdio.cjs')(request)
+    : new WebSocket('ws+unix:' + socket + ':/', {
+        handshakeTimeout: 4500,
+        perMessageDeflate: false,
+        maxPayload: 48 * 1024 * 1024,
+      })
   const send = require('./images.cjs').writer(ws, request.executionEnvironment && request.chat)
   const reply = (text) => {
     void send(text).catch(() => ws.terminate())
@@ -82,7 +85,7 @@ async function prepare(request) {
       })
     })
   await call('initialize', {
-    clientInfo: { name: 'panetide_terminal', title: 'PaneTide', version: '0.36.0' },
+    clientInfo: { name: 'panetide_terminal', title: 'PaneTide', version: '0.37.0' },
     capabilities: { experimentalApi: true },
   })
   reply(JSON.stringify({ method: 'initialized' }))

@@ -37,19 +37,30 @@ def start(program):
             method="initialize",
             params=dict(
                 clientInfo=dict(
-                    name="panetide_login", title="PaneTide", version="0.36.0"
+                    name="panetide_login", title="PaneTide", version="0.37.0"
                 )
             ),
         )
         deadline = time.monotonic() + 50
         data = bytearray()
+        if os.name == "nt":
+            from pt_windows import PipeReader
+
+            pipes = PipeReader(0, p.stdout)
         while True:
-            inputs = select.select(
-                [0, p.stdout], [], [], max(0, deadline - time.monotonic())
-            )[0]
+            delay = max(0, deadline - time.monotonic())
+            inputs = (
+                pipes.wait(delay)
+                if os.name == "nt"
+                else select.select([0, p.stdout], [], [], delay)[0]
+            )
             if not inputs or 0 in inputs:
                 return 3
-            chunk = os.read(p.stdout.fileno(), 65536)
+            chunk = (
+                pipes.read(p.stdout.fileno())
+                if os.name == "nt"
+                else os.read(p.stdout.fileno(), 65536)
+            )
             if not chunk:
                 return 1
             data.extend(chunk)

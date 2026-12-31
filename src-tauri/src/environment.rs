@@ -11,7 +11,7 @@ use crate::{
 };
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::{path::Path, process::Command};
+use std::process::Command;
 use uuid::Uuid;
 
 const CHECK: &str = r#"
@@ -216,6 +216,49 @@ fn inspect(
     program: Option<&str>,
 ) -> Result<Report, String> {
     let root = base(state, target)?;
+    #[cfg(windows)]
+    if target.is_none() {
+        let mut components = vec![];
+        for (name, path) in [
+            ("Python", crate::platform::python()),
+            ("Node.js", crate::platform::node()),
+        ] {
+            let mut cmd = Command::new(&path);
+            crate::platform::hidden(&mut cmd);
+            let out = cmd
+                .arg("--version")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .map_err(|e| format!("缺少 {name}，请完整解压 PaneTide · {e}"))?;
+            let version = String::from_utf8_lossy(&out.stdout);
+            let version = version
+                .trim()
+                .trim_start_matches("Python ")
+                .trim_start_matches('v');
+            if !out.status.success() || version.is_empty() {
+                return Err(format!("无法读取 {name} 版本，请检查安装包"));
+            }
+            components.push(json!({"name":name,"version":version,"source":"PaneTide","path":path}));
+        }
+        return Ok(Report {
+            route,
+            home: dirs::home_dir()
+                .ok_or("用户目录不可用")?
+                .display()
+                .to_string(),
+            directory: std::path::Path::new(root)
+                .join("environment")
+                .display()
+                .to_string(),
+            missing: vec![],
+            components,
+            command: None,
+            platform: "windows-x64".into(),
+            python: false,
+            node: false,
+            tmux: false,
+        });
+    }
     let name = match kind {
         Some(Agent::Claude) if target.is_some() => "claude",
         Some(Agent::Codex) => "codex",
@@ -288,7 +331,7 @@ fn prepare(
     if report.node || report.python {
         let parent = directory.ok_or("请选择环境位置")?;
         check_path(parent)?;
-        if !Path::new(parent).is_absolute()
+        if !parent.starts_with('/')
             || parent == "/"
             || parent.contains(':')
             || parent.split('/').any(|s| s == "..")
@@ -327,7 +370,7 @@ pub async fn program_environment(
         let t = destination.resolve(&state)?;
         if let Some(path) = &program {
             check_path(path)?;
-            if !Path::new(path).is_absolute() {
+            if !crate::platform::program_path(path, t.is_some()) {
                 return Err("请选择完整的程序路径".into());
             }
         }
@@ -440,6 +483,16 @@ pub(crate) fn folders(
 ) -> Result<Value, String> {
     let name = req.create.as_deref().unwrap_or("");
     check_path(&req.path)?;
+    #[cfg(windows)]
+    if target.is_none() {
+        if req.path.split(['\\', '/']).any(|v| v == "..") || name.contains(['\\', '/', ':']) {
+            return Err("路径或名称无效".into());
+        }
+        return crate::bridge::folders(
+            &json!({"path":req.path,"create":req.create,"filter":req.filter,"hidden":req.hidden,"offset":req.offset}),
+            false,
+        );
+    }
     if (!req.path.starts_with('/') && req.path != "~" && !req.path.starts_with("~/"))
         || req.path.split('/').any(|part| part == "..")
         || (!name.is_empty()

@@ -2,12 +2,12 @@
 //! workspace. Keep the originating login and project server separate.
 use crate::{
     blocking, local_tools,
-    ssh::{executable, quote, Target},
+    ssh::{quote, Target},
 };
 use std::{
     io::{Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
@@ -43,7 +43,6 @@ except OSError:
 #[derive(Default, Clone)]
 pub struct Preview(Arc<Mutex<Option<Listener>>>);
 struct Listener {
-    #[cfg(unix)]
     _wake: crate::readiness::Wake,
     stop: Arc<AtomicBool>,
     port: u16,
@@ -73,10 +72,8 @@ impl Preview {
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let stop = Arc::new(AtomicBool::new(false));
-        #[cfg(unix)]
         let (wake, wait) = crate::readiness::pair()?;
         *self.0.lock().unwrap() = Some(Listener {
-            #[cfg(unix)]
             _wake: wake,
             port,
             stop: stop.clone(),
@@ -86,7 +83,6 @@ impl Preview {
             let active = Arc::new(AtomicUsize::new(0));
             let deadline = Instant::now() + Duration::from_secs(1800);
             while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
-                #[cfg(unix)]
                 if !wait.readable(&listener, Some(deadline)) {
                     break;
                 }
@@ -105,11 +101,7 @@ impl Preview {
                             count.fetch_sub(1, Ordering::AcqRel);
                         });
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock =>
-                    {
-                        #[cfg(not(unix))]
-                        thread::sleep(Duration::from_millis(35))
-                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
                     Err(_) => break,
                 }
             }
@@ -197,9 +189,8 @@ fn forward(
     stream
         .set_read_timeout(Some(Duration::from_secs(75)))
         .map_err(|e| e.to_string())?;
-    let mut child = Command::new(executable())
-        .args(target.ssh_args(false)?)
-        .arg(target.inside(&format!("python3 -u -c {} {}", quote(CLIENT), remote)))
+    let mut child = target
+        .command(&target.inside(&format!("python3 -u -c {} {}", quote(CLIENT), remote)))?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -373,7 +364,7 @@ with socket.socket() as s:
         c.settimeout(5)
         c.recv(8192)
         c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nPANETIDE_HTTP')"#;
-        let mut job = Command::new(executable())
+        let mut job = std::process::Command::new(crate::ssh::executable())
             .args(t.ssh_args(false).unwrap())
             .arg(t.inside(&format!("python3 -c {}", quote(FIXTURE))))
             .stdout(Stdio::piped())

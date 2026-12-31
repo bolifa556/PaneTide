@@ -46,7 +46,7 @@ export function runningLabel(e: Entry) {
   let title = e.title || fallback
   if (!e.title) {
     if (e.kind === 'fileChange' && e.changes?.[0])
-      title = '正在修改 ' + e.changes[0].path.split('/').at(-1)
+      title = '正在修改 ' + e.changes[0].path.split(/[\\/]/).at(-1)
     if (e.kind === 'collabAgentToolCall' && /^wait/.test(e.text)) title = '正在等待子代理完成'
     if (e.kind === 'commandExecution' && !e.action) {
       const command = e.text.replace(/^.*?\/(?:ba|z|fi)?sh\s+-\w*c\s+['"]?/, '').trim()

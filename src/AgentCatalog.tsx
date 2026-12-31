@@ -1,3 +1,4 @@
+import { parentPath } from './devicePath'
 import { Channel } from '@tauri-apps/api/core'
 import { preferences } from './desktopStore'
 import { installScope, selectedDirectory } from './RuntimeDirectory'
@@ -302,9 +303,7 @@ export function AgentCatalog(props: Props) {
           m={m}
           slot={slot}
           destination={target}
-          initial={
-            slot === '@device' ? '/Applications' : environmentName(target.runtime) ? '~' : home || '~'
-          }
+          initial={environmentName(target.runtime) ? '~' : home || '~'}
           purpose="program"
           program={pending.kind}
           inventory={inventory}
@@ -490,9 +489,7 @@ function Install({
   function location(field: Location) {
     if (!plan) return null
     const program = field === 'directory'
-    const path = program
-      ? plan.programPath.slice(0, plan.programPath.lastIndexOf('/'))
-      : plan.environmentPath
+    const path = program ? parentPath(plan.programPath) : plan.environmentPath
     return (
       <LocationField
         {...{ m, slot, destination, program, path }}

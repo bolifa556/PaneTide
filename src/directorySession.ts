@@ -8,6 +8,7 @@ export type Page = {
   files?: string[]
   selected?: string
   home?: string
+  drives?: string[]
   path: string
   folders: string[]
   count: number

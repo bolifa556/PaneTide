@@ -22,6 +22,7 @@ import {
   Server,
   LoaderCircle,
 } from 'lucide-react'
+import { localOS, partsOf } from '../devicePath'
 import { usePeek } from '../Peek'
 import { openWebLink } from '../webLinks'
 import { onServer, raw, slotOf } from '../routes'
@@ -135,11 +136,15 @@ export function Link({ href, children }: { href?: string; children: ReactNode })
   if (!target) return <span>{children}</span>
   const file = target.kind === 'file'
   const value = target.value
-  const local = file && source.local && !target.windows
+  const os = localOS()
+  const manager = os === 'macos' ? 'Finder' : os === 'windows' ? '文件资源管理器' : '文件管理器'
+  const local = file && source.local && (!target.windows || os === 'windows')
   const kind = fileKind(value)
-  const canRead = local || (file && !target.windows && source.identified !== false && !!source.chat)
+  const canRead =
+    local ||
+    (file && (!target.windows || source.personal) && source.identified !== false && !!source.chat)
   const online = local || !!source.reachable
-  const name = value.split('/').pop() || value
+  const name = partsOf(value).pop() || value
   const textual = sourceCode.test(name) || textFile.test(name)
   const location =
     file && target.line ? ':' + target.line + (target.column ? ':' + target.column : '') : ''
@@ -366,7 +371,7 @@ export function Link({ href, children }: { href?: string; children: ReactNode })
                       </Menu.Item>
                       <Menu.Item onSelect={() => void run('reveal')}>
                         <FolderOpen />
-                        Finder
+                        {manager}
                       </Menu.Item>
                       <Menu.Item onSelect={() => void run('terminal')}>
                         <Terminal />
@@ -394,7 +399,13 @@ export function Link({ href, children }: { href?: string; children: ReactNode })
                 复制文件内容
               </Menu.Item>
             )}
-            {local && <Menu.Item onSelect={() => void run('reveal')}>在 Finder 中显示</Menu.Item>}
+            {local && (
+              <Menu.Item onSelect={() => void run('reveal')}>
+                在{os === 'macos' ? ' ' : ''}
+                {manager}
+                {os === 'macos' ? ' ' : ''}中显示
+              </Menu.Item>
+            )}
             {canRead && !online && (
               <>
                 <Menu.Separator />

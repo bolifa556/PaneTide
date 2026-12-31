@@ -165,7 +165,7 @@ export function PersonalSettings({ m, openKeys }: { m: Model; openKeys: () => vo
         </button>
       </div>
       <LocalAccount m={m} />
-      <Uninstall device={info.local.id} />
+      <Uninstall device={info.local.id} trash={m.keys.mac ? '废纸篓' : '回收站'} />
     </section>
   )
 }
@@ -309,7 +309,7 @@ export function KeyList({ m }: { m: Model }) {
     </div>
   )
 }
-function Uninstall({ device }: { device: string }) {
+function Uninstall({ device, trash }: { device: string; trash: string }) {
   const updating = useUpdateLock()
   const [confirm, ask] = useState(false)
   const [purge, clear] = useState(false)
@@ -370,7 +370,7 @@ function Uninstall({ device }: { device: string }) {
             }}
           >
             <b>卸载 PaneTide？</b>
-            <p>应用将退出并移到废纸篓。服务器、项目文件和 Agent 原生记录会保留。</p>
+            <p>应用将退出并移到{trash}。服务器、项目文件和 Agent 原生记录会保留。</p>
             {retained ? (
               <p className="quiet">{retained}</p>
             ) : (
@@ -404,8 +404,8 @@ function Uninstall({ device }: { device: string }) {
               <span className="check-name">
                 卸载 PaneTide
                 <Explain label="卸载 PaneTide">
-                  <b>仅此 Mac</b>
-                  <span>移到废纸篓并退出，默认保留本机数据。</span>
+                  <b>仅此设备</b>
+                  <span>移到{trash}并退出，默认保留本机数据。</span>
                 </Explain>
               </span>
             }

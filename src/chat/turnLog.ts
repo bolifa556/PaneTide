@@ -1,3 +1,4 @@
+import { unzlibSync } from 'fflate'
 import type { Picture } from './Images'
 
 export type ChangedFile = { path: string; diff: string; truncated?: boolean }
@@ -57,7 +58,64 @@ export class TurnLog {
   private snapshot: Block[] = []
   private changed = new Set<Bucket>()
   private points?: string[]
+  private revision = 0
+  private packing = false
+  private cold?: {
+    data: Uint8Array
+    compressed: boolean
+    count: number
+    cards: Map<string, Entry['control']>
+  }
+  get compacted() {
+    return !!this.cold
+  }
+  // Keep the exact history of adapters which cannot replay it. No disk
+  // cache or new subscription is needed. Controls retain their identity
+  // (the renderer authenticates them by reference) but never image data.
+  async compact() {
+    if (this.packing || this.cold || !this.slots.size) return
+    const version = this.revision
+    this.packing = true
+    try {
+      const cards = new Map<string, Entry['control']>()
+      const entries = Array.from(this.values(), (item) => {
+        if (!item.control) return item
+        cards.set(item.id, item.control)
+        return { ...item, control: undefined }
+      })
+      const bytes = new TextEncoder().encode(JSON.stringify(entries))
+      let data: Uint8Array = bytes
+      if (bytes.length > 1024 && typeof CompressionStream === 'function') {
+        const zip = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))
+        const packed = new Uint8Array(await new Response(zip).arrayBuffer())
+        if (packed.length < bytes.length) data = packed
+      }
+      if (this.revision !== version) return
+      for (const card of cards.values()) if (card) card.thumb = undefined
+      this.cold = { data, compressed: data !== bytes, count: entries.length, cards }
+      this.slots.clear()
+      this.groups.clear()
+      this.changed.clear()
+      this.snapshot = []
+      this.points = undefined
+    } catch {
+      /* If a WebView cannot encode the log, retain the original. */
+    } finally {
+      this.packing = false
+    }
+  }
+  restore() {
+    if (this.packing) this.revision++
+    const pack = this.cold
+    if (!pack) return
+    const data = pack.compressed ? unzlibSync(pack.data) : pack.data
+    const items: Entry[] = JSON.parse(new TextDecoder().decode(data))
+    for (const item of items) if (pack.cards.has(item.id)) item.control = pack.cards.get(item.id)
+    this.cold = undefined
+    this.rebuild(items)
+  }
   get questions() {
+    this.restore()
     if (!this.points) {
       this.points = []
       for (const e of this.values()) if (e.kind === 'userMessage') this.points.push(e.id)
@@ -65,6 +123,7 @@ export class TurnLog {
     return this.points
   }
   preview(id: string) {
+    this.restore()
     const slot = this.slots.get(id)
     if (!slot) return
     const { bucket, index } = slot
@@ -87,9 +146,10 @@ export class TurnLog {
     for (const e of entries) this.add(e)
   }
   get size() {
-    return this.slots.size
+    return this.cold?.count ?? this.slots.size
   }
   get blocks(): Block[] {
+    this.restore()
     if (this.changed.size) {
       // Copy only the array of references. A streamed delta replaces its
       // own turn, including late results from an earlier tool or subagent.
@@ -106,6 +166,7 @@ export class TurnLog {
     return this.snapshot
   }
   *values() {
+    if (this.cold) this.restore()
     for (const { bucket, index } of this.slots.values()) yield bucket.items[index]
   }
   prompts() {
@@ -131,6 +192,7 @@ export class TurnLog {
     this.rebuild(entries.values())
   }
   revert(before: string) {
+    this.restore()
     const bucket = this.groups.get(before)
     if (!bucket) return
     // Remove only the tail. Earlier React blocks and expanded tool views
@@ -150,6 +212,8 @@ export class TurnLog {
     return invalid
   }
   private rebuild(entries: Iterable<Entry>) {
+    this.revision++
+    this.cold = undefined
     this.points = undefined
     this.groups.clear()
     this.slots.clear()
@@ -181,6 +245,7 @@ export class TurnLog {
     bucket.items.push(item)
   }
   apply(p: Event) {
+    this.restore()
     const slot = this.slots.get(p.id)
     const old = slot?.bucket.items[slot.index]
     const item = merged(old, p)

@@ -1,6 +1,5 @@
 use crate::{blocking, servers, ssh::quote, station::Station, Desktop};
 use serde_json::{json, Value};
-use std::process::Command;
 const SCRIPT: &str = include_str!("quota.py");
 fn parse(s: &str) -> Value {
     let mut data: Value =
@@ -97,7 +96,7 @@ pub(crate) fn local(st: &Station, key: &str) -> Result<Value, String> {
                     .is_some_and(crate::profile::Agent::account_info)
         })
         .ok_or("程序未注册")?;
-    let out = Command::new("python3")
+    let out = crate::platform::python_command()
         .args(["-I", "-c", SCRIPT, &p.path])
         .arg(&st.dir)
         .arg(&p.kind)

@@ -207,17 +207,16 @@ impl Node {
     pub fn revoke_tunnels(&self, owner: Option<Uuid>) {
         self.tunnels.revoke(owner)
     }
-    #[cfg(unix)]
     pub fn proxy(
         self: &Arc<Self>,
         owner: Uuid,
         id: Uuid,
-        socket: std::os::unix::net::UnixStream,
+        socket: crate::ipc::Stream,
     ) -> Result<(), String> {
         let node = self.clone();
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
         tauri::async_runtime::spawn(async move {
-            let Ok(mut socket) = tokio::net::UnixStream::from_std(socket) else {
+            let Ok(mut socket) = crate::ipc::AsyncStream::from_std(socket) else {
                 return;
             };
             let Ok((link, token, rx, _)) = node.tunnels.claim(id, Some(owner), None) else {

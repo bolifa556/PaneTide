@@ -1,3 +1,4 @@
+import { partsOf } from './devicePath'
 import { local, raw, slotOf } from './routes'
 import { discardDraft } from './drafts'
 import { agentTitle, protocol } from './agents'
@@ -260,7 +261,7 @@ export function Dialogs({ m }: { m: Model }) {
             setPath(selected)
             found('')
             if (!value.trim() || value === suggested) {
-              const name = selected.split('/').at(-1) || '根目录'
+              const name = partsOf(selected).at(-1) || '根目录'
               suggest(name)
               setValue(name)
             }

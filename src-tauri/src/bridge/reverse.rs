@@ -1,6 +1,6 @@
 //! Single-use terminal grants bind an approved action to a revocable, already authenticated stream.
 use super::*;
-use std::{net::Shutdown, os::unix::net::UnixStream, time::Instant};
+use std::{net::Shutdown, time::Instant};
 
 struct Grant {
     chat: Uuid,
@@ -9,7 +9,7 @@ struct Grant {
 }
 struct Pipe {
     chat: Uuid,
-    client: UnixStream,
+    client: crate::ipc::Stream,
 }
 impl Drop for Pipe {
     fn drop(&mut self) {
@@ -51,7 +51,7 @@ impl Gate {
     fn claim(
         &mut self,
         ticket: Uuid,
-        client: &UnixStream,
+        client: &crate::ipc::Stream,
     ) -> std::io::Result<crate::endpoint::Request> {
         let g = self
             .grants
@@ -111,7 +111,11 @@ impl Bridge {
             .gate
             .issue(chat, output, action)
     }
-    pub(super) fn reverse(&self, ticket: Uuid, mut stream: UnixStream) -> std::io::Result<()> {
+    pub(super) fn reverse(
+        &self,
+        ticket: Uuid,
+        mut stream: crate::ipc::Stream,
+    ) -> std::io::Result<()> {
         use std::io::Write;
         if !self
             .0
@@ -140,7 +144,7 @@ impl Bridge {
         let weak = Arc::downgrade(&self.0);
         tauri::async_runtime::spawn(async move {
             if result.is_ok() {
-                if let Ok(client) = tokio::net::UnixStream::from_std(stream) {
+                if let Ok(client) = crate::ipc::AsyncStream::from_std(stream) {
                     crate::endpoint::serve(client, action).await;
                 }
             }
@@ -154,7 +158,7 @@ impl Bridge {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
@@ -173,7 +177,7 @@ mod tests {
         let token = grant(chat);
         let unused = grant(chat);
         let keep = grant(other);
-        let (client, mut peer) = UnixStream::pair().unwrap();
+        let (client, mut peer) = crate::ipc::Stream::pair().unwrap();
         gate.claim(token, &client).unwrap();
         assert!(gate.claim(token, &client).is_err());
         peer.write_all(b"x").unwrap();

@@ -472,14 +472,11 @@ pub(crate) fn frame(
                 source,
                 cancel: &cancel,
             };
-            #[cfg(target_os = "macos")]
             let result = if kind == Plugin::Browser {
                 local_tools::browser::card(&task, &expected)?
             } else {
                 local_tools::desktop::card(&task, expected)?
             };
-            #[cfg(not(target_os = "macos"))]
-            let result: Output = return Err(unavailable.into());
             let inner = desktop.bridge.0.lock().unwrap();
             if inner.route != owner || inner.revision != revision {
                 return Err(unavailable.into());
@@ -513,12 +510,6 @@ pub async fn control_badge(
     bundle: String,
     activate: bool,
 ) -> Result<Value, String> {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, bundle, activate);
-        Err("当前系统不支持应用图标".into())
-    }
-    #[cfg(target_os = "macos")]
     blocking(move || {
         let (kind, id) = match bundle.as_str() {
             "edge" => (Plugin::Browser, "com.microsoft.edgemac"),
@@ -538,23 +529,28 @@ pub async fn control_badge(
         {
             return Err("应用未授权".into());
         }
-        extern "C" {
-            fn pt_control_badge(
-                raw: *const std::ffi::c_char,
-                activate: bool,
-            ) -> *mut std::ffi::c_char;
-        }
-        let ident = std::ffi::CString::new(id).map_err(|_| "应用不可用")?;
-        // SAFETY: the borrowed input remains live during the call and the
-        // returned allocation belongs exclusively to this invocation.
-        unsafe {
-            let p = pt_control_badge(ident.as_ptr(), activate);
-            if p.is_null() {
-                return Err("未找到正在运行的应用".into());
+        #[cfg(not(target_os = "macos"))]
+        return crate::platform::desktop::badge(&bundle, activate);
+        #[cfg(target_os = "macos")]
+        {
+            extern "C" {
+                fn pt_control_badge(
+                    raw: *const std::ffi::c_char,
+                    activate: bool,
+                ) -> *mut std::ffi::c_char;
             }
-            let v = serde_json::from_slice(std::ffi::CStr::from_ptr(p).to_bytes());
-            libc::free(p.cast());
-            v.map_err(|_| "读取应用失败".into())
+            let ident = std::ffi::CString::new(id).map_err(|_| "应用不可用")?;
+            // SAFETY: the borrowed input remains live during the call and the
+            // returned allocation belongs exclusively to this invocation.
+            unsafe {
+                let p = pt_control_badge(ident.as_ptr(), activate);
+                if p.is_null() {
+                    return Err("未找到正在运行的应用".into());
+                }
+                let v = serde_json::from_slice(std::ffi::CStr::from_ptr(p).to_bytes());
+                libc::free(p.cast());
+                v.map_err(|_| "读取应用失败".into())
+            }
         }
     })
     .await
