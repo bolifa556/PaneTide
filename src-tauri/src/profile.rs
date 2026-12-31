@@ -1,5 +1,5 @@
 mod programs;
-use programs::{registration, HOST};
+use programs::registration;
 pub mod remember;
 use crate::ssh::{check_path, quote, Target};
 use rand_core::OsRng;
@@ -308,17 +308,14 @@ fn probe_programs(
         check_path(path)?;
     }
     let read = |t: &Target, native: bool| -> Result<Probe, String> {
-        let registered = registry.map(|a| a.registered(native)).unwrap_or_default();
+        let prefix = programs::scope(&t.launcher);
+        let registered = registry
+            .map(|a| a.registered(&prefix, false))
+            .unwrap_or_default();
         let hidden: Vec<_> = registry
             .into_iter()
-            .flat_map(|a| {
-                a.instances
-                    .iter()
-                    .filter(|(label, id)| {
-                        label.starts_with(HOST) == native && a.disabled.contains(id)
-                    })
-                    .filter_map(|(s, _)| s.split_once(':').map(|(_, p)| p))
-            })
+            .flat_map(|a| a.registered(&prefix, true))
+            .map(|(_, p)| p)
             .collect();
         let body = json!({"kind":options.kind,"path":options.path,"registered":registered,"hidden":hidden,"inventory":inventory,
             "root":if native!=options.native {"auto"}else{&options.root}});
@@ -647,6 +644,7 @@ fn restore_host(
     options.native = !base.launcher.is_empty();
     options.root = "auto".into();
     options.path = None;
+    let launcher = base.launcher.clone();
     let host = if options.native {
         base.host_runtime()?
     } else {
@@ -659,29 +657,43 @@ fn restore_host(
         .ok_or("服务器账号不可用")?
         .profile;
     let mut probe = probe_programs(&host, Some(account), options, true)?;
-    let unavailable = choose_host(account, options, &mut probe);
+    let unavailable = choose_host(account, options, &mut probe, &launcher);
     Ok((host, probe, unavailable))
 }
 
-fn choose_host(account: &Account, options: &mut Options, probe: &mut Probe) -> Vec<Uuid> {
+fn choose_host(
+    account: &Account,
+    options: &mut Options,
+    probe: &mut Probe,
+    launcher: &str,
+) -> Vec<Uuid> {
     let usable = |a: &Candidate| {
         a.problem.is_empty()
             && a.native == options.native
             && !account
                 .instances
-                .get(&registration(a.kind, &a.path, a.native))
+                .get(&registration(
+                    a.kind,
+                    &a.path,
+                    if a.native { "" } else { launcher },
+                ))
                 .is_some_and(|id| account.disabled.contains(id))
     };
     let unavailable = account
         .programs()
         .filter_map(|(id, kind, path)| {
-            let native = account.on_host(id);
-            let found = probe.agents.iter().any(|a| {
-                a.native == native
-                    && a.kind == kind
-                    && a.path == path
-                    && (a.problem.is_empty() || a.signed_out)
-            });
+            let native = !launcher.is_empty() && account.on_host(id);
+            let found = account.instances.get(&registration(
+                kind,
+                path,
+                if native { "" } else { launcher },
+            )) == Some(&id)
+                && probe.agents.iter().any(|a| {
+                    a.native == native
+                        && a.kind == kind
+                        && a.path == path
+                        && (a.problem.is_empty() || a.signed_out)
+                });
             (!found).then_some(id)
         })
         .collect();
@@ -704,12 +716,15 @@ fn choose_host(account: &Account, options: &mut Options, probe: &mut Probe) -> V
 
 fn activate_inner(
     dir: &Path,
-    pending: Pending,
+    mut pending: Pending,
     mut options: Options,
     restoring: bool,
 ) -> Result<Auth, String> {
     let inventory = options.path.is_none();
     let runtime_launcher = pending.runtime_for(&options.launcher)?.launcher;
+    if let Some(stored) = &mut pending.remote.profile {
+        stored.profile.migrate_programs(&runtime_launcher);
+    }
     let missing = pending.remote.launcher_missing && runtime_launcher == pending.remote.launcher;
     let detected = if missing && pending.remote.profile.is_some() {
         None
@@ -727,7 +742,7 @@ fn activate_inner(
                 env.root.clone_from(&pending.remote.host_home);
             }
             let unavailable = if let Some(stored) = &pending.remote.profile {
-                choose_host(&stored.profile, &mut options, &mut env)
+                choose_host(&stored.profile, &mut options, &mut env, &runtime_launcher)
             } else {
                 let chosen = env.agents.iter().position(|a| a.native == options.native);
                 let anchor = chosen.map(|i| env.agents.swap_remove(i));
@@ -757,7 +772,7 @@ fn activate_inner(
             && pending.remote.profile.as_ref().is_some_and(|s| {
                 let a = &s.profile;
                 a.instances
-                    .get(&registration(agent.kind, &agent.path, options.native))
+                    .get(&registration(agent.kind, &agent.path, &target.launcher))
                     .is_some_and(|id| !a.disabled.contains(id))
             });
         let needs_login = agent.kind == Agent::Qoder
@@ -848,7 +863,11 @@ fn activate_inner(
                     .entry(registration(
                         published.kind,
                         &published.path,
-                        published.native,
+                        if published.native {
+                            ""
+                        } else {
+                            &runtime_launcher
+                        },
                     ))
                     .or_insert_with(Uuid::new_v4);
             }
@@ -857,7 +876,7 @@ fn activate_inner(
         if agent.is_some() {
             instance = *account
                 .instances
-                .entry(registration(kind, &target.codex, options.native))
+                .entry(registration(kind, &target.codex, &target.launcher))
                 .or_insert_with(Uuid::new_v4);
             if restoring && account.disabled.contains(&instance) {
                 return Err("该 Agent 已移除，请重新连接".into());
@@ -912,6 +931,7 @@ fn activate_inner(
             *peer_key = key;
         }
         account = stored.profile;
+        account.migrate_programs(&runtime_launcher);
     };
     let last = json!({"account":name,"target":saved,"agent":kind,"native":options.native});
     if !recovered {
@@ -925,7 +945,7 @@ fn activate_inner(
         if unavailable.contains(&id) || (signed_out && id == instance) {
             continue;
         }
-        let native = profile.on_host(id);
+        let native = !runtime_launcher.is_empty() && profile.on_host(id);
         let cached = if native == options.native {
             &mut env.quota_snapshot
         } else if native {
@@ -1251,6 +1271,7 @@ impl Auth {
                 {
                     return Err("账号已改变，请重新登录".into());
                 }
+                stored.profile.migrate_programs(&self.conn.runtime_launcher);
                 stored.profile
             };
             if !a
@@ -1275,7 +1296,15 @@ impl Auth {
                 Change::RegisterProgram { kind, path, native } => {
                     let id = *a
                         .instances
-                        .entry(registration(*kind, path, *native))
+                        .entry(registration(
+                            *kind,
+                            path,
+                            if *native {
+                                ""
+                            } else {
+                                &self.conn.runtime_launcher
+                            },
+                        ))
                         .or_insert_with(Uuid::new_v4);
                     if self.conn.profile.instances.values().any(|k| *k == id)
                         && !a.disabled.contains(&id)
@@ -1523,6 +1552,112 @@ impl Auth {
 mod tests {
     use super::*;
     #[test]
+    fn host_identity_survives_direct_login_and_relay() {
+        for agent in [Agent::Antigravity, Agent::Qoder, Agent::Codex] {
+            let host = Uuid::new_v4();
+            let duplicate = Uuid::new_v4();
+            let chat = Uuid::new_v4();
+            let path = "/opt/agents/cli";
+            let mut c = Auth::shared_fixture(
+                Target {
+                    codex: path.into(),
+                    ..Default::default()
+                },
+                host,
+                chat,
+                Uuid::new_v4(),
+            )
+            .conn;
+            c.agent = agent;
+            c.profile.chats[0].agent = agent;
+            c.profile.chats[0].structured = true;
+            let mut other = c.profile.chats[0].clone();
+            other.id = Uuid::new_v4();
+            other.instance = duplicate;
+            let other_id = other.id;
+            c.profile.chats.push(other);
+            let key = registration(agent, path, "");
+            c.profile.instances.insert(key.clone(), host);
+            c.profile
+                .instances
+                .insert(format!("{agent:?}:{path}"), duplicate);
+            c.profile.choices=serde_json::from_value(json!({
+              "default":{"at":10,"author":host,"program":format!("ssh:{duplicate}")},
+              format!("agent:ssh:{duplicate}"):{"at":9,"author":host,"program":format!("ssh:{duplicate}"),"settings":{"access":"full"}}
+            })).unwrap();
+            c.profile.migrate_programs("");
+            c.profile.migrate_programs("");
+            assert_eq!(c.profile.instances.len(), 1);
+            assert_eq!(c.profile.instances[&key], host);
+            assert_eq!(c.profile.choices["default"].program, format!("ssh:{host}"));
+            assert!(c.profile.choices.contains_key(&format!("agent:ssh:{host}")));
+            let mut probe: Probe =
+                serde_json::from_value(json!({"runtimeHome":"/tmp","root":"/tmp","agents":[
+                   {"kind":agent,"name":"Agent","version":"","path":path,"problem":""}
+                ]}))
+                .unwrap();
+            let mut options = Options::server(&c.target);
+            c.unavailable = choose_host(&c.profile, &mut options, &mut probe, "");
+            assert!(c.unavailable.is_empty());
+            assert_eq!(options.kind, agent);
+            c.public_agents.push(Publication {
+                kind: agent,
+                path: path.into(),
+                managed: true,
+                native: false,
+                environment: String::new(),
+            });
+            for id in [chat, other_id] {
+                assert_eq!(c.chat(id).unwrap().instance, host);
+                let req = crate::terminal::Open {
+                    chat_id: id,
+                    channel_id: Uuid::new_v4(),
+                    rows: 24,
+                    cols: 80,
+                    takeover: false,
+                    fresh: false,
+                    restore_only: false,
+                };
+                assert!(
+                    crate::terminal::launch_payload(&c, req, c.device.route, false, true).is_ok()
+                );
+            }
+            assert_eq!(c.programs().count(), 1);
+            assert!(c.is_published(host));
+            assert!(c.target_for(host).unwrap().launcher.is_empty());
+            c.runtime_launcher = "/opt/runtime/enter".into();
+            c.public_agents[0].native = true;
+            assert!(c.is_published(host));
+            assert!(c.target_for(host).unwrap().launcher.is_empty());
+        }
+    }
+    #[test]
+    fn launcher_switch_does_not_retarget_old_chats() {
+        let path = "/opt/bin/codex";
+        let mut c = Auth::shared_fixture(
+            Target::default(),
+            Uuid::nil(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        )
+        .conn;
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        c.profile.instances.insert(format!("Codex:{path}"), a);
+        c.profile.migrate_programs("/launch/a");
+        c.profile
+            .instances
+            .insert(registration(Agent::Codex, path, "/launch/b"), b);
+        c.runtime_launcher = "/launch/b".into();
+        assert!(c.target_for(a).is_err());
+        assert_eq!(c.target_for(b).unwrap().launcher, "/launch/b");
+        c.runtime_launcher = "/launch/a".into();
+        assert!(c.target_for(b).is_err());
+        assert_eq!(c.target_for(a).unwrap().launcher, "/launch/a");
+        c.runtime_launcher.clear();
+        assert_eq!(c.programs().count(), 0);
+    }
+    #[test]
     fn missing_launcher_keeps_history_separate_from_public_programs() {
         let old = Uuid::new_v4();
         let public = Uuid::new_v4();
@@ -1531,10 +1666,10 @@ mod tests {
         let path = "/bin/codex";
         c.profile
             .instances
-            .insert(registration(Agent::Codex, path, false), old);
+            .insert(registration(Agent::Codex, path, "/missing/bin/enter"), old);
         c.profile
             .instances
-            .insert(registration(Agent::Codex, path, true), public);
+            .insert(registration(Agent::Codex, path, ""), public);
         let mut options = Options {
             launcher: "auto".into(),
             root: "auto".into(),
@@ -1548,7 +1683,7 @@ mod tests {
             ]
         }))
         .unwrap();
-        c.unavailable = choose_host(&c.profile, &mut options, &mut probe);
+        c.unavailable = choose_host(&c.profile, &mut options, &mut probe, "/missing/bin/enter");
         c.instance = public;
         c.target.codex = options.path.take().unwrap();
         c.runtime_launcher = "/missing/bin/enter".into();
@@ -1561,7 +1696,7 @@ mod tests {
         assert_eq!(visible.chats[0].instance, old);
         c.profile.disabled.push(public);
         c.instance = Uuid::nil();
-        c.unavailable = choose_host(&c.profile, &mut options, &mut probe);
+        c.unavailable = choose_host(&c.profile, &mut options, &mut probe, "/missing/bin/enter");
         assert!(probe.agents.is_empty());
         assert!(options.path.is_none());
         assert_eq!(c.programs().count(), 0);
@@ -1580,11 +1715,11 @@ mod tests {
         auth.conn
             .profile
             .instances
-            .insert("Codex:/usr/bin/codex".into(), first);
+            .insert("host/Codex:/usr/bin/codex".into(), first);
         auth.conn
             .profile
             .instances
-            .insert("Qoder:/opt/More Tools/qoder".into(), second);
+            .insert("host/Qoder:/opt/More Tools/qoder".into(), second);
         let mut q = auth.conn.chat(anchor).unwrap().clone();
         q.id = Uuid::new_v4();
         q.agent = Agent::Qoder;
@@ -1655,10 +1790,10 @@ mod tests {
         let c = &mut auth.conn;
         c.profile
             .instances
-            .insert(registration(Agent::Codex, path, true), host);
+            .insert(registration(Agent::Codex, path, ""), host);
         c.profile
             .instances
-            .insert(registration(Agent::Codex, path, false), private);
+            .insert(registration(Agent::Codex, path, "/usr/bin/enter"), private);
         c.public_agents.push(Publication {
             kind: Agent::Codex,
             path: path.into(),
@@ -1922,7 +2057,7 @@ pub async fn register_program(
             .as_mut()
             .filter(|a| a.conn.device.route == route)
             .ok_or("服务器连接已改变")?;
-        let key = registration(kind, &path, native);
+        let key = registration(kind, &path, &target.launcher);
         auth.update(&Change::RegisterProgram { kind, path, native })?;
         if let Some(id) = auth.conn.profile.instances.get(&key) {
             auth.conn.unavailable.retain(|old| old != id);
@@ -1956,7 +2091,7 @@ pub(crate) fn refresh_anchor(state: &crate::Desktop, auth: &mut Auth) -> Result<
     if file.exists() {
         let mut last: Value = crate::station::read(&file)?;
         last["target"]["codex"] = json!(auth.conn.target.codex);
-        last["native"] = json!(auth.conn.profile.on_host(auth.conn.instance));
+        last["native"] = json!(auth.conn.native_channel(auth.conn.instance));
         last["agent"] = json!(auth.conn.agent);
         crate::station::save(&file, &last)?;
     }
@@ -2014,7 +2149,7 @@ pub async fn change_ssh_key(
             root: saved.root,
             launcher: saved.launcher,
             path: (!saved.codex.is_empty()).then_some(saved.codex),
-            native: active.conn.profile.on_host(active.conn.instance),
+            native: active.conn.native_channel(active.conn.instance),
         };
         let mut updated = active.clone();
         updated.storage.identity.clone_from(&path);

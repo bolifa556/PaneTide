@@ -148,7 +148,11 @@ export function useSharedChoices(
     resolve: (options: { key: string }[], fallback?: string, project?: string) => {
       const row = shared.choices[project ? 'project:' + raw(project) : 'default']
       if (!row) return fallback
-      return row.program ? options.find((o) => stableProgram(o.key) === row.program)?.key : undefined
+      if (!row.program) return undefined
+      const match = options.find(
+        (o) => o.key.startsWith('server:') && stableProgram(o.key) === row.program,
+      )
+      return match?.key ?? options.find((o) => stableProgram(o.key) === row.program)?.key
     },
   }
 }

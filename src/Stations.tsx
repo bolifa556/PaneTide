@@ -339,7 +339,18 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
 }
 
 export function agentGroups(m: Model, project?: Project) {
-  const choices = m.programs(project)
+  // Keep the underlying routes addressable for open chats and unsent drafts.
+  // Only collapse them when presenting a new choice.
+  const options = m.programs(project)
+  const seen = new Set(
+    options.flatMap((a) => (a.type === 'server' && a.instance ? ['ssh:' + a.instance] : [])),
+  )
+  const choices = options.filter((a) => {
+    if (a.type !== 'device' || !a.program.key.startsWith('ssh:')) return true
+    if (seen.has(a.program.key)) return false
+    seen.add(a.program.key)
+    return true
+  })
   return [...new Set(choices.map((a) => a.group))].map((key) => {
     const list = choices.filter((a) => a.group === key)
     return {
@@ -420,7 +431,7 @@ export function programItems(
 function NewChatChoices({ m }: { m: Model }) {
   const groups = agentGroups(m)
   const all = groups.flatMap((g) => g.agents)
-  const selected = m.shared.resolve(m.programs(), m.saved.defaultAgent)
+  const selected = m.shared.resolve(all, m.saved.defaultAgent)
   const missing = !!selected && !all.some((a) => a.key === selected)
   const favorite = (key?: string) => m.patch({ defaultAgent: key })
   return (

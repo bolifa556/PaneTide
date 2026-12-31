@@ -641,17 +641,9 @@ pub async fn attach(
         let structured = structured.unwrap_or(false);
         if structured
             && d.station.is_none()
-            && (watch == Some(true)
-                || d.direct.lock().unwrap().is_some()
-                || !active.as_ref().is_some_and(|a| {
-                    a.conn.chat(chat).is_ok_and(|h| {
-                        h.agent.structured()
-                            && !h.archived
-                            && (!h.linked_workspace || workspace.is_some())
-                    })
-                }))
+            && (watch == Some(true) || d.direct.lock().unwrap().is_some())
         {
-            return Err("当前会话或工作区不支持结构化聊天".into());
+            return Err("临时终端和旁观模式不支持结构化聊天".into());
         }
         if watch == Some(true) {
             let auth = active.as_ref().ok_or("服务器已断开")?;
@@ -744,9 +736,12 @@ pub async fn attach(
                 .pool
                 .start(t, crate::direct::command(t), false, request, emit, ended);
         }
-        let mut auth = active.as_ref().ok_or("请先登录")?.clone();
+        let mut auth = active.as_ref().ok_or("服务器已断开")?.clone();
         drop(active);
         let item = auth.conn.chat(chat)?;
+        if structured && !item.agent.structured() {
+            return Err("当前 Agent 不支持结构化聊天".into());
+        }
         if item.archived {
             return Err("请先恢复已归档的对话".into());
         }
@@ -1094,7 +1089,8 @@ pub async fn sync_threads(
                 profile = a.update_for(instance, &crate::profile::Change::Titles { names })?;
             }
         }
-        if c.profile.instances != profile.instances || c.profile.disabled != profile.disabled {
+        if c.profile.instances != a.conn.profile.instances || c.profile.disabled != profile.disabled
+        {
             crate::profile::refresh_anchor(&d, a)?;
         }
         // A concurrent profile edit, including a new pending chat, invalidates the probe.
@@ -1127,7 +1123,7 @@ fn inspect_detached(c: &Connection, ids: &[Uuid]) -> Result<HashMap<Uuid, String
     let runtimes: HashMap<_, _> = c
         .programs()
         .filter(|(_, kind, _)| *kind == Agent::Codex)
-        .map(|(id, _, _)| (id, c.profile.on_host(id)))
+        .map(|(id, _, _)| (id, c.native_channel(id)))
         .collect();
     let mut groups = [HashMap::new(), HashMap::new()];
     for chat in &c.profile.chats {

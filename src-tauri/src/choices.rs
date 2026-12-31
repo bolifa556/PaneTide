@@ -12,6 +12,26 @@ pub struct Choice {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     fields: BTreeMap<String, String>,
 }
+pub(crate) fn redirect(rows: &mut Choices, old: uuid::Uuid, id: uuid::Uuid) {
+    let from = format!("ssh:{old}");
+    let to = format!("ssh:{id}");
+    for row in rows.values_mut() {
+        if row.program == from {
+            row.program.clone_from(&to);
+            // Supersede copies of the same selection still cached on a peer.
+            row.at = row.at.saturating_add(1)
+        }
+    }
+    if let Some(value) = rows.remove(&format!("agent:{from}")) {
+        rows.entry(format!("agent:{to}"))
+            .and_modify(|prev| {
+                if *prev < value {
+                    *prev = value.clone()
+                }
+            })
+            .or_insert(value);
+    }
+}
 fn valid(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 256

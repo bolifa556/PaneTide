@@ -2,15 +2,15 @@
 
 把本机、其他个人设备和 SSH 服务器上的编程 Agent 放进同一个工作台。你可以在左边检查本机改动，右边让服务器跑测试，再开一条侧聊核对结果。每个面板独立保留草稿、进度和阅读位置。
 
-## 下载 0.39.0
+## 下载 0.39.1
 
 | 系统 | 下载 ZIP | 解压后打开 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.0/PaneTide-0.39.0-macOS-arm64.zip) | `PaneTide.app` |
-| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.0/PaneTide-0.39.0-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
-| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.0/PaneTide-0.39.0-Linux-x64.zip) | `PaneTide/PaneTide` |
+| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.1/PaneTide-0.39.1-macOS-arm64.zip) | `PaneTide.app` |
+| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.1/PaneTide-0.39.1-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
+| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.1/PaneTide-0.39.1-Linux-x64.zip) | `PaneTide/PaneTide` |
 
-[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.39.0) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
+[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.39.1) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
 
 将整个压缩包解压到有写入权限的本地目录。移动时保留完整文件夹，应用数据随系统账号保存。请从本仓库的 Release 下载，核对校验值并保留系统安全保护。
 
@@ -92,6 +92,6 @@
 
 ## 开发资料
 
-[三平台构建](docs/0.38/DEVELOPMENT.md) · [本版验收](docs/0.38/CHECKS.md) · [网络组件及许可](network/README.md) · [界面组件许可](docs/shadcn-LICENSE.md) · [WebSocket 客户端许可](docs/ws-LICENSE.md) · [图标许可](public/agents/LICENSE.txt)
+[三平台构建](docs/0.38/DEVELOPMENT.md) · [本版验收](docs/0.39.1/CHECKS.md) · [网络组件及许可](network/README.md) · [界面组件许可](docs/shadcn-LICENSE.md) · [WebSocket 客户端许可](docs/ws-LICENSE.md) · [图标许可](public/agents/LICENSE.txt)
 
 PaneTide 是独立项目。文中产品名称、图标和商标归各自权利人所有。

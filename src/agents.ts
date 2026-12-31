@@ -43,6 +43,7 @@ export function serverRuntime(c: Connection) {
 }
 export function onHost(c: Connection, instance = c.instance) {
   return (
+    !!c.runtimeLauncher &&
     !!instance &&
     Object.entries(c.profile.instances ?? {}).some(([k, v]) => v === instance && k.startsWith('host/'))
   )
@@ -85,8 +86,8 @@ function registeredPrograms(c: Connection): Registered[] {
     for (const [key, instance] of Object.entries(c.profile.instances ?? {})) {
       if (disabled.has(instance) || entries.some((v) => v.instance === instance)) continue
       const i = key.indexOf(':')
-      const native = key.startsWith('host/')
-      const kind = key.slice(native ? 5 : 0, i).toLowerCase() as AgentKind
+      const native = !!c.runtimeLauncher && key.startsWith('host/')
+      const kind = key.slice(key.lastIndexOf('/', i) + 1, i).toLowerCase() as AgentKind
       const path = key.slice(i + 1)
       if (!path.startsWith('/') || kind === 'custom' || !Object.hasOwn(agentNames, kind)) continue
       entries.push({ kind, instance, path, native, name: agentTitle(kind) })

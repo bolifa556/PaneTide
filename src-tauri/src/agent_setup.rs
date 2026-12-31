@@ -281,7 +281,7 @@ fn registered_programs(
             // A shared install may store logins in the caller's own HOME.
             // Never offer a public update or a provider-owned sign-in.
             if conn.public_agents.iter().any(|row| {
-                row.native == conn.profile.on_host(id)
+                row.native == conn.native_channel(id)
                     && row.kind == kind
                     && row.path == path
                     && (row.managed || purpose == RegistryUse::Update)
@@ -298,7 +298,7 @@ fn registered_programs(
             {
                 return Err(busy.into());
             }
-            rows.push(json!({"key":id,"kind":kind,"path":path,"version":"","native":conn.profile.on_host(id)}));
+            rows.push(json!({"key":id,"kind":kind,"path":path,"version":"","native":conn.native_channel(id)}));
         }
     }
     if rows.is_empty() || (key.is_some() && rows.len() != 1) {

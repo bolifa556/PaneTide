@@ -892,11 +892,11 @@ async fn shared_authenticated_master() {
     auth.conn
         .profile
         .instances
-        .insert(format!("Codex:{}", target.codex), id);
+        .insert(format!("host/Codex:{}", target.codex), id);
     auth.conn
         .profile
         .instances
-        .insert("Codex:/opt/fixture/other-codex".into(), anchor);
+        .insert("host/Codex:/opt/fixture/other-codex".into(), anchor);
     auth.conn.select_program(anchor).unwrap();
     a.register_server(&auth.conn);
     *d.session.lock().unwrap() = Some(auth);

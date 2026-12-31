@@ -42,6 +42,13 @@ it('unifies direct and relayed server chats without collapsing unrelated native 
   }
   const other = { slot: 'c', scope: JSON.stringify(['device', id]), online: true, ids: ['c_chat'] }
   expect([...redundantRoutes([relay, local, other])]).toEqual(['b_chat'])
+  const current = {
+    ...local,
+    scope: JSON.stringify(['dev', 'ssh', 'host', 22, 'user']),
+    instances: new Map([['chat', id]]),
+  }
+  expect([...redundantRoutes([relay, current])]).toEqual(['b_chat'])
+  expect([...redundantRoutes([relay, { ...current, online: false }])]).toEqual(['chat'])
   const alternate = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb'
   const secondary = { ...local, instances: new Map([['chat', alternate]]) }
   expect([...redundantRoutes([relay, secondary])]).toEqual([])

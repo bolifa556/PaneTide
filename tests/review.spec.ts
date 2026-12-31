@@ -1169,3 +1169,59 @@ test('the current allowance survives missed refreshes, shows its actual age and 
   await expect(row).toHaveCount(0)
   await expect(detail).toHaveCount(0)
 })
+
+test('SSH host and Mac relay share one program and one quota query per installation', async ({
+  page,
+}) => {
+  await mockIpc(page)
+  await page.addInitScript(() => {
+    const w = window as any
+    const codex = '00000000-0000-4000-a000-000000000005'
+    const antigravity = '00000000-0000-4000-a000-000000000006'
+    w.mockInstances = {
+      'host/Codex:/usr/bin/codex': codex,
+      'host/Antigravity:/opt/antigravity': antigravity,
+    }
+    const agents = [codex, antigravity].map((id, i) => ({
+      key: 'ssh:' + id,
+      kind: i ? 'antigravity' : 'codex',
+      name: (i ? 'Antigravity' : 'Codex') + ' · devbox',
+      path: '',
+      problem: '',
+      version: '',
+    }))
+    w.stations = [
+      {
+        id: 'peer',
+        name: 'Mac mini',
+        platform: 'macos',
+        cpu: 'aarch64',
+        agents,
+        personal: true,
+        online: true,
+        capabilities: [],
+      },
+    ]
+    w.deviceMeters = Object.fromEntries(agents.map((a) => [a.key, { remaining: 52 }]))
+    w.quotaData = { remaining: 52 }
+  })
+  await page.goto('/')
+  await page.locator('.welcome-add').click()
+  await page.locator('.quick-host:enabled').first().click()
+  await page.getByLabel('返回工作区', { exact: true }).click()
+  await expect.poll(() => page.evaluate(() => (window as any).quotaLookups)).toBe(2)
+  await expect(page.locator('.quota-strip')).toHaveCount(2)
+  await page.locator('.quota-strip').first().hover()
+  await expect(page.locator('.quota-detail')).not.toContainText('经 Mac mini')
+  await page.mouse.move(600, 330)
+  await page.getByRole('button', { name: '选择 Agent 新建对话' }).click()
+  await expect(page.locator('.agent-options [role=group] [role=menuitem]')).toHaveCount(2)
+  await shot(page, 'one-route-per-agent')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '设备管理', exact: true }).click()
+  await page.locator('.server-name').first().click()
+  await page.getByRole('button', { name: '断开连接', exact: true }).click()
+  await expect(page.locator('.quota-strip')).toHaveCount(2)
+  await page.locator('.quota-strip').first().hover()
+  await expect(page.locator('.quota-detail')).toContainText('经 Mac mini')
+})

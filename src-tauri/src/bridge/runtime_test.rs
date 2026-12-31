@@ -214,6 +214,28 @@ fn dual_runtime_with_one_master() {
         RuntimeKind::Managed
     );
     assert!(master.alive());
+    // A second computer connects directly to the same SSH account without
+    // opting into the launcher. Its host registration and history must match.
+    let direct_dir = tmp.join("direct-desktop");
+    fs::create_dir_all(&direct_dir).unwrap();
+    let mut direct_target = target.clone();
+    direct_target.launcher.clear();
+    let options = profile::Options::server(&direct_target);
+    let pending = profile::authenticate(profile::Login {
+        account: account.clone(),
+        target: direct_target,
+    })
+    .unwrap();
+    let direct = profile::activate(&direct_dir, pending, options).unwrap();
+    assert_eq!(direct.conn.instance, host_id);
+    assert_eq!(direct.conn.chat(first.id).unwrap().instance, host_id);
+    assert!(direct.conn.target_for(host_id).unwrap().launcher.is_empty());
+    assert!(direct.conn.target_for(docker_id).is_err());
+    assert_eq!(direct.conn.profile.instances.len(), 2);
+    assert_eq!(direct.visible().profile.instances.len(), 1);
+    let back = login();
+    assert_eq!(back.conn.chat(other.id).unwrap().instance, docker_id);
+    assert_eq!(back.conn.chat(first.id).unwrap().instance, host_id);
     master.close();
     println!("Two same-path CLI versions, independent profile bindings, re-entry and two pt list replies OK");
 }

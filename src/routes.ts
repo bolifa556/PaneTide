@@ -52,11 +52,14 @@ export function redundantRoutes(
     const shared = value.length === 2 && value[1].startsWith('ssh:')
     if (!shared && value.length !== 5) continue
     const instance = shared ? value[1].slice(4) : value[1]
-    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(instance)) continue
+    const valid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+    if (!valid.test(instance) && (shared || instance !== 'ssh')) continue
     const rank = (online ? 2 : 0) + (shared ? 0 : 1)
     for (const id of ids) {
       if (slotOf(id) !== slot) continue
-      const key = (shared ? instance : instances?.get(id) || instance) + ':' + raw(id)
+      const owner = shared ? instance : instances?.get(id) || instance
+      if (!valid.test(owner)) continue
+      const key = owner + ':' + raw(id)
       const prev = best.get(key)
       if (prev && prev.rank >= rank) {
         if (id !== prev.id) hidden.add(id)

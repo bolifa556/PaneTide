@@ -249,7 +249,7 @@ mod tests {
             h.instance = Uuid::new_v4();
             c.profile
                 .instances
-                .insert(format!("Codex:/test/{n}/codex"), h.instance);
+                .insert(format!("host/Codex:/test/{n}/codex"), h.instance);
             if n == 2 {
                 c.profile.disabled.push(h.instance)
             }
