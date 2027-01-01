@@ -332,7 +332,7 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
           </div>
         </section>
       )}
-      <Storage device={d.id} self={self} online={self || !!d.online} />
+      <Storage model={m} device={d.id} self={self} online={self || !!d.online} />
       {!self && <RemoveMachine m={m} d={d} />}
     </div>
   )

@@ -1,5 +1,32 @@
+import {
+  bindingKey,
+  canAccess,
+  checkpoint,
+  cloneHistory,
+  programKey,
+  projectTransfers,
+  resolveWorkspace,
+  sourceWorkspace,
+  through,
+  transferOf,
+  runtimeId,
+  missing,
+} from './chat/continuation'
+import { useConsultations } from './chat/consultation'
+import type { Transfer, NativeBinding } from './types'
+import type { ProgramOption } from './newChat'
+import { TurnLog, type Entry } from './chat/turnLog'
+import {
+  syncHistory,
+  cancelHistory,
+  historyPage,
+  historyLog,
+  historyKey,
+  saveHistory,
+} from './chat/library'
+import { branchTitle } from './branchTitle'
 import { recentIdentity, readPreview } from './chat/recent'
-import { lastCode, transcriptText } from './chat/transcript'
+import { copyTranscript, transcriptText } from './chat/transcript'
 import { loadPreview } from './drafts'
 import { agentTitle, protocol } from './agents'
 import {
@@ -22,7 +49,7 @@ import { preferences } from './desktopStore'
 import { stationChange } from './useServers'
 import { Retention } from './chat/retention'
 import { forgetChatView } from './chat/viewState'
-import { discardDraft, pageKey, draftKey, writeText, restoreDraft } from './drafts'
+import { discardDraft, pageKey, draftKey, branchDraft } from './drafts'
 import { useSharedChoices } from './sharedChoices'
 import { useStations } from './useStations'
 import { useServers } from './useServers'
@@ -60,8 +87,27 @@ type Popup =
   | { kind: 'logout' }
   | { kind: 'directory' }
   | { kind: 'delete'; chat: Chat }
+  | {
+      kind: 'transfer'
+      chat: Chat
+      branch: boolean
+      turn?: string | null
+      item?: Entry
+      newOnly?: boolean
+      preferred?: string
+      reason?: string
+    }
 type Position = { tree: Tree; active: string }
 type LayoutStep = Position & { blanks: ComposePage[] }
+type Removal = {
+  id: string
+  root: string
+  scope?: string
+  program?: string
+  created?: number
+  agent: Chat['agent']
+  revision?: number
+}
 type Local = ProjectBindings & {
   view: View | null
   zoom: string | null
@@ -70,6 +116,7 @@ type Local = ProjectBindings & {
   pages: ComposePage[]
   defaultAgent?: string
   projectAgents: Record<string, string>
+  removals: Removal[]
   disconnected: string[]
   nativeInput: string[]
   locked: string[]
@@ -142,6 +189,9 @@ function readLayout(c: Connection, key: string, loading: string[]): Local {
     bindings: raw.bindings ?? {},
     defaultAgent: typeof raw.defaultAgent === 'string' ? raw.defaultAgent : undefined,
     projectAgents: raw.projectAgents ?? {},
+    removals: Array.isArray(raw.removals)
+      ? raw.removals.filter((r) => r?.id && r.root && (r.scope || r.program))
+      : [],
     nativeLinks: raw.nativeLinks ?? {},
     disconnected: Array.isArray(raw.disconnected)
       ? raw.disconnected.filter((id) => typeof id === 'string')
@@ -261,21 +311,43 @@ export function useWorkspace(
   const scope = servers.detail ?? destination
   const c = servers.get(scope)?.c ?? machine
   const references = stations.snapshot?.references
-  const profile = useMemo(
-    () => ({
-      ...c.profile,
-      ...mergeProjects(servers.profile, saved, references, servers.nativeDevices),
-    }),
-    [
-      references,
-      c.profile,
-      servers.profile,
-      servers.nativeDevices,
-      saved.nativeLinks,
-      saved.bindings,
-      saved.personalProjects,
-    ],
-  )
+  // Selecting an already-used instance is a local preview. Never publish a
+  // new active binding until the provider has confirmed the native history.
+  const [switches, stageSwitch] = useState<Record<string, Transfer>>({})
+  const profile = useMemo(() => {
+    const merged = mergeProjects(servers.profile, saved, references, servers.nativeDevices)
+    const chats = merged.chats
+      .filter(
+        (h) =>
+          !saved.removals.some(
+            (row) =>
+              row.id === raw(h.id) &&
+              row.root === raw(h.id) &&
+              row.agent === h.agent &&
+              row.scope === servers.saved.find((s) => s.id === slotOf(h.id))?.scope &&
+              (row.created == null || h.created === row.created),
+          ),
+      )
+      .map((h) => {
+        const proposal = switches[h.id]
+        const existing = transferOf(h)
+        if (!proposal || !existing || existing.revision + 1 !== proposal.revision) return h
+        return { ...h, transfer: proposal, pendingSwitch: true }
+      })
+    return { ...c.profile, ...merged, chats: projectTransfers(chats, servers.list) }
+  }, [
+    references,
+    switches,
+    c.profile,
+    servers.profile,
+    servers.list,
+    servers.nativeDevices,
+    saved.removals,
+    servers.saved,
+    saved.nativeLinks,
+    saved.bindings,
+    saved.personalProjects,
+  ])
   useEffect(() => {
     const additions = profile.projects.filter(
       (p) =>
@@ -357,9 +429,10 @@ export function useWorkspace(
       {
         selected: () => Pick<ComposePage, 'settings' | 'fields'>
         running: () => boolean
+        snapshot: () => Promise<void>
+        occupied: () => boolean
         attention: () => { side: string; priority: number }[]
         log: () => import('./chat/turnLog').TurnLog
-        copy: (code: boolean, mainOnly?: boolean) => Promise<void>
         resumeTransport: () => boolean
         release: (stopRunning: boolean) => Promise<() => void>
       }
@@ -460,6 +533,11 @@ export function useWorkspace(
     )
   }, [])
   const { retained: warm, reconcile, forget, retain } = useRetainedTerminals(tree, profile)
+  const consultations = useConsultations(
+    profile.chats,
+    retain,
+    (h) => !saved.disconnected.includes(h.id) && !!servers.get(slotOf(runtimeId(h))) && !h.pendingSwitch,
+  )
   const activity = useActivity(
     profile,
     !boardOpened ? [] : ids(tree).filter((id) => !isPage(id)),
@@ -628,7 +706,18 @@ export function useWorkspace(
     offset: 0,
     limit: 60,
     expanded: new Set<string>(),
-    target: undefined as undefined | { chat: string; message: string; query: string; snippet: string },
+    target: undefined as
+      | undefined
+      | {
+          chat: string
+          room?: string
+          turn?: string
+          message: string
+          query: string
+          snippet: string
+          occurrence?: number
+          user?: boolean
+        },
   })
   const cachedLog = async (h: Chat, keys?: Set<string>) => {
     const active = liveChats.current.get(h.id)?.log()
@@ -637,23 +726,36 @@ export function useWorkspace(
       c = servers.get(slot)?.c,
       scope = servers.saved.find((s) => s.id === slot)?.scope
     const key = c ? draftKey(c, h.id) : scope ? servers.offlineKey(h.id, scope) : undefined
+    if (!keys) {
+      const stored = await historyPage(h.id, '', undefined, 2).catch(() => undefined)
+      if (stored?.turns.length) return new TurnLog(stored.turns.flatMap((b) => b.items))
+    }
     if (key && (!keys || keys.has(key)))
       return readPreview(await loadPreview(key), recentIdentity(h, key))
   }
-  const copyChat = async (id: string, code = false, mainOnly = false) => {
-    const chat = liveChats.current.get(id)
-    if (chat?.log().size) return chat.copy(code, mainOnly)
-    try {
-      const h = profile.chats.find((h) => h.id === id)
-      const log = h && (await cachedLog(h))
-      if (!log || !h) return setToast('没有本机记录，请先打开这条对话')
-      const text = code ? lastCode(log) : transcriptText(log, agentTitle(h.agent))
-      if (!text) return setToast(code ? '本机记录中没有完整代码块' : '没有可复制的消息')
-      await navigator.clipboard.writeText(text)
-      setToast(code ? '已复制本机记录中的最后一个代码块' : '已复制本机可见记录')
-    } catch {
-      setToast('无法复制，请重试')
-    }
+  const copyChat = (id: string) => {
+    const h = profile.chats.find((h) => h.id === id)
+    if (!h) return
+    const live = liveChats.current.get(id)
+    return copyTranscript(async () => {
+      await live?.snapshot()
+      const stored = await historyPage(id, '', undefined, 1).catch(() => undefined)
+      const current = live?.log()
+      let log: TurnLog | undefined
+      if (stored?.turns.length) {
+        log = await historyLog(id)
+        if (
+          current?.size &&
+          !current.compacted &&
+          !current.blocks.some((b) => b.items.some((e) => e.previewGroup))
+        )
+          log.refresh(current)
+      } else log = current?.size ? current : await cachedLog(h)
+      if (!log?.size) throw Error('没有本机记录，请先打开这条对话')
+      const text = transcriptText(log, agentTitle(h.agent))
+      if (!text) throw Error('没有可复制的消息')
+      return { text, complete: !!stored?.complete }
+    }, setToast)
   }
   const focusChat = (side: boolean) => {
     setPopup(null)
@@ -947,6 +1049,23 @@ export function useWorkspace(
       forgetProject(id)
       return true
     }
+    if (change.type === 'chat' && change.chat.transfer) {
+      const item = change.chat
+      const origin = servers.profile.chats.find((h) => h.id === item.id)
+      if (origin) {
+        change = {
+          type: 'chat',
+          chat: {
+            ...origin,
+            name: item.name,
+            pinned: item.pinned,
+            archived: item.archived,
+            customName: item.customName,
+            transfer: item.pendingSwitch ? origin.transfer : item.transfer,
+          },
+        }
+      }
+    }
     if ('chat' in change && change.chat.workspace) {
       const original = servers.profile.chats.find((h) => 'chat' in change && h.id === change.chat.id)
       change = {
@@ -970,7 +1089,7 @@ export function useWorkspace(
       if (owner.c.direct) {
         if (!('chat' in change) || (!owner.c.station && change.chat.projectId))
           throw Error('直连终端不支持项目')
-        if (owner.c.profile.nativeSync && change.type === 'chat') {
+        if (owner.c.profile.nativeSync && change.type === 'chat' && !change.chat.transfer) {
           const old = owner.c.profile.chats.find((h) => h.id === change.chat.id)
           if (old && (old.name !== change.chat.name || !!old.archived !== !!change.chat.archived)) {
             await servers.writeNative(slot, {
@@ -1282,7 +1401,13 @@ export function useWorkspace(
     firstPosts.current.delete(id)
     setLaunches((s) => (s.includes(id) ? s.filter((k) => k !== id) : s))
   }, [])
-  const fork = async (sourceId: string, turn: string | null, text?: string) => {
+  const pendingNames = useRef(new Set<string>())
+  const nativeFork = async (
+    sourceId: string,
+    turn: string | null,
+    item?: Entry,
+    history?: import('./chat/turnLog').Block[],
+  ) => {
     const source = profile.chats.find((h) => h.id === sourceId)
     if (!source || source.archived || !source.structured) return setToast('来源对话不可用')
     const slot = slotOf(sourceId),
@@ -1303,11 +1428,20 @@ export function useWorkspace(
       projectId: source.workspace ? null : source.projectId,
       cwd: source.cwd,
       branch: { source: raw(sourceId), turn },
-      name: Array.from(source.name).slice(0, 118).join('') + ' · 分支',
+      name: branchTitle(source, profile.chats, pendingNames.current),
     }
-    if (!(await save({ type: 'split', source: sourceId, chat }))) return
-    if (text)
-      await writeText(restoreDraft(draftKey(owner.c, id)), text).catch(() =>
+    pendingNames.current.add(chat.name)
+    try {
+      if (!(await save({ type: 'split', source: sourceId, chat }))) return
+    } finally {
+      pendingNames.current.delete(chat.name)
+    }
+    if (history)
+      await cloneHistory(source.id, id, history, agentTitle(source.agent)).catch(() =>
+        setToast('分支已创建，历史将在原生对话加载后补充'),
+      )
+    if (item)
+      await branchDraft(draftKey(owner.c, id), sourceId, item).catch(() =>
         setToast('分支已创建，原消息未能写入草稿'),
       )
     if (p) bind(id, p, source.workspace)
@@ -1317,6 +1451,272 @@ export function useWorkspace(
     setView(null)
     setPreview(null)
     setPopup(null)
+  }
+  const fork = (id: string, turn: string | null, item?: Entry) => {
+    const chat = profile.chats.find((h) => h.id === id)
+    if (chat) setPopup({ kind: 'transfer', branch: true, chat, turn, item })
+  }
+  function clearSwitch(id: string) {
+    stageSwitch((current) => {
+      if (!current[id]) return current
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+  }
+  async function finishSwitch(chat: Chat, failure?: string) {
+    const proposal = switches[chat.id]
+    const origin = servers.profile.chats.find((h) => h.id === chat.id)
+    const prior = origin && transferOf(origin)
+    if (
+      !origin ||
+      !proposal ||
+      !prior ||
+      prior.revision + 1 !== proposal.revision ||
+      proposal !== chat.transfer
+    ) {
+      throw Error('对话已在其他设备切换，请重新打开')
+    }
+    if (failure) {
+      const desired = proposal.sessions.find((s) => s.id === proposal.active)
+      clearSwitch(chat.id)
+      setPopup({
+        kind: 'transfer',
+        branch: false,
+        newOnly: true,
+        chat: origin,
+        preferred: desired?.key,
+        reason: failure,
+      })
+      return
+    }
+    if (!(await save({ type: 'chat', chat: { ...origin, transfer: proposal } }, undefined, true)))
+      throw Error('无法保存接续位置')
+    clearSwitch(chat.id)
+  }
+  function transferTargets(chat: Chat, branch: boolean) {
+    const active = servers.get(slotOf(runtimeId(chat)))?.c
+    const origin = servers.get(slotOf(chat.id))?.c
+    let w: Workspace | undefined
+    try {
+      if (origin)
+        w = resolveWorkspace(transferOf(chat)?.workspace, servers.list) || sourceWorkspace(chat, origin)
+    } catch {}
+    const current = active ? bindingKey(chat, active) : undefined
+    const distinct = new Set<string>()
+    return programs()
+      .filter((a) => {
+        const key = programKey(a)
+        if (
+          protocol(a.kind) === 'terminal' ||
+          (a.type === 'server' && a.server.c.direct) ||
+          (!branch && current === key) ||
+          distinct.has(key)
+        )
+          return false
+        distinct.add(key)
+        return true
+      })
+      .map((a) => ({
+        a,
+        reason:
+          !w || !workspaceOnline(w)
+            ? '原工作区所在设备离线'
+            : canAccess(a, w, stations.snapshot?.local.id),
+      }))
+  }
+  async function transfer(
+    request: Extract<Popup, { kind: 'transfer' }>,
+    target: ProgramOption,
+    asNew: boolean,
+  ) {
+    const source = profile.chats.find((h) => h.id === request.chat.id)
+    if (!source?.structured || source.archived) throw Error('对话不可用')
+    const branch = request.branch
+    const choice = transferTargets(source, branch).find((t) => t.a.key === target.key)
+    if (!choice || choice.reason) throw Error(choice?.reason || 'Agent 已离线，请重新选择')
+    const a = choice.a
+    const owner = servers.get(slotOf(source.id))
+    if (!owner) throw Error('请先连接原对话所在设备')
+    const live = liveChats.current.get(source.id)
+    if (!asNew && !branch && (live?.running() || live?.occupied()))
+      throw Error('请先结束当前任务，或转换为新对话')
+    const prior = transferOf(servers.profile.chats.find((h) => h.id === source.id) ?? source)
+    const root = raw(source.id)
+    const key = programKey(a)
+    if (
+      !branch &&
+      !asNew &&
+      source.pendingSwitch &&
+      prior?.sessions.some((s) => s.id === prior.active && s.key === key)
+    ) {
+      clearSwitch(source.id)
+      setPopup(null)
+      return
+    }
+    const native = !prior && source.agent === 'codex' && bindingKey(source, owner.c) === key
+    if (branch && native && request.turn !== undefined) {
+      await nativeFork(source.id, request.turn, request.item)
+      return
+    }
+    if (live) await live.snapshot()
+    else await syncHistory(source.id)
+    const page = await historyPage(source.id)
+    if (!page.complete) throw Error('历史尚未加载完整，请先打开原对话')
+    const log = await historyLog(source.id)
+    const current = through(log.blocks, request.turn)
+    if (
+      !current.length &&
+      request.turn !== null &&
+      !(branch && request.item && request.turn === 'before:' + request.item.turnId)
+    )
+      throw Error('此对话还没有可接续的消息')
+    if (branch && native && current.at(-1)?.completed) {
+      await nativeFork(source.id, current.at(-1)!.completed!, request.item)
+      return
+    }
+    const cursor = current
+      .at(-1)
+      ?.items.find((e) => e.kind === 'turnEnd' && e.status === 'completed')?.forkCursor
+    if (
+      branch &&
+      !prior &&
+      cursor &&
+      ['claude', 'antigravity'].includes(source.agent) &&
+      bindingKey(source, owner.c) === key
+    ) {
+      await nativeFork(source.id, 'acp:' + cursor, request.item, current)
+      return
+    }
+    const w = resolveWorkspace(prior?.workspace, servers.list) || sourceWorkspace(source, owner.c)
+    const copy = asNew || branch
+    const bound = prior?.sessions.find((s) => s.key === key)
+    if (
+      !copy &&
+      bound &&
+      !servers.profile.chats.some(
+        (h) => raw(h.id) === bound.id && !h.archived && h.agent === bound.agent,
+      )
+    )
+      throw Error(missing)
+    const targetId = (!copy && bound?.id) || crypto.randomUUID()
+    const session: NativeBinding = { id: targetId, key, agent: a.kind }
+    const original: NativeBinding = {
+      id: root,
+      agent: source.agent,
+      key: bindingKey(source, owner.c),
+      started: true,
+    }
+    const existing = prior?.sessions ?? [original]
+    const updated = await Promise.all(
+      existing.map((s) => (s.id === (prior?.active ?? root) ? checkpoint(s, log.blocks, root) : s)),
+    )
+    if (!copy && !bound) updated.push(session)
+    const t: Transfer = {
+      root: copy ? targetId : root,
+      active: targetId,
+      revision: copy ? 1 : (prior?.revision ?? 0) + 1,
+      sessions: copy ? [session] : updated,
+      workspace: w,
+      source: copy ? root : prior?.source,
+    }
+    const project = profile.projects.find((p) => p.id === source.projectId)
+    const name = copy ? branchTitle(source, profile.chats, pendingNames.current) : source.name
+    let created: string | undefined
+    let createdOn: Connection | undefined
+    let resume: (() => void) | undefined
+    if (copy) pendingNames.current.add(name)
+    try {
+      if (!copy && live) resume = await live.release(false)
+      if (!copy) await syncHistory(source.id, true)
+      if (copy) await cloneHistory(source.id, targetId, current, agentTitle(source.agent))
+      if (copy || !bound) {
+        const transfer = copy ? t : { root }
+        if (a.type === 'device') {
+          const d = a.device
+          const opened = await servers.startStation(
+            d,
+            a.program,
+            d.id === stations.snapshot?.local.id ? stations.snapshot.directory : d.name,
+            targetId,
+            { name, transfer },
+          )
+          created = opened.id
+          createdOn = opened.connection
+        } else {
+          const { id: slot, c } = a.server
+          const id = local(slot, targetId)
+          const now = Date.now()
+          const chat: Chat = {
+            id,
+            transfer,
+            instance: a.instance,
+            structured: true,
+            linkedWorkspace: true,
+            projectId: null,
+            agent: a.kind,
+            cwd: c.profile.defaultWorkspace,
+            created: now,
+            updated: now,
+            name,
+            customName: true,
+          }
+          if (!(await save({ type: 'newChat', chat }, undefined, true))) throw Error('无法建立目标对话')
+          created = id
+        }
+      }
+      if (copy && created) {
+        const id = created
+        if (request.item) {
+          const connection = a.type === 'server' ? a.server.c : createdOn
+          if (connection) await branchDraft(draftKey(connection, id), source.id, request.item)
+        }
+        bind(id, project, w)
+        await syncHistory(id, true)
+        created = undefined
+        latestOpen.current(id, 'center', source.id)
+        setBoardState('chat')
+        setView(null)
+      } else {
+        const item = servers.profile.chats.find((h) => h.id === source.id)
+        if (!item) throw Error('来源对话已移除')
+        if (bound?.started) stageSwitch((old) => ({ ...old, [source.id]: t }))
+        else {
+          if (!(await save({ type: 'chat', chat: { ...item, transfer: t } }, undefined, true)))
+            throw Error('无法保存接续位置')
+          clearSwitch(source.id)
+        }
+        resume = undefined
+        created = undefined
+        if (!ids(tree).includes(source.id)) latestOpen.current(source.id, 'center', active)
+        setBoardState('chat')
+        setView(null)
+      }
+      setPopup(null)
+    } catch (e) {
+      resume?.()
+      if (created) {
+        // Only roll back the empty index created by this operation. No native
+        // agent has been launched and no vendor chat is ever deleted here.
+        try {
+          if (a.type === 'device') {
+            await stationChange(
+              { device: a.device.id, program: a.program.key },
+              { ...source, id: created },
+              true,
+              false,
+            )
+            servers.tabs(slotOf(created), { ...source, id: created }, true)
+          } else receive(await deleteChat(created, false), slotOf(created), a.server.catalog)
+        } catch {
+          throw Error('未能完成转换或移除新索引，请检查设备连接')
+        }
+      }
+      if (copy) await saveHistory(targetId, { op: 'delete' }).catch(() => {})
+      throw e
+    } finally {
+      if (copy) pendingNames.current.delete(name)
+    }
   }
   const canMove = (chat: Chat, project: Project | null) =>
     (!project || !chat.workspace || workspaceOnline(chat.workspace)) &&
@@ -1356,32 +1756,155 @@ export function useWorkspace(
       setToast(String(e))
     }
   }
+  // Reuse the account's persisted layout and normal removal RPC. A deferred
+  // removal can never delete a provider session, even if its route changes.
+  const applyingRemoval = useRef(false)
+  useEffect(() => {
+    if (!saved.removals.length || applyingRemoval.current || hidden || busy) return
+    const pending = saved.removals.flatMap((marker) => {
+      const row = servers.profile.chats.find(
+        (h) =>
+          raw(h.id) === marker.id &&
+          (!marker.scope || servers.saved.find((s) => s.id === slotOf(h.id))?.scope === marker.scope),
+      )
+      if (!row) return []
+      const slot = servers.get(slotOf(row.id))
+      if (
+        !slot ||
+        !row.structured ||
+        row.agent !== marker.agent ||
+        (marker.scope && servers.saved.find((s) => s.id === slot.id)?.scope !== marker.scope) ||
+        (marker.program && bindingKey(row, slot.c) !== marker.program) ||
+        (marker.created != null && row.created !== marker.created) ||
+        (marker.root !== marker.id && row.transfer?.root !== marker.root)
+      )
+        return []
+      return [{ marker, row, slot }]
+    })
+    if (!pending.length) return
+    applyingRemoval.current = true
+    void (async () => {
+      const done = new Set<Removal>()
+      for (const { marker, row, slot } of pending) {
+        if (marker.revision !== transferOf(row)?.revision) {
+          done.add(marker)
+          setToast('其他设备已更改对话，请重新确认移除')
+          continue
+        }
+        try {
+          if (slot.c.station) {
+            await stationChange(slot.c.station, row, true, false)
+            servers.tabs(slot.id, row, true)
+          } else receive(await deleteChat(row.id, false), slot.id, slot.catalog)
+          done.add(marker)
+        } catch {
+          // Retry on a later connection or index refresh. Do not re-send a purge.
+        }
+      }
+      applyingRemoval.current = false
+      if (done.size) setSaved((s) => ({ ...s, removals: s.removals.filter((row) => !done.has(row)) }))
+    })()
+  }, [servers.profile, saved.removals, hidden, busy])
   const removeChat = async (chat: Chat, native: boolean, stopRunning: boolean) => {
     setBusy(true, slotOf(chat.id))
     let restore: (() => void) | undefined
     try {
+      const owner = servers.get(slotOf(chat.id))
+      if (native && !owner) throw Error('请先连接原设备，再删除原生记录')
+      const deferred: Removal[] = []
+      const scopeOf = (id: string) => servers.saved.find((s) => s.id === slotOf(id))?.scope
+      if (chat.structured && !owner) {
+        const original = servers.profile.chats.find((h) => h.id === chat.id)
+        const scope = scopeOf(chat.id)
+        if (!scope || !original) throw Error('无法确认原设备，请连接后再移除')
+        deferred.push({
+          id: raw(chat.id),
+          root: raw(chat.id),
+          scope,
+          created: original.created,
+          agent: original.agent,
+          revision: transferOf(original)?.revision,
+        })
+      }
       const session = liveChats.current.get(chat.id)
+      const t = transferOf(chat)
+      const activeId = raw(runtimeId(chat))
+      const links = t?.sessions.filter((b) => b.id !== raw(chat.id)) ?? []
+      const linked = links.flatMap((b) => {
+        const row = servers.profile.chats.find(
+          (h) => raw(h.id) === b.id && h.transfer?.root === raw(chat.id),
+        )
+        const slot = row && servers.get(slotOf(row.id))
+        // If a previous delete stopped between devices, a connected,
+        // authoritative index can confirm the already removed child.
+        if (
+          !row &&
+          programs().some(
+            (a) =>
+              programKey(a) === b.key &&
+              (a.type === 'server' ||
+                servers.list.some(
+                  (s) => s.c.station?.program === a.program.key && s.c.station.device === a.device.id,
+                )),
+          )
+        )
+          return []
+        if (!slot || !row) {
+          if (native && b.id === activeId) throw Error('请先连接当前 Agent 所在设备，再删除原生记录')
+          deferred.push({
+            id: b.id,
+            root: raw(chat.id),
+            program: b.key,
+            agent: b.agent,
+            created: row?.created,
+            scope: row && scopeOf(row.id),
+          })
+          return []
+        }
+        if (row.agent !== b.agent || bindingKey(row, slot.c) !== b.key)
+          throw Error('对话关联已变化，请先刷新列表')
+        return [{ row, slot }]
+      })
       if (session) restore = await session.release(stopRunning)
-      if (chat.direct) {
+      for (const { row, slot } of linked) {
+        // The confirmation names one active provider. Never extend that
+        // permission to the retained native histories of other providers.
+        const purge = native && raw(row.id) === activeId
+        if (slot.c.station) {
+          await stationChange(slot.c.station, row, true, purge)
+          servers.tabs(slot.id, row, true)
+        } else receive(await deleteChat(row.id, purge), slot.id, slot.catalog)
+        if (raw(row.id) === activeId) restore = undefined
+        cancelHistory(row.id)
+      }
+      const purge = native && activeId === raw(chat.id)
+      if (!owner && chat.structured) {
+        // The root is removed locally below. Reconnect only sends a non-native removal.
+      } else if (chat.direct) {
         const binding = servers.get(slotOf(chat.id))?.c.station
-        if (binding) await stationChange(binding, chat, true, native)
+        if (binding) await stationChange(binding, chat, true, purge)
         servers.tabs(slotOf(chat.id), chat, true)
       } else
-        receive(
-          await deleteChat(chat.id, native),
-          slotOf(chat.id),
-          servers.get(slotOf(chat.id))?.catalog,
-        )
+        receive(await deleteChat(chat.id, purge), slotOf(chat.id), servers.get(slotOf(chat.id))?.catalog)
       restore = undefined
+      if (deferred.length) setSaved((s) => ({ ...s, removals: [...s.removals, ...deferred] }))
+      clearSwitch(chat.id)
+      cancelHistory(chat.id)
+      let localFailure = false
+      for (const key of [historyKey(chat.id), ...links.map((b) => b.id)]) {
+        await saveHistory(key, { op: 'delete' }).catch(() => {
+          localFailure = true
+        })
+      }
       setSaved((s) =>
         s.nativeInput.includes(chat.id)
           ? { ...s, nativeInput: s.nativeInput.filter((x) => x !== chat.id) }
           : s,
       )
-      const owner = servers.get(slotOf(chat.id))
       let pendingDraft = ''
-      if (owner) {
-        const key = draftKey(owner.c, chat.id)
+      const scope = scopeOf(chat.id)
+      const key = owner ? draftKey(owner.c, chat.id) : scope && servers.offlineKey(chat.id, scope)
+      if (key) {
         try {
           await discardDraft(key)
         } catch {
@@ -1397,7 +1920,13 @@ export function useWorkspace(
       if (ids(tree).includes(chat.id)) hide(chat.id, true)
       if (pendingDraft) return pendingDraft
       setPopup(null)
-      setToast('对话已删除')
+      setToast(
+        localFailure
+          ? '对话已删除，本机记录未能完全移除'
+          : deferred.length
+            ? '已从本机移除，连接后同步'
+            : '对话已删除',
+      )
     } catch (error) {
       restore?.()
       throw error
@@ -1586,6 +2115,7 @@ export function useWorkspace(
     promote,
     firstPosts,
     liveChats,
+    consultations,
     retention,
     finishLaunch,
     launches,
@@ -1651,6 +2181,9 @@ export function useWorkspace(
     refresh,
     create,
     fork,
+    transfer,
+    finishSwitch,
+    transferTargets,
     end,
     logout,
     busy,

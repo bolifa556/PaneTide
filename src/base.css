@@ -4,6 +4,10 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  --chat-size: 14px;
+  --chat-line: 23px;
+  --chat-width: 736px;
+  --chat-weight: 400;
   --bg: #fff;
   --view-alpha: color-mix(in srgb, var(--bg) var(--alpha, 84%), transparent);
   --sidebar: #14151c;
@@ -83,7 +87,7 @@ button:focus-visible,
 }
 /* Popover focus scopes receive programmatic focus when an editor blurs.
    Keep the visible focus ring on the actual keyboard controls inside. */
-:is(.menu, .model-anchor, .pt-agent-options, .pt-add-menu)[tabindex='-1']:focus {
+:is(.menu, .model-anchor, .pt-agent-options, .pt-add-menu, .transfer-dialog)[tabindex='-1']:focus {
   outline: none;
 }
 svg {
@@ -321,6 +325,10 @@ html[data-menu-hints] .menu-hint + .end {
   visibility: hidden;
 }
 
+:root[data-platform='macos'] {
+  --chat-weight: 500;
+  --chat-spacing: 0.08px;
+}
 :root[data-platform='windows'] {
   --ui: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --mono: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', 'Microsoft YaHei', monospace;

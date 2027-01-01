@@ -66,6 +66,7 @@ export async function stationChange(
       program,
       id: raw(chat.id),
       branch: chat.branch,
+      transfer: chat.transfer,
       op: remove ? 'remove' : 'save',
       ...(remove ? { native } : {}),
       name: chat.name,
@@ -112,6 +113,7 @@ async function stationHistory(c: Connection, poll = true) {
       rows.push({
         id: h.id,
         branch: h.branch ?? undefined,
+        transfer: h.transfer ?? undefined,
         structured: program.startsWith('ssh:')
           ? h.structured === true
           : protocol(c.agent) !== 'terminal',
@@ -786,7 +788,14 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
   // Discovery, reconnection and two simultaneous first posts can race to
   // register the same program. Share its route, never its message or chat ID.
   const stationStarts = useRef(new Map<string, Promise<Live | undefined>>())
-  async function openStation(d: Machine, a: Program, root: string, prior?: string, chatId?: string) {
+  async function openStation(
+    d: Machine,
+    a: Program,
+    root: string,
+    prior?: string,
+    chatId?: string,
+    options?: Pick<Chat, 'name' | 'transfer'>,
+  ) {
     const signature = d.id + ':' + a.key
     const discover = !chatId && prior === undefined
     const run = async (previous?: Live) => {
@@ -797,6 +806,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       const id = existing?.id ?? prior ?? crypto.randomUUID()
       const c = deviceConnection(d, a, root, id, chatId)
       const chat = c.profile.chats[0]
+      if (chat && options) Object.assign(chat, options)
       if (existing) {
         await stationChange(c.station!, chat)
         tabs(id, { ...chat, id: local(id, chat.id) })
@@ -959,9 +969,15 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       if (slot) await sync(slot.id, true)
       else reload((n) => n + 1)
     },
-    async startStation(d: Machine, a: Program, root: string, chatId: string) {
+    async startStation(
+      d: Machine,
+      a: Program,
+      root: string,
+      chatId: string,
+      options?: Pick<Chat, 'name' | 'transfer'>,
+    ) {
       const prior = saved.find((s) => s.binding?.device === d.id && s.binding?.program === a.key)
-      const owner = await openStation(d, a, root, prior?.id, chatId)
+      const owner = await openStation(d, a, root, prior?.id, chatId, options)
       if (!owner) throw Error('设备已离线')
       return { id: local(owner.id, chatId), connection: owner.c }
     },

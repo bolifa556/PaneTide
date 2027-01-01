@@ -1,3 +1,8 @@
+import { ChevronRight, LoaderCircle } from 'lucide-react'
+import { FolderPicker } from './FolderPicker'
+import { directorySession } from './directorySession'
+import { parentPath } from './devicePath'
+import type { Model } from './useWorkspace'
 import { InlineError } from './Feedback'
 import { Explain } from './RuntimeChecks'
 import { invoke } from '@tauri-apps/api/core'
@@ -6,6 +11,9 @@ import { SettingLine } from './SettingLine'
 import { onServer } from './routes'
 
 type Usage = {
+  historyPath?: string
+  history?: number
+  historyError?: string
   bytes: number
   cache: number
   plugins?: number
@@ -14,6 +22,7 @@ type Usage = {
   path?: string
 }
 type Props = {
+  model?: Model
   device?: string
   self?: boolean
   slot?: string
@@ -32,6 +41,7 @@ export function Storage(props: Props) {
   return <UsageCard key={key} {...props} cacheKey={key} />
 }
 function UsageCard({
+  model,
   device,
   self,
   slot,
@@ -40,6 +50,9 @@ function UsageCard({
   cacheKey,
   disconnected,
 }: Props & { cacheKey: string }) {
+  const [picker, pick] = useState<ReturnType<typeof directorySession>>()
+  const [moving, move] = useState(false)
+  useEffect(() => () => picker?.close(), [picker])
   const remote = slot !== undefined
   const peer = !remote && !self
   const [data, set] = useState(recent.get(cacheKey)?.data)
@@ -81,6 +94,9 @@ function UsageCard({
     observer.observe(ref.current!)
     return () => observer.disconnect()
   }, [online, cacheKey])
+  const personal = data
+    ? Math.max(0, data.bytes - data.cache - (data.plugins ?? 0) - (data.history ?? 0))
+    : 0
   return (
     <section className="remote-group storage" ref={ref}>
       <h3>数据与存储</h3>
@@ -104,13 +120,64 @@ function UsageCard({
         {data && self && data.bytes > 0 && (
           <div className="storage-meter">
             <div aria-hidden="true">
-              <i style={{ flex: data.bytes - data.cache - (data.plugins ?? 0) }} />
-              <i style={{ flex: data.plugins ?? 0 }} />
+              <i style={{ flex: personal }} />
+              <i className="history-size" style={{ flex: data.history ?? 0 }} />
+              <i className="plugin-size" style={{ flex: data.plugins ?? 0 }} />
               <i style={{ flex: data.cache }} />
             </div>
-            <small>个人数据 {size(data.bytes - data.cache - (data.plugins ?? 0))}</small>
-            {!!data.plugins && <small>插件 {size(data.plugins)}</small>}
+            <small>个人数据 {size(personal)}</small>
+            {!!data.history && <small className="history-size">聊天记录 {size(data.history)}</small>}
+            {!!data.plugins && <small className="plugin-size">插件 {size(data.plugins)}</small>}
           </div>
+        )}
+        {self && data?.historyError && <InlineError message={data.historyError} />}
+        {self && model && device && data?.historyPath && (
+          <SettingLine
+            name="聊天记录"
+            tip={
+              <button
+                className="history-path"
+                disabled={busy || moving}
+                title={data.historyPath}
+                onClick={() => pick(directorySession(device, '@device', device))}
+              >
+                <span>{data.historyPath}</span>
+                <ChevronRight size={14} />
+              </button>
+            }
+          >
+            {moving ? (
+              <>
+                <LoaderCircle size={14} className="spin" />
+                正在迁移…
+              </>
+            ) : (
+              size(data.history ?? 0)
+            )}
+          </SettingLine>
+        )}
+        {model && picker && data?.historyPath && (
+          <FolderPicker
+            m={model}
+            device={device}
+            initial={parentPath(data.historyPath)}
+            session={picker}
+            purpose="history"
+            close={() => {
+              if (!moving) pick(undefined)
+            }}
+            choose={async (name) => {
+              move(true)
+              try {
+                await invoke('library_query', { query: { op: 'move', name } })
+                pick(undefined)
+                recent.delete(cacheKey)
+                await run('stat')
+              } finally {
+                move(false)
+              }
+            }}
+          />
         )}
         {data && !peer && !data.shared && (
           <SettingLine
@@ -127,7 +194,7 @@ function UsageCard({
             <span>{size(data.cache)}</span>
             <button
               className="remote-action"
-              disabled={!online || busy || !data.cache || confirm}
+              disabled={!online || busy || moving || !data.cache || confirm}
               onClick={() => void run('clean')}
             >
               清理

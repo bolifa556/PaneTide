@@ -2,6 +2,7 @@ import { slotOf } from './routes'
 import { ContextMenu as Context, DropdownMenu as Dropdown } from 'radix-ui'
 import {
   Archive,
+  ArrowRightLeft,
   Unplug,
   ChevronRight,
   Columns2,
@@ -24,7 +25,6 @@ import {
   PinOff,
   Mail,
   MailOpen,
-  Code2,
   RefreshCw,
   Square,
 } from 'lucide-react'
@@ -70,19 +70,17 @@ export function SplitMenu({
   m,
   chat,
   context,
-  create,
 }: {
   m: Model
   chat: Pick<Chat, 'id' | 'projectId'>
   context: boolean
-  create: boolean
 }) {
   const Menu = context ? Context : Dropdown
   return (
     <Menu.Sub>
       <Menu.SubTrigger>
         <Columns2 />
-        {create ? '新建分屏' : '在分屏中打开'}
+        新建分屏
         <ChevronRight className="end" />
       </Menu.SubTrigger>
       <Menu.Portal>
@@ -90,24 +88,17 @@ export function SplitMenu({
           {directions.map(([edge, label, Icon]) => (
             <Menu.Item
               data-pane-action={
-                create
-                  ? { left: 'ArrowLeft', right: 'ArrowRight', top: 'ArrowUp', bottom: 'ArrowDown' }[edge]
-                  : undefined
+                { left: 'ArrowLeft', right: 'ArrowRight', top: 'ArrowUp', bottom: 'ArrowDown' }[edge]
               }
               key={edge}
-              onSelect={() => {
-                if (create) void m.create(chat.projectId, edge, chat.id)
-                else m.drop(chat.id, m.active, edge)
-              }}
+              onSelect={() => void m.create(chat.projectId, edge, chat.id)}
             >
               <Icon />
-              {create ? '在' + label + '新建' : '移到' + label}
-              {create && (
-                <kbd className="menu-hint" aria-hidden>
-                  {m.keys.mac ? '⌘⌥' : 'Ctrl+Alt+'}
-                  {{ left: '←', right: '→', top: '↑', bottom: '↓' }[edge]}
-                </kbd>
-              )}
+              {'在' + label + '新建'}
+              <kbd className="menu-hint" aria-hidden>
+                {m.keys.mac ? '⌘⌥' : 'Ctrl+Alt+'}
+                {{ left: '←', right: '→', top: '↑', bottom: '↓' }[edge]}
+              </kbd>
             </Menu.Item>
           ))}
         </Menu.SubContent>
@@ -140,7 +131,6 @@ export function HidePane({
 }
 export function ChatActions({ m, chat, reconnect, context = false }: Props & { context?: boolean }) {
   const Menu = context ? Context : Dropdown
-  const locked = m.locked.includes(chat.id)
   if (!chat.structured && !m.servers.get(slotOf(chat.id)))
     return reconnect ? (
       <HidePane m={m} id={chat.id} context={context} />
@@ -164,7 +154,7 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
             <Menu.Separator />
           </>
         )}
-        <SplitMenu m={m} chat={chat} context={context} create />
+        <SplitMenu m={m} chat={chat} context={context} />
         {(!chat.structured || context) && <HidePane m={m} id={chat.id} context={context} />}
         <Menu.Separator />
         <Menu.Item data-pane-action="KeyR" onSelect={reconnect}>
@@ -247,26 +237,14 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
       {chat.structured && (
         <>
           <Menu.Separator />
-          <Menu.Item onSelect={() => m.copyChat(chat.id, false, true)}>
+          <Menu.Item onSelect={() => m.setPopup({ kind: 'transfer', branch: false, chat })}>
+            <ArrowRightLeft />
+            切换 Agent
+          </Menu.Item>
+          <Menu.Item onSelect={() => m.copyChat(chat.id)}>
             <Copy />
-            复制对话为 Markdown
+            复制对话
           </Menu.Item>
-          <Menu.Item onSelect={() => m.copyChat(chat.id, true, true)}>
-            <Code2 />
-            复制最后一个代码块
-          </Menu.Item>
-        </>
-      )}
-      {chat.thread && (
-        <Menu.Item onSelect={() => void copyText(m, chat.thread!)}>
-          <Copy />
-          复制对话 ID
-        </Menu.Item>
-      )}
-      {!chat.archived && !locked && !m.home && m.active && m.active !== chat.id && (
-        <>
-          <Menu.Separator />
-          <SplitMenu m={m} chat={chat} context={context} create={false} />
         </>
       )}
       <Menu.Separator />

@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as temp:
         item.parent.mkdir(exist_ok=True, parents=True)
         item.write_text('#!/bin/sh\ntouch "$HOME/unexpected"\n')
         item.chmod(0o700)
-    (qa.parent / "qodercli").symlink_to(qa)
+    (qa.parent / "qoderclicn").symlink_to(qa)
     data = json.dumps({"find": True, "kind": "codex", "request": {"path": "~"}})
     result = json.loads(
         subprocess.check_output(
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert str(cd) in result["codex"]
     assert str(custom) in result["antigravity"]
     assert [x for x in result["qoder"] if Path(x).resolve() == qa.resolve()] == [
-        str(qa.parent / "qodercli")
+        str(qa.parent / "qoderclicn")
     ]
     assert not (root / "unexpected").exists()
     assert str(root / "other/private/agy") not in result.get("antigravity", [])

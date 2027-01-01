@@ -80,7 +80,11 @@ async function inspect(executable, cwd, needModels) {
   const timer = setTimeout(end, 20000)
   try {
     await call('initialize', {
-      clientInfo: { name: 'panetide_terminal', title: 'PaneTide', version: '0.37.0' },
+      clientInfo: {
+        name: 'panetide_terminal',
+        title: 'PaneTide',
+        version: require('../../package.json').version,
+      },
       capabilities: { experimentalApi: true },
     })
     write({ method: 'initialized' })

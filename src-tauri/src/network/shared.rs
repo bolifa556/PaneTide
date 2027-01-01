@@ -241,11 +241,19 @@ impl Node {
                 page.truncate(200);
             }
             page.sort_unstable_by_key(|h| h.id);
-            return Ok(Value::Array(page.into_iter().map(|h|json!({"id":h.id,"name":h.name,"created":h.created,"updated":h.updated,"pinned":h.pinned,"archived":h.archived,"structured":h.structured,"branch":h.branch})).collect()));
+            return Ok(Value::Array(page.into_iter().map(|h|json!({"id":h.id,"name":h.name,"created":h.created,"updated":h.updated,"pinned":h.pinned,"archived":h.archived,"structured":h.structured,"branch":h.branch,"transfer":h.transfer})).collect()));
         }
         let id =
             Uuid::parse_str(input["id"].as_str().unwrap_or("")).map_err(|_| "无效的聊天编号")?;
         let prev = chats.find(|h| h.id == id).cloned();
+        if input["op"] == "journal" {
+            if prev.is_none() {
+                return Err("对话不存在".into());
+            }
+            let auth = auth.clone();
+            drop(locked);
+            return crate::library::replica::ssh(&auth, id, input["journal"].clone());
+        }
         if input["op"] == "remove" {
             if prev.is_none() {
                 return Err("对话不存在".into());
@@ -267,6 +275,7 @@ impl Node {
             thread: None,
             structured: agent.structured(),
             native_source: None,
+            transfer: None,
             branch: None,
             linked_workspace: false,
             pinned: false,
@@ -283,6 +292,9 @@ impl Node {
                     })
                     .ok_or("标题无效")?
                     .into();
+                if !input["transfer"].is_null() {
+                    chat.transfer = Some(input["transfer"].clone())
+                }
                 chat.pinned = input["pinned"] == true;
                 chat.archived = input["archived"] == true;
             }

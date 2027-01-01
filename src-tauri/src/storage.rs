@@ -127,12 +127,21 @@ pub async fn usage_local(
 ) -> Result<Value, String> {
     let n = state.node()?;
     let store = state.store.clone();
+    let library = state.library.clone();
     let root = state.data.clone();
     blocking(move || {
         if device == n.station.id {
             let bytes = store.preview_bytes(&root, clean)?;
             let mut data = measure(&n.station.dir, clean)?;
             data["cache"] = json!(data["cache"].as_u64().unwrap_or(0) + bytes);
+            match library.info(&root) {
+                Ok((path, length)) => {
+                    data["historyPath"] = json!(path);
+                    data["history"] = json!(length);
+                    data["bytes"] = json!(data["bytes"].as_u64().unwrap_or(0) + length);
+                }
+                Err(e) => data["historyError"] = json!(e),
+            }
             return Ok(data);
         }
         if clean {
@@ -203,6 +212,25 @@ fn check_desktop(root: &Path, id: &str) -> Result<Vec<Uuid>, String> {
         let name = item.file_name();
         let name = name.to_str().ok_or("目录包含未知数据")?;
         let kind = item.file_type().map_err(|e| e.to_string())?;
+        if kind.is_dir() && name == "conversations" {
+            for e in fs::read_dir(item.path()).map_err(|e| e.to_string())? {
+                let e = e.map_err(|e| e.to_string())?;
+                if !e.file_type().is_ok_and(|t| t.is_file())
+                    || !matches!(
+                        e.file_name().to_str(),
+                        Some(
+                            "history.sqlite"
+                                | "history.sqlite-journal"
+                                | "history.sqlite-wal"
+                                | "history.sqlite-shm"
+                        )
+                    )
+                {
+                    return Err("聊天记录目录中还有其他文件，请保留本机数据".into());
+                }
+            }
+            continue;
+        }
         if kind.is_dir() && matches!(name, "agents" | "environment" | "toolchain") {
             return Err("数据目录内有程序或依赖，卸载时会保留本机数据。".into());
         }
@@ -249,6 +277,7 @@ fn check_desktop(root: &Path, id: &str) -> Result<Vec<Uuid>, String> {
                     | "activity-v2.sqlite3"
                     | "activity-v2.sqlite3-shm"
                     | "activity-v2.sqlite3-wal"
+                    | "history-location.json"
                     | "personal.json"
                     | "paired.json"
                     | "installed-signing.sha256"

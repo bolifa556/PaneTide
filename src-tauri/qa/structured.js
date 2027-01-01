@@ -7,7 +7,7 @@
     codex: 'Codex',
     files: 'Codex',
     antigravity: 'Antigravity',
-    qoder: 'Qoder',
+    qoder: 'Qoder CN',
   }[mode]
   const invoke = window.__TAURI_INTERNALS__.invoke
   const emit = (payload) => invoke('plugin:event|emit', { event: 'panetide-live-qa', payload })
@@ -112,7 +112,7 @@
     )
     del.click()
     await until(() => q('.dialog.delete'), 'delete prompt')
-    if (['Codex', 'Qoder', 'Antigravity'].includes(kind)) {
+    if (['Codex', 'Qoder CN', 'Antigravity'].includes(kind)) {
       const checkbox = await until(() => q('.delete-native input'), 'native delete option')
       if (!checkbox.checked) checkbox.click()
       await until(
@@ -156,7 +156,16 @@
     await shot('new')
     option.click()
     await until(() => q('.new-chat textarea:enabled'), 'empty draft')
-    await wait(1200)
+    const started = performance.now()
+    await until(
+      () => {
+        const button = q('.new-chat .model-trigger')
+        return button && !button.disabled && !button.textContent.includes('读取配置')
+      },
+      '等待 Agent 配置',
+      kind === 'Codex' ? 41000 : 94000,
+    )
+    await emit('draft model ready in ' + Math.round(performance.now() - started) + ' ms')
     if (q('[data-chat]')) throw Error('draft created a conversation')
     await shot('draft')
     const models = await checkModels('.new-chat')

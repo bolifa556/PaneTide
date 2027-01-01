@@ -95,8 +95,13 @@ export function PendingMessage({
           close={() => set(undefined)}
         />
       )}
-      {!!item.refs?.length && (
-        <div className="pt-ref-preview">{item.refs.map((r) => r.label).join(' · ')}</div>
+      {item.refs?.some((r) => !('token' in r)) && (
+        <div className="pt-ref-preview">
+          {item.refs
+            .filter((r) => !('token' in r))
+            .map((r) => r.label)
+            .join(' · ')}
+        </div>
       )}
       {!!item.files.length && (
         <div className="pt-pending-files">

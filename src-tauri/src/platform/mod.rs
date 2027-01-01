@@ -58,10 +58,9 @@ pub fn private_file(file: &std::fs::File) -> bool {
     ok != 0 && info.nNumberOfLinks == 1 && info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
-// CreateProcessW has a short command line limit. Carry the compressed,
-// compile-time-only adapters in bounded chunks, consumed before any agent
-// starts. No per-conversation source files or user profile edits.
-#[cfg(windows)]
+// CreateProcessW limits the command line. Linux also limits each
+// individual argument to 32 pages. Bound each part separately and remove
+// it from the environment before starting any provider.
 fn put_script(cmd: &mut Command, encoded: &str) -> usize {
     let chunks = encoded.as_bytes().chunks(12000);
     let count = chunks.len();
@@ -74,8 +73,8 @@ fn put_script(cmd: &mut Command, encoded: &str) -> usize {
     count
 }
 pub(crate) fn script(cmd: &mut Command, code: &str) {
-    #[cfg(windows)]
-    if code.len() > 20000 {
+    let limit = if cfg!(windows) { 20_000 } else { 96 * 1024 };
+    if code.len() > limit {
         use base64::{engine::general_purpose::STANDARD, Engine};
         use std::io::Write;
         let mut archive = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -201,6 +200,23 @@ pub fn display(path: &std::path::Path) -> String {
 }
 #[cfg(test)]
 mod path_tests {
+    #[test]
+    fn long_acp_client_is_not_one_exec_argument() {
+        let mut cmd = super::python_command();
+        let code=format!("{}\nimport os\nassert not any(k.startswith('PANETIDE_BUNDLE_') for k in os.environ)\nprint('ok')", "# 传输\n".repeat(24000));
+        super::script(&mut cmd, &code);
+        assert!(cmd.get_args().all(|v| v.len() < 20_000));
+        assert!(cmd
+            .get_envs()
+            .filter_map(|(_, v)| v)
+            .all(|v| v.len() <= 12_000));
+        #[cfg(unix)]
+        {
+            let output = cmd.output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, b"ok\n");
+        }
+    }
     #[test]
     fn programs_belong_to_the_target_machine() {
         assert!(super::program_path("/home/test/.local/bin/opencode", true));

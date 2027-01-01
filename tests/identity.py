@@ -211,6 +211,13 @@ trust_level = "trusted"
 
             profile = "structured"
             exercise(root, temp, work, exe, bundle)
+            from handoff import exercise as handoff
+
+            handoff(root, temp, work, exe, bundle)
+            assert requests[-1].count(b"one imported prompt") == 1
+            assert requests[-1].count(b"one imported reply") == 1
+            assert requests[-1].count(b"after transfer") == 1
+            print("Confirmed thread/inject_items at the model endpoint exactly once")
             remote = b"test environment"
             local = b"Private station fixture"
             assert requests and requests[0].count(remote) == 1

@@ -22,9 +22,7 @@ export function quotaId(account: string, choice: string, path = '') {
   return JSON.stringify([account, choice]) + '\0' + path
 }
 export function quotaMeters(q: Quota, now = Date.now()) {
-  const list =
-    q.meters ??
-    (typeof q.remaining === 'number' ? [{ period: 'week' as const, remaining: q.remaining }] : [])
+  const list = q.meters ?? []
   return list.filter(
     (m) =>
       (!m.resetsAt || m.resetsAt * 1000 > now) &&
@@ -254,28 +252,35 @@ export function forgetAgentInfo(choice: string) {
   syncStatus.invalidate(choice)
 }
 
-export function receiveQuota(account: string, choice: string, payload: unknown) {
+export function receiveQuota(account: string, choice: string, payload: unknown, primaryOnly = false) {
   if (!Array.isArray(payload)) return
   const meters = quotaMeters({
-    meters: payload.slice(0, 3).filter((x) => x && typeof x === 'object'),
-  }).map(({ period, remaining, resetsAt }) => ({
+    meters: payload.slice(0, 32).filter((x) => x && typeof x === 'object'),
+  }).map(({ period, remaining, resetsAt, group }) => ({
+    group: typeof group === 'string' ? group.slice(0, 72) : undefined,
     period,
     remaining,
     ...(Number.isSafeInteger(resetsAt) && resetsAt! > 0 ? { resetsAt } : {}),
   }))
   if (!meters.length) return
-  // The most recent value wins; limit retained updates to the three
-  // supported periods even when the account request is slow.
+  // A plan and several model-specific pools can expose the same window.
+  // Keep a separate overlay for each even during a slow account lookup.
   const observed = Date.now()
   const changes = new Map<string, Patch<Quota>>()
   for (const meter of meters.slice().reverse()) {
-    if (changes.has(meter.period)) continue
-    changes.set(meter.period, (current = {}) => {
+    const key = meter.group ? JSON.stringify([meter.group, meter.period]) : meter.period
+    if (changes.has(key)) continue
+    changes.set(key, (current = {}) => {
       const old = quotaMeters(current)
-      const group = old.some((v) => !v.group) ? undefined : old[0]?.group
+      const group =
+        meter.group ||
+        (primaryOnly && old.length && old.every((v) => v.group === old[0].group)
+          ? old[0].group
+          : undefined)
       return {
         ...current,
-        remaining: meter.period === 'week' ? meter.remaining : current.remaining,
+        remaining:
+          meter.period === 'week' && (!group || primaryOnly) ? meter.remaining : current.remaining,
         meters: [
           { ...meter, group, observed },
           ...old.filter((x) => x.group !== group || x.period !== meter.period),

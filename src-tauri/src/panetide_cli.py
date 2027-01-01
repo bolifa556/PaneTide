@@ -482,7 +482,7 @@ def main(argv):
     ):
         pt = argparse.ArgumentParser(
             prog="pt",
-            description="pt [@目标] [命令]，pt list [--json]，pt cp [-r] 来源 目标，pt [@目标] browser|desktop help",
+            description="pt [@目标] [命令]，pt list [--json]，pt cp [-r] 来源 目标，pt chat ID [关键词]，pt [@目标] browser|desktop help",
         )
         pt.add_argument("--chat", help=argparse.SUPPRESS)
         pt.add_argument("--browser", choices=["chrome", "edge"])
@@ -502,6 +502,131 @@ def main(argv):
                 pt.error("请提供一条操作说明")
             opts.title = args[1]
             args = args[2:]
+        if not target and args[:1] == ["chat"]:
+            parser = argparse.ArgumentParser(
+                prog="pt chat", description="查阅引用的对话、发送协商消息或等待对应回复"
+            )
+            # Old prompts can still name read/search. All requests use the same tool.
+            values = args[1:]
+            alias = values.pop(0) if values[:1] in (["read"], ["search"]) else None
+            parser.add_argument("id", type=uuid.UUID)
+            parser.add_argument("query", nargs="?")
+            parser.add_argument("--last", type=int, default=10)
+            group = parser.add_mutually_exclusive_group()
+            group.add_argument("--before", type=int)
+            group.add_argument("--turn", type=int)
+            group.add_argument("--cursor")
+            group.add_argument("--send", help="向用户指定的对话发送一条消息")
+            group.add_argument(
+                "--wait", action="store_true", help="等待最近一条或指定请求的回复"
+            )
+            parser.add_argument(
+                "--request", type=uuid.UUID, help="指定等待或重试投递的请求编号"
+            )
+            parser.add_argument(
+                "--timeout", type=int, help="最长等待秒数，0 为立即查询，默认 120"
+            )
+            parser.add_argument(
+                "--also",
+                action="append",
+                type=uuid.UUID,
+                default=[],
+                help="同时等待另一条对话，可重复",
+            )
+            parser.add_argument(
+                "--after", type=int, help="等待指定回执游标之后的新状态"
+            )
+            parser.add_argument(
+                "--meta", action="store_true", help="仅查看对话记录状态"
+            )
+            parser.add_argument(
+                "--tools", action="store_true", help="包含公开工具记录及压缩摘要"
+            )
+            action = parser.parse_args(values)
+            if action.request and not (action.wait or action.send is not None):
+                parser.error("--request 仅用于发送或等待")
+            if (
+                action.also or action.after is not None or action.timeout is not None
+            ) and not action.wait:
+                parser.error("--also、--after 和 --timeout 仅用于等待")
+            if action.after is not None and (action.after < 0 or not action.request):
+                parser.error("--after 需要有效的游标及 --request")
+            if (
+                (action.meta or action.tools)
+                and (alias or action.wait or action.send is not None)
+                or (
+                    action.meta
+                    and (
+                        action.tools
+                        or action.query
+                        or action.cursor
+                        or action.turn
+                        or action.before is not None
+                    )
+                )
+            ):
+                parser.error("请单独查阅对话记录或状态")
+            if action.send is not None or action.wait:
+                if (
+                    alias
+                    or action.query
+                    or action.last != 10
+                    or str(action.id) == str(chat)
+                ):
+                    parser.error("请指定另一条对话，发送和等待不能同时查阅历史")
+                fields = dict(id=str(action.id))
+                if action.send is not None:
+                    if not action.send.strip() or len(action.send.encode()) > 32768:
+                        parser.error("消息不能为空或超过 32 KB")
+                    fields["send"] = action.send
+                    fields["request"] = str(action.request or uuid.uuid4())
+                    print(request(chat, "chat", fields)["result"])
+                    return 0
+                if action.timeout is not None and not 0 <= action.timeout <= 120:
+                    parser.error("等待时间为 0 到 120 秒")
+                if action.also:
+                    targets = [action.id, *action.also]
+                    if (
+                        len(targets) > 8
+                        or len(set(targets)) != len(targets)
+                        or chat in targets
+                    ):
+                        parser.error("请选择最多 8 条不同的其他对话")
+                    fields["also"] = [str(t) for t in action.also]
+                if action.after is not None:
+                    fields["after"] = action.after
+                fields.update(
+                    wait=True,
+                    timeout=action.timeout if action.timeout is not None else 120,
+                    request=str(action.request) if action.request else None,
+                )
+                print(request(chat, "chat", fields)["result"])
+                return 0
+            if alias and (alias == "search") != bool(action.query):
+                parser.error("请用 pt chat ID [关键词]")
+            if action.query is not None and not action.query.strip():
+                parser.error("关键词不能为空")
+            if action.turn is not None and not 1 <= action.turn <= 2**63 - 1:
+                parser.error("轮次从 1 开始")
+            if action.before is not None and not -(2**63) <= action.before < 2**63:
+                parser.error("无效的分页位置")
+            if action.cursor is not None and (not action.cursor or action.query):
+                parser.error("续读请使用 pt chat ID --cursor 游标")
+            if not 1 <= action.last <= 100:
+                parser.error("--last 支持每页 1 到 100 轮")
+            fields = dict(
+                id=str(action.id),
+                last=action.last,
+                before=action.before,
+                query=action.query,
+                turn=action.turn,
+                cursor=action.cursor,
+                legacySeq=bool(alias),
+                meta=action.meta,
+                tools=action.tools,
+            )
+            print(request(chat, "chat", fields)["result"])
+            return 0
         if not target and args and args[0] == "cp":
             return copy_files(args[1:], chat)
         if not target and args == ["list", "--json"]:

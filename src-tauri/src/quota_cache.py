@@ -12,7 +12,7 @@ def quota_file(directory, exe, kind):
     root = {
         "codex": os.environ.get("CODEX_HOME", str(Path.home() / ".codex")),
         "antigravity": str(Path.home() / ".gemini" / "antigravity-cli"),
-        "qoder": str(Path.home() / ".qoder"),
+        "qoder": os.getenv("QODERCN_CONFIG_DIR") or str(Path.home() / ".qoder-cn"),
         "claude": os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")),
     }[kind]
     key = hashlib.sha256((os.path.realpath(exe) + "\0" + root).encode()).hexdigest()
@@ -31,8 +31,6 @@ def display_quota(data, age, now):
     meters = []
     periods = {"5h": 18000, "week": 604800, "month": 31 * 86400, "plan": 86400}
     windows = data.get("meters")
-    if windows is None and "remaining" in data:
-        windows = [{"period": "week", "remaining": data["remaining"]}]
     if isinstance(windows, list):
         for item in windows[:32]:
             if not isinstance(item, dict):
@@ -46,8 +44,12 @@ def display_quota(data, age, now):
             meter = {"period": period, "remaining": value}
             if period == "plan":
                 left, total = item.get("credits"), item.get("total")
-                if not (type(left) in (int, float) and type(total) in (int, float)
-                        and 0 <= left <= total <= 1e12 and total):
+                if not (
+                    type(left) in (int, float)
+                    and type(total) in (int, float)
+                    and 0 <= left <= total <= 1e12
+                    and total
+                ):
                     continue
                 meter.update(credits=left, total=total)
             if reset is not None:
@@ -110,7 +112,7 @@ def quota_snapshots(programs, published):
     for kind, path in programs:
         kind = kind.lower()
         if (
-            kind not in ("codex", "antigravity")
+            kind not in ("codex", "antigravity", "qoder")
             or not os.path.isabs(path)
             or (kind, path) in seen
         ):

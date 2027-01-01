@@ -166,8 +166,8 @@ test('add menu anchors to editor, groups skills and submits scoped context', asy
     await page.evaluate(() => (window as any).inputs.filter((m: any) => m.op === 'skills').length),
   ).toBe(1)
   await add.click()
-  await menu.getByText('文件和文件夹').click()
-  await menu.getByText('引用文件夹').click()
+  await expect(menu).not.toContainText(/文件和图片|⌘U|Ctrl\+U/)
+  await menu.getByText('引用文件').click()
   const dialog = page.locator('.folder-picker')
   await dialog.getByText('Documents', { exact: true }).first().click()
   await dialog.getByRole('button', { name: '选择', exact: true }).click()
@@ -178,7 +178,7 @@ test('add menu anchors to editor, groups skills and submits scoped context', asy
   await expect
     .poll(() => page.evaluate(() => (window as any).inputs.find((m: any) => m.op === 'send')))
     .toMatchObject({
-      text: '请导出一份文档\n"/home/dev/Documents"',
+      text: expect.stringMatching(/^请导出一份文档\npt @server:\S+ · "\/home\/dev\/Documents"$/),
       skills: [{ name: 'export', pluginId: 'docs@local' }],
     })
   await expect(page.locator('.pt-refs')).toHaveCount(0)
@@ -393,7 +393,9 @@ test('disabled image model and no capability groups stay absent', async ({ page 
     w.emitChat({ type: 'commands', commands: [], skills: [] })
     w.emitChat({ type: 'loaded', capabilities: {} })
   })
-  await expect(bar.getByLabel('添加附件')).toHaveCount(0)
+  await bar.getByLabel('添加附件').click()
+  await expect(menu.getByRole('button')).toHaveCount(1)
+  await expect(menu).toContainText('引用文件')
 })
 
 test('side draft borrows skill metadata only and live changes stay on that tab', async ({ page }) => {
@@ -543,7 +545,7 @@ test('ACP duplicates, speed and policy use distinct native keys; unsupported con
     policy = bar.locator('.permission-button'),
     options = page.locator('.model-flyout')
   await expect(mode).toHaveText('Edit')
-  await expect(policy).toHaveText('Ask')
+  await expect(policy).toHaveText('请求批准')
   await bar.locator('.model-trigger').click()
   await expect(options.getByLabel('快速模式')).toBeVisible()
   await options.getByText('输出', { exact: true }).locator('..').getByText('长', { exact: true }).click()
@@ -554,9 +556,172 @@ test('ACP duplicates, speed and policy use distinct native keys; unsupported con
   await expect(options.getByLabel('快速模式')).toHaveAttribute('aria-pressed', 'true')
   await expect(bar.locator('.lucide-zap')).toHaveCount(1)
   await expect(mode).toHaveText('Edit')
-  await expect(policy).toHaveText('Ask')
+  await expect(policy).toHaveText('请求批准')
   await page.evaluate(() => (window as any).emitChat({ type: 'controls', fields: [] }))
-  await expect(
-    bar.locator('.mode-button,.permission-button,.model-trigger,.pt-add-trigger'),
-  ).toHaveCount(0)
+  await expect(bar.locator('.mode-button,.permission-button,.model-trigger')).toHaveCount(0)
+  await bar.locator('.pt-add-trigger').click()
+  await expect(page.locator('.pt-add-menu button')).toHaveText(['引用文件'])
+})
+test('reference picker includes files and folders, preserves device and sends no upload', async ({
+  page,
+}) => {
+  await open(page)
+  await page.getByLabel('添加附件').click()
+  await page.getByText('引用文件', { exact: true }).click()
+  const dialog = page.locator('.folder-picker')
+  await dialog.getByRole('button', { name: 'MacBook Pro' }).click()
+  await expect(dialog.locator('aside button[aria-pressed=true]')).toHaveCount(1)
+  await dialog.getByRole('option', { name: 'README.md' }).click()
+  await dialog
+    .getByRole('option', { name: /Documents/ })
+    .locator('.ref-toggle')
+    .click()
+  await expect(dialog.getByText('已选择 2 项')).toBeVisible()
+  if (process.env.PT_REVIEW && test.info().project.name === 'mac-webkit')
+    await dialog.screenshot({ path: process.env.PT_REVIEW + '/files.png' })
+  await dialog.getByText('选择', { exact: true }).click()
+  const editor = page.locator('.thread-main .thread-editor')
+  await expect(editor.locator('.pt-refs button')).toHaveCount(2)
+  const input = editor.locator('textarea')
+  await input.fill('查一下')
+  await input.press('Enter')
+  await expect
+    .poll(() => page.evaluate(() => (window as any).inputs.find((e: any) => e.op === 'send')))
+    .toMatchObject({
+      text: '查一下\npt @device:local · "/home/dev/README.md"\npt @device:local · "/home/dev/Documents"',
+      files: [],
+    })
+})
+test('at menu follows Desktop boundaries, accepts Chinese queries and preserves undo and redo', async ({
+  page,
+}) => {
+  await open(page)
+  const input = page.locator('.thread-main .thread-editor textarea')
+  const menu = page.locator('.pt-mentions')
+  for (const text of ['a@', 'ssh dev@', '@device:', '请在@', '，@', '@ ', '【@\n未触发']) {
+    await input.fill(text)
+    await expect(menu).toHaveCount(0)
+  }
+  await input.fill('（@')
+  await expect(menu.getByText('MacBook Pro')).toBeVisible()
+  await input.press('Escape')
+  await input.pressSequentially('Mac')
+  await expect(menu).toHaveCount(0)
+  await input.fill('')
+  await input.pressSequentially('@MacBook P')
+  await expect(menu.getByText('MacBook Pro')).toBeVisible()
+  await input.fill('请在 @')
+  await expect(menu.getByText('MacBook Pro')).toBeVisible()
+  await shot(page, 'at-menu', 226)
+  await input.dispatchEvent('compositionstart')
+  await expect(menu).toHaveCount(0)
+  await input.dispatchEvent('compositionend')
+  await input.fill('请在 @本机')
+  await expect(menu.getByRole('option')).toHaveCount(1)
+  await input.press('Tab')
+  await expect(input).toHaveValue('请在 @MacBook Pro ')
+  await input.press('Control+z')
+  await expect(input).toHaveValue('请在 @本机')
+  await input.press('Control+Shift+z')
+  await expect(input).toHaveValue('请在 @MacBook Pro ')
+  await input.press('Enter')
+  await expect
+    .poll(() => page.evaluate(() => (window as any).inputs.find((e: any) => e.op === 'send')?.text))
+    .toContain('pt @device:local')
+})
+test('at menu ignores pasted triggers and selections until a new trigger is typed', async ({ page }) => {
+  await open(page)
+  const input = page.locator('.thread-main .thread-editor textarea')
+  const menu = page.locator('.pt-mentions')
+  await input.focus()
+  await input.evaluate((el: HTMLTextAreaElement) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    set.call(el, '请查 @')
+    el.setSelectionRange(el.value.length, el.value.length)
+    el.dispatchEvent(
+      new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: el.value }),
+    )
+  })
+  await expect(input).toHaveValue('请查 @')
+  await input.pressSequentially('Mac')
+  await expect(menu).toHaveCount(0)
+  await input.pressSequentially(' @')
+  await expect(menu).toBeVisible()
+  await input.press('Shift+ArrowLeft')
+  await expect(menu).toHaveCount(0)
+})
+test('drop attaches only to the target room, including the message area', async ({ page }) => {
+  await open(page)
+  await page.getByLabel('对话面板', { exact: true }).click()
+  await page.getByRole('button', { name: '新建侧边聊天' }).click()
+  const side = page.locator('.thread-companion:visible')
+  await expect(side.locator('.thread-log')).toBeVisible()
+  await side.locator('.thread-log').evaluate((el) => {
+    const d = new DataTransfer()
+    d.items.add(new File(['abc'], 'test.txt', { type: 'text/plain' }))
+    const event = (kind: string) => {
+      const e = new Event(kind, { bubbles: true, cancelable: true })
+      Object.defineProperty(e, 'dataTransfer', { value: d })
+      el.dispatchEvent(e)
+    }
+    event('dragover')
+    if (!el.closest('[data-file-drop]')) throw Error('missing highlight')
+    event('drop')
+  })
+  await expect(side).not.toHaveAttribute('data-file-drop')
+  await expect(side).toContainText('test.txt')
+  await expect(page.locator('.thread-main')).not.toContainText('test.txt')
+})
+
+test('at conversation exposes tools only for the selected chat without pasting the transcript', async ({
+  page,
+}) => {
+  await open(page)
+  await page.getByRole('button', { name: '新建对话', exact: true }).first().click()
+  const input = page.locator('.new-chat textarea')
+  await input.fill('@')
+  const menu = page.locator('.pt-mentions')
+  await expect(menu.locator('button[data-section]')).toHaveCount(1)
+  if (process.env.PT_REVIEW && test.info().project.name === 'mac-webkit')
+    await menu.screenshot({ path: process.env.PT_REVIEW + '/at-chat.png' })
+  await menu.locator('button[data-section]').click()
+  await input.press('Enter')
+  await expect
+    .poll(() => page.evaluate(() => (window as any).inputs.find((e: any) => e.op === 'send')?.text))
+    .toMatch(/pt chat [0-9a-f-]+ --last 10/)
+  expect(await page.evaluate(() => (window as any).references?.chats.length)).toBe(1)
+  const chosen = await page.evaluate(() => (window as any).references)
+  expect(chosen.sendTo).toEqual(chosen.chats)
+})
+
+test('an explicit invitation allows only the selected conversation for this turn', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: '新建对话', exact: true }).first().click()
+  const input = page.locator('.new-chat textarea')
+  await input.fill('先运行 git status，再和 @')
+  await page.locator('.pt-mentions button[data-section]').click()
+  await input.pressSequentially('商量一下，看能否优化，不要改代码')
+  await input.press('Enter')
+  await expect
+    .poll(() => page.evaluate(() => (window as any).inputs.find((e: any) => e.op === 'send')?.text))
+    .toMatch(/pt chat [0-9a-f-]+ --send .*?--wait --request/)
+  const ref = await page.evaluate(() => (window as any).references)
+  expect(ref.sendTo).toEqual(ref.chats)
+  expect(ref.sendTo).toHaveLength(1)
+  await expect(page.getByRole('group', { name: '执行命令' })).toBeVisible()
+  expect(
+    await page.evaluate(() =>
+      (window as any).reports?.filter((e: any) => e.op === 'finishReference').map((e: any) => e.status),
+    ),
+  ).toEqual(['accepted'])
+  await page.getByRole('button', { name: '拒绝', exact: true }).click()
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).reports
+          ?.filter((e: any) => e.op === 'finishReference')
+          .map((e: any) => e.status),
+      ),
+    )
+    .toEqual(['accepted', 'release'])
 })

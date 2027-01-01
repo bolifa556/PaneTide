@@ -1,4 +1,5 @@
-// Offline navigation only. No terminal bytes, prompts, keys or user directory.
+// Offline navigation only. Retain the logical chat-to-instance mapping, never
+// the messages, terminal bytes, provider credentials or live process handles.
 import { nativeStore, put, text } from './desktopStore'
 import type { Account, Chat, Project } from './types'
 import type { draftOrigin } from './drafts'
@@ -53,6 +54,8 @@ export async function persist(id: string, scope?: string, p?: Account, origin?: 
         direct,
         customName,
         linkedWorkspace,
+        branch,
+        transfer,
       }) => ({
         agent,
         instance,
@@ -70,6 +73,8 @@ export async function persist(id: string, scope?: string, p?: Account, origin?: 
         direct,
         customName,
         linkedWorkspace,
+        branch,
+        transfer,
       }),
     )
     const data = { scope, projects: p.projects, chats, origin }

@@ -400,8 +400,7 @@ pub(super) fn plan(task: &Task<'_>) -> Result<Plan, String> {
             || (op == "desktop_press"
                 && (expected["node"]["name"]
                     .as_str()
-                    .is_none_or(|s| s.is_empty())
-                    || super::sensitive(&target)))
+                    .is_none_or(|s| s.trim().is_empty() || super::sensitive(s))))
             || matches!(
                 op,
                 "desktop_menu_press"

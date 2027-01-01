@@ -94,3 +94,18 @@ test('replay keeps matching turn identity and parallel searches block fallback',
   log.apply({ ...tool, status: 'completed' })
   expect(log.hasRunningTool('u')).toBe(false)
 })
+
+test('responses that reuse an item id are scoped to their original turns, including late deltas and paging', () => {
+  const reply = (turnId: string, text: string) => ({ turnId, id: 'm', kind: 'agentMessage', text })
+  const log = new TurnLog()
+  log.apply(reply('t2', 'second'))
+  log.apply(reply('t3', 'third'))
+  log.apply({ ...reply('t2', '!'), type: 'delta' })
+  expect(log.blocks.map((b) => b.items[0].text)).toEqual(['second!', 'third'])
+  log.prepend(new TurnLog([reply('t1', 'first'), reply('t2', 'old')]))
+  expect([...log.values()].map((r) => r.text)).toEqual(['first', 'second!', 'third'])
+  log.revert('t2')
+  log.apply({ ...reply('t1', '!'), type: 'delta' })
+  expect(log.latest()?.text).toBe('first!')
+  expect(log.size).toBe(1)
+})

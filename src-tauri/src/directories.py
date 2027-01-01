@@ -59,6 +59,7 @@ def main(req):
         finally:
             os.close(fd)
     entries = []
+    files = set()
     query = req.get("filter", "").casefold()
     with os.scandir(parent) as items:
         for entry in items:
@@ -72,14 +73,18 @@ def main(req):
                     not entry.is_symlink() or home in Path(entry.path).resolve().parents
                 ):
                     entries.append(name)
+                elif req.get("includeFiles") and entry.is_file(follow_symlinks=False):
+                    files.add(name)
+                    entries.append(name)
             except OSError:
                 continue
-    entries.sort(key=str.casefold)
+    entries.sort(key=lambda n: (n in files, n.casefold()))
     start = req.get("offset", 0)
     return {
         "path": str(parent),
         "folders": entries[start : start + 300],
         "count": len(entries),
+        "files": [n for n in entries[start : start + 300] if n in files],
         "writable": os.access(parent, os.W_OK | os.X_OK),
     }
 

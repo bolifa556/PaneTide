@@ -233,6 +233,12 @@ impl Node {
                         Some(&path.peer),
                     );
                 }
+                if crate::library::is_chat_tool(&call.tool) {
+                    worker.lookup(&path.peer).ok_or("尚未关联设备")?;
+                    let app = worker.application()?;
+                    return crate::library::read_reference(&app, &call, &path.peer)
+                        .map(Output::from);
+                }
                 if call.tool == "agent_quota" {
                     let cfg = worker.station.config();
                     if !cfg.share_agents || !cfg.members.contains(&path.peer) {

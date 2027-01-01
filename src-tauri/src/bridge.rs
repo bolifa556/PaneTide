@@ -343,6 +343,12 @@ fn process(app: &AppHandle, mut call: Call, owner: Uuid) -> Result<Output, Strin
     }
     let program = auth.conn.chat(call.chat_id)?.instance;
     auth.conn.select_program(program)?;
+    if crate::library::is_chat_tool(&call.tool) {
+        if !desktop.bridge.bound(owner) {
+            return Err("服务器连接已失效".into());
+        }
+        return crate::library::read_reference(app, &call, "").map(Output::from);
+    }
     if call.tool == "device_directory" {
         if !desktop.bridge.bound(owner) {
             return Err("服务器连接已失效".into());

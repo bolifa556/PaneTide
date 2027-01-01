@@ -29,6 +29,8 @@ export type Side = {
 }
 export const terminalTab = { id: ':terminal', name: '终端' }
 type Props = {
+  readOnly: boolean
+  sideEnabled?: boolean
   mainWaiting: boolean
   rows: Side[]
   tabs: Side[]
@@ -45,6 +47,8 @@ type Props = {
   zoom: () => void
 }
 export function Companions({
+  readOnly,
+  sideEnabled = true,
   rows,
   mainWaiting,
   tabs,
@@ -89,7 +93,7 @@ export function Companions({
   }
   function context(row: Side, tab = false) {
     const active = current === row.id
-    const persisted = !row.draft && row.id !== terminalTab.id
+    const persisted = !readOnly && !row.draft && row.id !== terminalTab.id
     return (
       <Context.Root key={row.id} modal={false}>
         <Context.Trigger asChild>
@@ -109,7 +113,7 @@ export function Companions({
                 list.current?.querySelectorAll<HTMLButtonElement>('.pt-tab')[i]?.focus()
               }
             }}
-            onClick={() => (row.archived ? action(row, 'unarchive') : select(row.id))}
+            onClick={() => (row.archived && !readOnly ? action(row, 'unarchive') : select(row.id))}
             title={row.waiting ? row.name + ' · 等待确认' : row.unread ? row.name + ' · 未读' : row.name}
           >
             {row.waiting ? (
@@ -125,7 +129,7 @@ export function Companions({
             )}
             <span>{row.name}</span>
             {row.unread && !row.waiting && <i className="pt-unread" aria-label="未读" />}
-            {row.archived && <small>恢复</small>}
+            {row.archived && !readOnly && <small>恢复</small>}
           </button>
         </Context.Trigger>
         {(tab || persisted) && (
@@ -177,7 +181,7 @@ export function Companions({
           set(v)
           change(undefined)
           more(false)
-          if (v) write({ op: 'sides' })
+          if (v && !readOnly && sideEnabled) write({ op: 'sides' })
         }}
       >
         {slot &&
@@ -201,7 +205,7 @@ export function Companions({
             sideOffset={8}
             collisionPadding={10}
           >
-            {edit ? (
+            {edit && !readOnly ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault()
@@ -233,11 +237,13 @@ export function Companions({
               </form>
             ) : (
               <>
-                <button onClick={() => select('')}>
-                  <MessageCirclePlus size={16} />
-                  新建侧边聊天
-                </button>
-                {shell && (
+                {sideEnabled && !readOnly && (
+                  <button onClick={() => select('')}>
+                    <MessageCirclePlus size={16} />
+                    新建侧边聊天
+                  </button>
+                )}
+                {shell && !readOnly && (
                   <button onClick={() => select(terminalTab.id)}>
                     <TerminalSquare size={16} />
                     {terminalOpen ? '显示终端' : '打开终端'}
@@ -245,7 +251,7 @@ export function Companions({
                 )}
                 {!!live.length && (
                   <>
-                    <hr />
+                    {!readOnly && <hr />}
                     <div>侧边聊天</div>
                     {live.slice(0, all ? live.length : 6).map((r) => context(r))}
                     {live.length > 6 && (
@@ -298,37 +304,39 @@ export function Companions({
               </div>
             ))}
           </div>
-          <Menu.Root modal={false}>
-            <Menu.Trigger
-              data-waiting={unseen.length > 0 || undefined}
-              className="icon pt-new-tab"
-              aria-label="新建标签页"
-              title="新建标签页"
-            >
-              <Plus size={17} />
-            </Menu.Trigger>
-            <Menu.Portal>
-              <Menu.Content className="menu" sideOffset={7} collisionPadding={10} align="start">
-                {unseen.map((r) => (
-                  <Menu.Item key={r.id} onSelect={() => select(r.id)}>
-                    <i className="pt-waiting" />
-                    {r.name}
+          {!readOnly && (
+            <Menu.Root modal={false}>
+              <Menu.Trigger
+                data-waiting={unseen.length > 0 || undefined}
+                className="icon pt-new-tab"
+                aria-label="新建标签页"
+                title="新建标签页"
+              >
+                <Plus size={17} />
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Content className="menu" sideOffset={7} collisionPadding={10} align="start">
+                  {unseen.map((r) => (
+                    <Menu.Item key={r.id} onSelect={() => select(r.id)}>
+                      <i className="pt-waiting" />
+                      {r.name}
+                    </Menu.Item>
+                  ))}
+                  {unseen.length > 0 && <Menu.Separator />}
+                  <Menu.Item onSelect={() => select('')}>
+                    <MessageCirclePlus size={15} />
+                    侧边聊天
                   </Menu.Item>
-                ))}
-                {unseen.length > 0 && <Menu.Separator />}
-                <Menu.Item onSelect={() => select('')}>
-                  <MessageCirclePlus size={15} />
-                  侧边聊天
-                </Menu.Item>
-                {shell && (
-                  <Menu.Item onSelect={() => select(terminalTab.id)}>
-                    <TerminalSquare size={15} />
-                    终端
-                  </Menu.Item>
-                )}
-              </Menu.Content>
-            </Menu.Portal>
-          </Menu.Root>
+                  {shell && (
+                    <Menu.Item onSelect={() => select(terminalTab.id)}>
+                      <TerminalSquare size={15} />
+                      终端
+                    </Menu.Item>
+                  )}
+                </Menu.Content>
+              </Menu.Portal>
+            </Menu.Root>
+          )}
           <button
             className="icon pt-expand"
             aria-label={expanded ? '还原侧聊' : '放大侧聊'}

@@ -207,8 +207,10 @@ test('OpenCode shows only supported ACP controls', async ({ page }) => {
   await expect(mode).toHaveCount(0)
 
   await expect(
-    page.locator('.thread-open-side, .thread-editor button[aria-label="添加附件"], .thread-settings'),
+    page.locator('.thread-open-side, .thread-editor input[type=file], .thread-settings'),
   ).toHaveCount(0)
+  await page.locator('.thread-main').getByLabel('添加附件').click()
+  await expect(page.locator('.pt-add-menu button')).toHaveText(['引用文件'])
 })
 test('Desktop transcript keeps process, commands and result separate', async ({ page }) => {
   await mockIpc(page)
@@ -337,8 +339,16 @@ test('Desktop transcript keeps process, commands and result separate', async ({ 
       path: process.env.PT_THEMES + '/collapsed-' + test.info().project.name + '.png',
       animations: 'disabled',
     })
-  await page.getByLabel('更多回复操作').last().click()
-  await page.getByRole('menuitem', { name: '引用回复' }).click()
+  const reply = page.locator('.pt-response article p').filter({ hasText: '已完成构建' }).first()
+  await reply.evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el.firstChild!)
+    const s = window.getSelection()!
+    s.removeAllRanges()
+    s.addRange(range)
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+  })
+  await page.getByLabel('引用选中内容').click()
   await expect(page.locator('.thread-main .pt-quote')).toContainText('已完成构建')
   await expect(page.locator('.thread-main textarea')).toHaveValue('')
   await toggle.click()
@@ -502,9 +512,12 @@ test('Desktop wide layout, live approvals and automatic queue cancellation', asy
   }
   await page.locator('.pt-directory .pt-side-item').last().click()
   await page.locator('.pt-tab').first().click()
-  const left = await page.locator('.thread-main').boundingBox()
-  const right = await page.locator('.thread-companion:visible').boundingBox()
+  const left = await page.locator('.thread-main .thread-log').boundingBox()
+  const right = await page.locator('.thread-companion:visible .thread-log').boundingBox()
   expect(Math.abs(left!.y - right!.y)).toBeLessThan(1)
+  const header = await page.locator('.pane-bar').first().boundingBox()
+  const tabs = await page.locator('.pt-tabs').boundingBox()
+  expect(Math.abs(header!.y - tabs!.y)).toBeLessThan(2)
   await page.getByLabel('关闭当前标签').click()
   await expect(page.locator('.pt-tab')).toHaveCount(1)
   await expect(page.locator('.pt-tab')).toHaveText('核对项目文件与同步状态')
@@ -554,6 +567,8 @@ test('attachment isolation, queue and history use the intended editor', async ({
   await opener.focus()
   await opener.press('Enter')
   await expect(page.locator('.image-viewer')).toBeVisible()
+  await expect(page.getByLabel('标注图片')).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(page.getByLabel('保存原图')).toBeFocused()
   await page.keyboard.press('Meta+s')
   await expect
@@ -884,7 +899,10 @@ test('ACP only offers images when advertised, keeps unsupported files out and gr
   await startChat(page)
   const main = page.locator('.thread-main')
   await expect(main.locator('textarea')).toBeEnabled()
-  await expect(main.getByLabel('添加附件')).toHaveCount(0)
+  await expect(main.locator('input[type=file]')).toHaveCount(0)
+  await main.getByLabel('添加附件').click()
+  await expect(page.locator('.pt-add-menu button')).toHaveText(['引用文件'])
+  await page.keyboard.press('Escape')
   const data =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
   await page.evaluate((data) => {

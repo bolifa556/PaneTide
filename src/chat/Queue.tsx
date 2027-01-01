@@ -8,6 +8,7 @@ import { type Delivery, type Letter } from './delivery'
 
 export function Queue({
   delivery,
+  native = [],
   enabled,
   exclude,
   moveSide,
@@ -15,6 +16,7 @@ export function Queue({
   steerTurn,
 }: {
   delivery: Delivery
+  native?: import('./room').Packet['queue']
   enabled: boolean
   exclude?: Letter
   moveSide?: (m: Letter) => void
@@ -23,20 +25,27 @@ export function Queue({
 }) {
   const [collapsed, collapse] = useState(false)
   const rows = delivery.rows.filter((m) => m !== exclude && m.state !== 'sending')
-  if (!rows.length) return null
-  const multi = rows.length > 1
+  const upstream = native.filter((n) => !delivery.rows.some((l) => l.id === n.requestId))
+  if (!rows.length && !upstream.length) return null
+  const multi = rows.length + upstream.length > 1
   const folded = multi && collapsed && rows.every((m) => m.state === 'queued')
   return (
     <section className="pt-outbox" aria-label="待发送消息">
       {multi && (
         <button className="pt-queue-head" aria-expanded={!folded} onClick={() => collapse(!folded)}>
           <Arrow open={!folded} />
-          待发送 · {rows.length}
+          待发送 · {rows.length + upstream.length}
           {rows.some((m) => m.revision !== undefined) && ' · 编辑中'}
         </button>
       )}
       <Reveal open={!folded}>
         <div className="pt-queue-items">
+          {upstream.map((m) => (
+            <div key={m.id} className="pt-native-queue" title={m.text}>
+              <span className="pt-queued-label">已在 Agent 排队</span>
+              <span>{m.text}</span>
+            </div>
+          ))}
           {rows.map((m) => (
             <Row
               key={m.id}
@@ -156,7 +165,11 @@ function Row({
       ) : (
         <div className="pt-letter-snapshot">
           <span>
-            {[...(m.refs || []).map((r) => r.label), m.text || m.files[0]?.file.name]
+            {[
+              m.origin && '来自「' + m.origin.title + '」',
+              ...(m.refs || []).filter((r) => !('token' in r)).map((r) => r.label),
+              m.text || m.files[0]?.file.name,
+            ]
               .filter(Boolean)
               .join(' · ')}
           </span>
@@ -188,7 +201,8 @@ function Row({
               移除缺失附件
             </button>
           ) : (
-            !queued && (
+            !queued &&
+            !m.origin && (
               <button
                 aria-label={uncertain ? '确认后重发' : '继续发送'}
                 disabled={!enabled}
@@ -201,6 +215,7 @@ function Row({
             )
           )}
           {queued &&
+            !m.origin &&
             enabled &&
             steerTurn &&
             !delivery.pending &&
@@ -214,9 +229,11 @@ function Row({
                 <Play size={14} />
               </button>
             )}
-          <button aria-label="编辑消息" onClick={() => edit(m.text)}>
-            <Pencil size={14} />
-          </button>
+          {!m.origin && (
+            <button aria-label="编辑消息" onClick={() => edit(m.text)}>
+              <Pencil size={14} />
+            </button>
+          )}
           <button
             aria-label={queued ? '取消排队' : '移除待发送消息'}
             onClick={() => delivery.remove(m.id)}
@@ -227,7 +244,7 @@ function Row({
       )}
     </div>
   )
-  if (!moveSide || !queued || m.expectedTurnId || value !== undefined) return row
+  if (m.origin || !moveSide || !queued || m.expectedTurnId || value !== undefined) return row
   return (
     <ContextMenu.Root modal={false}>
       <ContextMenu.Trigger asChild>{row}</ContextMenu.Trigger>

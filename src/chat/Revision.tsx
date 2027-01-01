@@ -1,9 +1,13 @@
+import { retainedRefs } from './mentions'
+import { ReferenceChips } from './AddMenu'
+import { Quoted } from './Quote'
 import { FieldError } from '../Feedback'
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
-import { ContextMenu, Dialog, DropdownMenu } from 'radix-ui'
-import { Copy, GitFork, LoaderCircle, MoreHorizontal, Paperclip, Pencil, Quote } from 'lucide-react'
+import { ContextMenu, Dialog } from 'radix-ui'
+import { Copy, GitFork, LoaderCircle, Paperclip, Pencil } from 'lucide-react'
 import type { Entry } from './turnLog'
-import { Gallery } from './Images'
+import { Gallery, useImageChat } from './Images'
+import { historyKey, queryLibrary } from './library'
 import { Question } from './Paste'
 import { CopyButton } from './CopyButton'
 import { Attachments, pendingFiles, UserBubble } from './PendingMessage'
@@ -13,9 +17,13 @@ export type Revision = {
   item: string
   head: string
   later: boolean
+  original: { text: string; files: PendingFile[]; quote: string; refs: NonNullable<Entry['refs']> }
   files: PendingFile[]
   follow: boolean
   text: string
+  refs: NonNullable<Entry['refs']>
+  quote: string
+  source: string
   dropImages?: boolean
   request?: string
   error?: string
@@ -40,6 +48,18 @@ function InlineEditor({ item, draft }: { item: Entry; draft: Revision }) {
   const picker = useRef<HTMLInputElement>(null)
   const [files, updateFiles] = useState(draft.files)
   const [issue, warn] = useState('')
+  const [refs, setRefs] = useState(draft.refs)
+  const [quote, setQuote] = useState(draft.quote)
+  const base = draft.original
+  const sameFiles = files.length === base.files.length && files.every((f, i) => f === base.files[i])
+  const unchanged =
+    !drop && sameFiles && text === base.text && quote === base.quote && refs.length === base.refs.length
+  const missing = files.some((f) => f.missing)
+  function changeRefs(next: typeof refs) {
+    if (draft.request) return
+    draft.refs = next
+    setRefs(next)
+  }
   function save(next: PendingFile[]) {
     if (draft.request) return
     warn('')
@@ -56,8 +76,9 @@ function InlineEditor({ item, draft }: { item: Entry; draft: Revision }) {
     !!draft.request ||
     !actions.enabled ||
     unsupported ||
-    (!drop && text === item.text && !files.length) ||
-    !text.trim()
+    missing ||
+    unchanged ||
+    (!text.trim() && !files.length && (drop || !item.images?.length))
   const later = draft.later
   function submit() {
     if (disabled) return
@@ -93,6 +114,21 @@ function InlineEditor({ item, draft }: { item: Entry; draft: Revision }) {
           </button>
         </div>
       )}
+      {!!quote && (
+        <Quoted
+          text={quote}
+          clear={() => {
+            if (!draft.request) {
+              draft.quote = draft.source = ''
+              setQuote('')
+            }
+          }}
+        />
+      )}
+      <ReferenceChips
+        refs={refs.filter((r) => !('token' in r))}
+        change={(next) => changeRefs(refs.filter((r) => 'token' in r || next.includes(r)))}
+      />
       <Attachments files={files} save={save} disabled={!!draft.request} />
       <textarea
         onPaste={(e) => {
@@ -108,6 +144,11 @@ function InlineEditor({ item, draft }: { item: Entry; draft: Revision }) {
         readOnly={!!draft.request}
         onChange={(e) => {
           draft.text = e.target.value
+          const next = retainedRefs(
+            base.refs.filter((r) => 'token' in r || refs.includes(r)),
+            draft.text,
+          )
+          if (next.length !== refs.length || next.some((r, i) => r !== refs[i])) changeRefs(next)
           change(draft.text)
         }}
         onKeyDown={(e) => {
@@ -123,6 +164,7 @@ function InlineEditor({ item, draft }: { item: Entry; draft: Revision }) {
           }
         }}
       />
+      {missing && <FieldError className="pt-edit-fault" message="原附件已不可用，请移除或重新添加" />}
       {(issue || unsupported || draft.error) && (
         <FieldError
           className="pt-edit-fault"
@@ -193,14 +235,42 @@ function InlineEditor({ item, draft }: { item: Entry; draft: Revision }) {
   )
 }
 
-type Actions = { item: Entry; quote?: () => void; branch?: () => void }
+function Download({ file }: { file: NonNullable<Entry['attachments']>[number] }) {
+  const chat = useImageChat()
+  const [error, fail] = useState('')
+  return (
+    <>
+      <button
+        disabled={!chat}
+        className="pt-saved-file"
+        title={'另存为 · ' + file.name}
+        onClick={() => {
+          if (!chat) return
+          fail('')
+          void queryLibrary({
+            op: 'export',
+            chat: historyKey(chat),
+            room: file.key,
+            name: file.name,
+          }).catch((e) => fail(String(e)))
+        }}
+      >
+        <Paperclip size={13} />
+        <span>{file.name}</span>
+      </button>
+      {error && <FieldError message={error} />}
+    </>
+  )
+}
 export function UserMessage({
   item,
-  quote,
-  branch,
   editBranch,
   first,
-}: { first: boolean; editBranch?: () => void } & Actions) {
+}: {
+  item: Entry
+  first: boolean
+  editBranch?: () => void
+}) {
   const edit = useContext(RevisionContext)
   const draft = edit?.draft
   if (draft && draft.item === item.id)
@@ -209,21 +279,21 @@ export function UserMessage({
         <InlineEditor item={item} draft={draft} />
       </div>
     )
-  const editable = first && item.editable && edit?.enabled && !draft
+  const editable = !item.origin && first && item.editable && edit?.enabled && !draft
   const time =
     item.sentAt && item.sentAt > 0 && item.sentAt < 8640000000000000 ? new Date(item.sentAt) : null
   const body = (
     <UserBubble
       data-message={item.id}
       actions={
-        item.text && (
+        (time || item.text || editable) && (
           <>
             {time && (
               <time dateTime={time.toISOString()} title={time.toLocaleString()}>
                 {clock.format(time)}
               </time>
             )}
-            <CopyButton value={item.text} label="复制消息" />
+            {item.text && <CopyButton value={item.text} label="复制消息" />}
             {editable && (
               <button title="编辑消息" aria-label="编辑消息" onClick={() => edit.begin(item)}>
                 <Pencil size={14} />
@@ -238,10 +308,23 @@ export function UserMessage({
           <Gallery pictures={item.images} />
         </div>
       )}
+      {item.refs?.some((r) => !('token' in r)) ? (
+        <div className="pt-ref-preview">
+          {item.refs
+            .filter((r) => !('token' in r))
+            .map((ref) => ref.label)
+            .join(' · ')}
+        </div>
+      ) : null}
+      {item.attachments
+        ?.filter((f) => !f.type.startsWith('image/'))
+        .map((f) => (
+          <Download key={f.key} file={f} />
+        ))}
       {item.text && <Question id={item.id} text={item.text} />}
     </UserBubble>
   )
-  if (!item.text || !(editable || branch || quote || editBranch)) return body
+  if (!(editable || editBranch)) return body
   return (
     <ContextMenu.Root modal={false}>
       <ContextMenu.Trigger
@@ -258,71 +341,29 @@ export function UserMessage({
           collisionPadding={8}
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
-          <ContextMenu.Item
-            onSelect={() => void navigator.clipboard.writeText(item.text).catch(() => {})}
-          >
-            <Copy size={14} />
-            复制
-          </ContextMenu.Item>
+          {item.text && (
+            <ContextMenu.Item
+              onSelect={() => void navigator.clipboard.writeText(item.text).catch(() => {})}
+            >
+              <Copy size={14} />
+              复制
+            </ContextMenu.Item>
+          )}
           {editable && (
             <ContextMenu.Item onSelect={() => edit.begin(item)}>
               <Pencil size={14} />
               编辑消息
             </ContextMenu.Item>
           )}
-          {quote && (
-            <ContextMenu.Item onSelect={quote}>
-              <Quote size={14} />
-              引用消息
-            </ContextMenu.Item>
-          )}
-          {(branch || editBranch) && <ContextMenu.Separator />}
-          {branch && (
-            <ContextMenu.Item onSelect={branch}>
-              <GitFork size={14} />
-              从本轮创建分支
-            </ContextMenu.Item>
-          )}
+          {editBranch && (editable || item.text) && <ContextMenu.Separator />}
           {editBranch && (
             <ContextMenu.Item onSelect={editBranch}>
-              <Pencil size={14} />
-              编辑并创建分支
+              <GitFork size={14} />
+              在新分支中编辑
             </ContextMenu.Item>
           )}
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>
-  )
-}
-export function ResponseMenu({ branch, quote }: Omit<Actions, 'item'>) {
-  if (!branch && !quote) return null
-  return (
-    <DropdownMenu.Root modal={false}>
-      <DropdownMenu.Trigger aria-label="更多回复操作" title="更多">
-        <MoreHorizontal size={15} />
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          className="menu"
-          align="start"
-          sideOffset={5}
-          collisionPadding={8}
-          onCloseAutoFocus={(e) => e.preventDefault()}
-        >
-          {quote && (
-            <DropdownMenu.Item onSelect={quote}>
-              <Quote size={14} />
-              引用回复
-            </DropdownMenu.Item>
-          )}
-          {branch && (
-            <DropdownMenu.Item onSelect={branch}>
-              <GitFork size={14} />
-              从本轮创建分支
-            </DropdownMenu.Item>
-          )}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
   )
 }

@@ -2,15 +2,15 @@
 
 把本机、其他个人设备和 SSH 服务器上的编程 Agent 放进同一个工作台。你可以在左边检查本机改动，右边让服务器跑测试，再开一条侧聊核对结果。每个面板独立保留草稿、进度和阅读位置。
 
-## 下载 0.39.2
+## 下载 0.41.1
 
 | 系统 | 下载 ZIP | 解压后打开 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.2/PaneTide-0.39.2-macOS-arm64.zip) | `PaneTide.app` |
-| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.2/PaneTide-0.39.2-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
-| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.39.2/PaneTide-0.39.2-Linux-x64.zip) | `PaneTide/PaneTide` |
+| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.1/PaneTide-0.41.1-macOS-arm64.zip) | `PaneTide.app` |
+| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.1/PaneTide-0.41.1-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
+| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.1/PaneTide-0.41.1-Linux-x64.zip) | `PaneTide/PaneTide` |
 
-[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.39.2) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
+[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.41.1) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
 
 将整个压缩包解压到有写入权限的本地目录。移动时保留完整文件夹，应用数据随系统账号保存。请从本仓库的 Release 下载，核对校验值并保留系统安全保护。
 
@@ -39,22 +39,40 @@
 
 [深色](docs/0.36/review/workspace-dark.png) · [晨雾](docs/0.36/review/workspace-mist.png) · [星云](docs/0.36/review/workspace-nebula.png) · [潮汐](docs/0.36/review/workspace-ocean.png)
 
+## 0.41.1 新功能
+
+- 在「设备管理 → 本机 → 数据与存储」查看聊天记录和临时日志的合计占用，或更改存储位置。删除记录后自动回收空闲空间，仍被其他聊天使用的附件会保留。
+- 用 `@` 选中另一条对话后，可以让 Agent 查阅记录、提问和等待回复。[跨对话协作](CONNECTION.md#在对话之间商量)
+
+- 切换 Agent 时优先接续原生对话上下文，并在目标支持时传递已保存的相关附件。[了解传递范围](CONNECTION.md#聊天记录与切换-agent)
+- 查阅对话和传输文件时，聊天页显示当前操作和完成状态。对话查阅支持关键词、按轮查看和长消息续读。
+- 从回复下方的分支按钮选择目标 Agent。要修改原问题并保留原对话，可以右键问题选择「在新分支中编辑」。选中文字可以引用片段。[界面与验收记录](docs/0.41/CHECKS.md)
+
+## 本次发布同时包含 0.40.0 的功能
+
+见[实际界面与验收记录](docs/0.40/CHECKS.md)。
+
+- 在对话列表打开「… → 切换 Agent」，选择「在原对话继续」或「转换为新对话」。切回用过的 Agent 时先核对原会话，只补上离开期间新增的问答。原会话丢失或发生冲突时，可自行选择转换为新对话。
+- 「创建聊天分支」可以选择目标 Agent。从某一轮回复创建分支，只带到该轮为止，标题沿用原名并加上（2）、（3）等编号。「复制对话」按 Markdown 复制主聊天问答。
+- 输入 `@` 引用设备或其他对话。「＋ → 引用文件」可以在多台设备上选择文件和文件夹，只引用位置。要发送文件内容，请拖入或粘贴附件。
+- 在另一台设备查看同一对话时，可以接管已空闲的 PaneTide 会话。原设备仍在执行任务时可先阅读记录，等任务结束再接管。
+
 ## 支持的 Agent
 
 | Agent | 接入方式 | 使用说明 |
 | --- | --- | --- |
 | Codex | 官方 App Server | 可以关联 Desktop 随附的可执行程序或独立 CLI。支持侧聊、子代理和个人设备原生历史同步。 |
 | Antigravity | ACP | 同一登录和运行环境下可以复用进程，保留独立对话。 |
-| Qoder | ACP | 每条对话独立运行，使用同一 SSH 连接。 |
+| Qoder CN | ACP | 国内版。每条对话独立运行，同一服务器可共用 SSH 连接。 |
 | DeepSeek Harness | ACP | 使用所选设备上的登录环境和会话标识。 |
 | OpenCode | ACP | 能确认会话和工作区映射时复用进程，其他情况独立运行。 |
-| Claude Code | 原生终端 | 直接使用 CLI 提供的交互。 |
+| Claude Code | ACP | 通过 [Claude ACP 适配器](https://github.com/agentclientprotocol/claude-agent-acp) 使用所选的 Claude Code CLI。 |
 
 模型、思考强度、工作模式、审批、图片、额度和历史能力取决于具体程序、版本及厂商账号。各 Agent 需要自己的授权。安装 PaneTide 不包含模型订阅。更换程序时可移除登记后重新添加，原程序及登录保留。
 
 连接服务器时，侧栏先显示服务器上仍有效的额度。超过 5 分钟后在后台刷新，已重置的周期自动隐藏。旧版共享服务首次连接可能需要等一次查询。将鼠标移到额度条上可查看账号、剩余比例和重置时间。
 
-搜索默认使用已打开的主对话与本机近期记录。选择具体服务器后，还会在该服务器上检索当前账户可直接读取的近期 Codex 消息，只返回匹配片段。点击结果右侧的消息数量可展开片段，点击片段定位原文。仅支持账号查询的 Qoder CN 版本无法显示套餐 Credits。
+搜索会查询已打开的主对话和本机保存的聊天记录。选择具体服务器后，还会在该服务器上检索当前账户可直接读取的近期 Codex 消息，只返回匹配片段。点击结果右侧的消息数量可展开片段，点击片段定位原文。Qoder CN 可按接口实际返回的个人套餐、附加额度、组织资源包分别显示 Credits。没有有效总量的套餐不计算百分比。
 
 ## 快捷操作
 
@@ -71,18 +89,18 @@
 
 - **插件按需安装。** 终端、浏览器和电脑控制在被操作的设备上授权。控制卡片按操作刷新，隐藏后暂停预览。截图、前台键鼠和具体应用的权限分开管理。
 - **远程工作。** 关闭窗口后任务可继续运行。隐藏聊天的界面通常保留 3 小时，可恢复的会话在后台连续空闲 72 小时后释放。工作中或等待审批的会话会继续保留。[查看保活规则](CONNECTION.md#连接和进程的生命周期)。网络增强、公共中继均可选。[了解传输方式](network/README.md)
-- **数据位置。** 本机应用资料在 `~/.panetide/desktop`。服务器的用户资料在当前 SSH 账号的 `~/.panetide/users/` 下。原生记录和工作文件保留在各自设备上。本机保留草稿和近期对话预览，包括工具摘要和图片尺寸，发送内容仍由所选 Agent 处理。
+- **数据位置。** 本机应用资料在 `~/.panetide/desktop`。服务器的用户资料在当前 SSH 账号的 `~/.panetide/users/` 下。原生记录和工作文件保留在各自设备上。0.40.0 按账号保存结构化聊天记录及已取得的附件。在「设备管理 → 本机 → 数据与存储 → 聊天记录」可查看占用和更改位置。[了解离线阅读与跨设备同步](CONNECTION.md#聊天记录与切换-agent)
 - **权限继承。** 同一 Agent 的新聊天会沿用最近新建聊天的配置，跨工作区也可能继承完全访问权限。发送前请核对执行设备、目录和权限。已有聊天保留自己的配置。
 
 ## 常见问题
 
 **切到另一台电脑后，怎样继续工作？**
 
-使用相同的 PaneTide 用户名，连接相同的服务器账户或已关联的个人设备。可见的历史取决于原生 Agent 的恢复能力。用户名用于归类，共用同一系统账户不提供严格的文件隔离。
+使用相同的 PaneTide 用户名，连接相同的服务器账户或已关联的个人设备。同步完成后可阅读已保存的历史。继续发送需要原工作区在线，并且目标 Agent 可用。用户名用于归类，共用同一系统账户不提供严格的文件隔离。
 
 **删除聊天会删除原生记录吗？**
 
-默认移除 PaneTide 记录。程序支持删除原生历史时，可以另行勾选。原生删除失败会保留记录并提示原因。项目文件由用户管理。
+默认移除 PaneTide 记录。程序支持删除原生历史时，可以另行勾选。切换过 Agent 的对话只会删除确认框点名的原生记录，其他 Agent 的原生历史保留。原生删除失败会保留记录并提示原因。项目文件由用户管理。
 
 **Windows 需要重新下载显示组件吗？**
 
@@ -94,6 +112,6 @@
 
 ## 开发资料
 
-[三平台构建](docs/0.38/DEVELOPMENT.md) · [本版验收](docs/0.39.2/CHECKS.md) · [网络组件及许可](network/README.md) · [界面组件许可](docs/shadcn-LICENSE.md) · [WebSocket 客户端许可](docs/ws-LICENSE.md) · [图标许可](public/agents/LICENSE.txt)
+[三平台构建](docs/0.38/DEVELOPMENT.md) · [0.39.2 验收](docs/0.39.2/CHECKS.md) · [0.40.0 验收](docs/0.40/CHECKS.md) · [网络组件及许可](network/README.md) · [界面组件许可](docs/shadcn-LICENSE.md) · [WebSocket 客户端许可](docs/ws-LICENSE.md) · [图标许可](public/agents/LICENSE.txt)
 
 PaneTide 是独立项目。文中产品名称、图标和商标归各自权利人所有。

@@ -26,14 +26,55 @@ pub struct Task<'a> {
     pub source: Option<uuid::Uuid>,
 }
 pub fn sensitive(label: &str) -> bool {
-    let s = label.to_lowercase();
-    [
-        "delete", "remove", "purchase", "send", "pay", "confirm", "submit", "publish", "erase",
-        "transfer", "install", "password", "删除", "移除", "发送", "付款", "支付", "确认", "提交",
-        "购买", "转账", "发布", "密码", "安装",
+    let mut s = String::new();
+    let mut lower = false;
+    for c in label.chars() {
+        if lower && c.is_ascii_uppercase() {
+            s.push(' ')
+        }
+        s.push(c.to_ascii_lowercase());
+        lower = c.is_ascii_lowercase();
+    }
+    // Check the operator-facing control label, not the document title.
+    // "payload" and "sender" are not the actions "pay" and "send".
+    s.split(|c: char| !c.is_ascii_alphabetic()).any(|word| {
+        matches!(
+            word,
+            "delete"
+                | "remove"
+                | "purchase"
+                | "send"
+                | "pay"
+                | "confirm"
+                | "submit"
+                | "publish"
+                | "erase"
+                | "transfer"
+                | "install"
+                | "password"
+                | "payment"
+                | "checkout"
+                | "uninstall"
+                | "buy"
+                | "authorize"
+                | "withdraw"
+                | "resend"
+                | "approve"
+        )
+    }) || [
+        "删除", "移除", "发送", "付款", "支付", "确认", "提交", "购买", "转账", "发布", "密码",
+        "安装", "授权", "提现", "清空", "注销",
     ]
     .iter()
     .any(|word| s.contains(word))
+}
+#[test]
+fn control_names_distinguish_actions_from_informational_words() {
+    assert!(!sensitive("tab Payload formats"));
+    assert!(sensitive("button Send now"));
+    assert!(sensitive("deleteAccount"));
+    assert!(sensitive("确认付款"));
+    assert!(sensitive("Uninstall"));
 }
 pub struct Plan {
     pub expected: Option<serde_json::Value>,

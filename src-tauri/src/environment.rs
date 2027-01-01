@@ -25,15 +25,8 @@ if [ "$python" = /usr/bin/python3 ] && [ "$(uname -s)" = Darwin ] && ! xcode-sel
 if [ -n "$python" ]; then
   pyver=$("$python" -I -B -c 'import sys,ssl,sqlite3;print(".".join(map(str,sys.version_info[:3])));sys.exit(sys.version_info < (3,9))' 2>/dev/null) && py=1
 fi
-if [ "$2" = claude ]; then muxpath=$(command -v tmux 2>/dev/null || true);fi
-if [ "$2" = claude ] && ! muxver=$(tmux -V 2>/dev/null); then
-  mux=0
-  for f in /usr/bin/apt-get /usr/bin/dnf /usr/bin/yum /sbin/apk /opt/homebrew/bin/brew /usr/local/bin/brew; do
-    if [ -x "$f" ]; then manager=$f;break;fi
-  done
-fi
 case "$2" in
-  codex|qoder|dsh)
+  codex|qoder|dsh|claude)
     if [ -n "$3" ] && [ -x "${3%/*}/.panetide-node" ]; then
         nodepath="${3%/*}/.panetide-node"
         node=$("$nodepath" --version 2>/dev/null)
@@ -123,12 +116,13 @@ fn parse(output: &str, kind: Option<Agent>, route: Uuid, root: &str) -> Result<R
     };
     let node = match kind {
         Some(Agent::Codex) => version.0 < 18,
+        Some(Agent::Claude) => version.0 < 22,
         Some(Agent::Qoder) => version < (20, 9, 0),
         Some(Agent::Dsh) => !(version.0 == 24 && version >= (24, 22, 3) || version >= (26, 13, 1)),
         _ => false,
     };
     let python = *python == "0";
-    let tmux = *tmux == "0" && kind == Some(Agent::Claude);
+    let tmux = *tmux == "0" && kind.is_some_and(|v| !v.structured());
     let mut missing = vec![];
     if python {
         missing.push("Python 3".into())
@@ -260,7 +254,7 @@ fn inspect(
         });
     }
     let name = match kind {
-        Some(Agent::Claude) if target.is_some() => "claude",
+        Some(Agent::Claude) => "claude",
         Some(Agent::Codex) => "codex",
         Some(Agent::Qoder) => "qoder",
         Some(Agent::Dsh) => "dsh",
@@ -556,11 +550,11 @@ mod tests {
             .is_empty());
         assert!(sample("1", "0", "v24.22.2", Some(Agent::Dsh)).node);
         let cli = sample("1", "0", "v16", Some(Agent::Claude));
-        assert_eq!(cli.missing, ["tmux"]);
-        assert_eq!(
-            cli.command.as_deref(),
-            Some("sudo -n /usr/bin/apt-get install --no-remove -y tmux")
-        );
+        assert_eq!(cli.missing, ["Node.js"]);
+        assert!(cli.command.is_none());
+        assert!(sample("1", "0", "v22.1.0", Some(Agent::Claude))
+            .missing
+            .is_empty());
         assert!(parse("PT_SETUP invalid", None, Uuid::nil(), "").is_err());
     }
     #[test]

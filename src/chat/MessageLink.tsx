@@ -41,6 +41,8 @@ export const LinkSource = createContext<{
   identified?: boolean
   personal?: boolean
   reachable?: boolean
+  openChat?: (id: string) => void
+  browse?: (path: string) => void
   reconnect?: () => void
 }>({ local: false, name: '文件', chat: '' })
 type Part = { size: number; data: string; stamp: string }
@@ -149,14 +151,12 @@ export function Link({ href, children }: { href?: string; children: ReactNode })
   const location =
     file && target.line ? ':' + target.line + (target.column ? ':' + target.column : '') : ''
   const hint = value + location
-  const primary: Operation = !file
+  const primary: Operation | undefined = !file
     ? 'open'
-    : !canRead
-      ? 'copy'
+    : !canRead || !online || (!local && kind === 'directory')
+      ? undefined
       : !local
-        ? kind === 'directory'
-          ? 'copy'
-          : 'preview'
+        ? 'preview'
         : kind === 'image'
           ? 'preview'
           : 'open'
@@ -318,7 +318,11 @@ export function Link({ href, children }: { href?: string; children: ReactNode })
               onMouseDown={(e) => {
                 if (e.button === 2) e.preventDefault()
               }}
-              onClick={() => void run(primary)}
+              onClick={(event) => {
+                if (primary) void run(primary)
+                else if (canRead && online && kind === 'directory' && source.browse) source.browse(value)
+                else indicate(event.currentTarget)
+              }}
               aria-description={local ? hint : source.name + ' · ' + hint}
             >
               {feedback === '已复制' ? <Check size={14} /> : <Glyph value={value} />}
@@ -382,6 +386,9 @@ export function Link({ href, children }: { href?: string; children: ReactNode })
                 </Menu.Sub>
                 <Menu.Separator />
               </>
+            )}
+            {!local && canRead && online && kind === 'directory' && source.browse && (
+              <Menu.Item onSelect={() => source.browse?.(value)}>查看文件夹</Menu.Item>
             )}
             {canRead && kind !== 'directory' && (
               <>

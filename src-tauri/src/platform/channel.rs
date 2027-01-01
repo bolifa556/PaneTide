@@ -205,7 +205,7 @@ fn managed() -> io::Result<Option<i32>> {
     let name = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let script = match name {
         "codex" => "@openai/codex/bin/codex.js",
-        "qoder" => "@qoder-ai/qodercli/bundle/qoder-npm-dispatcher.cjs",
+        "qoder" => "@qodercn-ai/qoderclicn/bundle/qoderclicn.js",
         "dsh" => "@deepseek-ai/dsh/lib/bin.js",
         _ => return Ok(None),
     };

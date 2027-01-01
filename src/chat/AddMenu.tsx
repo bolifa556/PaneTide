@@ -4,7 +4,10 @@ import {
   Check,
   ChevronRight,
   Folder,
-  Paperclip,
+  FileText,
+  MessageSquare,
+  Server,
+  Monitor,
   PenLine,
   Plus,
   Puzzle,
@@ -18,7 +21,7 @@ import { FolderPicker } from '../FolderPicker'
 import { directorySession } from '../directorySession'
 import type { ContextRef, Skill } from './controls'
 import type { Rooms } from './room'
-import { groupSkills, refKey, skillRef, type FolderSource, type Goal } from './context'
+import { groupSkills, refKey, skillRef, refTarget, type FolderSource, type Goal } from './context'
 import './addMenu.css'
 
 const Sketch = lazy(() => import('./Sketch'))
@@ -40,7 +43,7 @@ export function DraftGoal({ rooms, disabled }: { rooms: Rooms; disabled: boolean
     </div>
   )
 }
-type Panel = 'menu' | 'files' | 'goal' | { plugin: string }
+type Panel = 'menu' | 'goal' | { plugin: string }
 type Props = {
   anchor: RefObject<HTMLDivElement | null>
   model: Model
@@ -48,48 +51,82 @@ type Props = {
   skills?: Skill[]
   goal?: Goal
   workspace?: FolderSource
-  files?: () => void
   draw?: (f: File) => void
-  picturesOnly?: boolean
   refs: ContextRef[]
-  select: (r: ContextRef) => void
+  select: (...items: ContextRef[]) => void
   query?: () => void
   panel?: Panel
   show: (view?: Panel) => void
   refocus: () => void
 }
-function Folders({
-  workspace: w,
+export function Folders({
+  workspace,
   model,
   select,
   close,
 }: Pick<Props, 'model' | 'select'> & { workspace: FolderSource; close: () => void }) {
+  const [w, setSource] = useState(workspace)
   const c = model.servers.get(w.slot)?.c ?? model.servers.machine
   const session = useMemo(
     () => directorySession(c.device.route, w.slot, w.device),
     [w.slot, w.device, c.device.route],
   )
   useEffect(() => () => session.close(), [session])
+  const target = refTarget(model, w)
+  async function choose(items: { path: string; file: boolean }[]) {
+    if (!target) throw Error('此设备已断开连接')
+    select(
+      ...items.map(({ path: name, file }): ContextRef => ({
+        kind: file ? 'file' : 'folder',
+        name,
+        label: name.split(/[\\/]/).at(-1) || name,
+        target,
+        workspace: w.workspace,
+      })),
+    )
+    close()
+  }
   return (
     <FolderPicker
+      key={w.device ? '@' + w.device : w.slot}
       m={{ ...model, c }}
       initial={w.initial}
       boundary={w.root}
       device={w.device}
       purpose="reference"
-      session={session}
-      choose={async (name) => {
-        select({
-          kind: 'folder',
-          name,
-          label: name.split(/[\\/]/).at(-1) || name,
-          workspace: w.workspace,
-        })
-        close()
+      source={{
+        slot: w.slot,
+        select: (key) => {
+          if (key === (workspace.device ? '@' + workspace.device : workspace.slot))
+            return setSource(workspace)
+          if (key.startsWith('@'))
+            setSource({ slot: '', device: key.slice(1), initial: '~', workspace: false })
+          else {
+            const server = model.servers.get(key)
+            if (server) setSource({ slot: key, initial: server.c.hostHome || '~', workspace: false })
+          }
+        },
       }}
+      session={session}
+      choose={(name) => choose([{ path: name, file: false }])}
+      chooseMany={choose}
       close={close}
     />
   )
+}
+export function ReferenceIcon({ r }: { r: ContextRef }) {
+  switch (r.kind) {
+    case 'file':
+      return <FileText />
+    case 'folder':
+      return <Folder />
+    case 'chat':
+      return <MessageSquare />
+    case 'device':
+      return r.target.type === 'server' ? <Server /> : <Monitor />
+    default:
+      return <Sparkles />
+  }
 }
 export function ReferenceChips({
   refs,
@@ -105,11 +142,11 @@ export function ReferenceChips({
         <button
           key={refKey(r)}
           type="button"
-          title={r.name}
+          title={('target' in r && r.target ? r.target.label + ' · ' : '') + r.name}
           aria-label={'移除 ' + r.label}
           onClick={() => change(refs.filter((item) => item !== r))}
         >
-          {r.kind === 'folder' ? <Folder /> : <Sparkles />}
+          <ReferenceIcon r={r} />
           <span>{r.label}</span>
           <X />
         </button>
@@ -180,9 +217,7 @@ export function AddMenu({
   skills,
   goal,
   workspace,
-  files,
   draw,
-  picturesOnly,
   refs,
   select,
   query,
@@ -198,8 +233,7 @@ export function AddMenu({
     pick(undefined)
     requestAnimationFrame(refocus)
   }
-  const canOpen = files || draw || goal || skills?.length || query
-  const fileOnly = !!files && !workspace && !goal && !draw && !skills?.length && !query
+  const canOpen = workspace || draw || goal || skills?.length || query
   const plugin = typeof panel === 'object' ? plugins.get(panel.plugin) : undefined
   useLayoutEffect(() => {
     if (!panel || !el) return
@@ -253,13 +287,6 @@ export function AddMenu({
       </button>
     )
   }
-  const fileLabel = picturesOnly ? '图片' : draw ? '文件和图片' : '文件'
-  if (fileOnly)
-    return (
-      <button type="button" className="icon" aria-label="添加附件" disabled={disabled} onClick={files}>
-        <Plus size={19} />
-      </button>
-    )
   return (
     <>
       <Popover.Root
@@ -299,12 +326,6 @@ export function AddMenu({
             }}
             onKeyDown={(e) => {
               if (e.target instanceof HTMLTextAreaElement) return
-              if (files && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'u') {
-                e.preventDefault()
-                close()
-                files()
-                return
-              }
               if (
                 e.key === 'ArrowRight' &&
                 e.target instanceof HTMLButtonElement &&
@@ -329,56 +350,25 @@ export function AddMenu({
           >
             {panel === 'goal' && goal ? (
               <Objective goal={goal} close={close} />
-            ) : plugin || panel === 'files' ? (
+            ) : plugin ? (
               <>
                 <button className="pt-add-back" onClick={() => show('menu')}>
                   <ArrowLeft />
-                  <span>{plugin?.[0]?.plugin || '文件和文件夹'}</span>
+                  <span>{plugin[0]?.plugin}</span>
                 </button>
-                {plugin ? (
-                  plugin.map((s) => item(s))
-                ) : (
-                  <>
-                    <button
-                      onClick={() => {
-                        close()
-                        files?.()
-                      }}
-                    >
-                      <Paperclip />
-                      <span>{fileLabel}</span>
-                      <kbd>{model.keys.mac ? '⌘U' : 'Ctrl+U'}</kbd>
-                    </button>
-                    <button
-                      onClick={() => {
-                        close()
-                        pick('folder')
-                      }}
-                    >
-                      <Folder />
-                      <span>引用文件夹</span>
-                      <small>仅添加路径</small>
-                    </button>
-                  </>
-                )}
+                {plugin.map((s) => item(s))}
               </>
             ) : (
               <>
-                {(files || goal || draw) && <div className="pt-add-label">添加</div>}
-                {files && (
+                {workspace && (
                   <button
-                    aria-haspopup={workspace ? 'menu' : undefined}
                     onClick={() => {
-                      if (workspace) show('files')
-                      else {
-                        close()
-                        files()
-                      }
+                      close()
+                      pick('folder')
                     }}
                   >
-                    <Paperclip />
-                    <span>{workspace ? '文件和文件夹' : fileLabel}</span>
-                    <kbd>{model.keys.mac ? '⌘U' : 'Ctrl+U'}</kbd>
+                    <Folder />
+                    <span>引用文件</span>
                   </button>
                 )}
                 {goal && (

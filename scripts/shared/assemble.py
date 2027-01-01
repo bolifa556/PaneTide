@@ -106,6 +106,12 @@ def bundle(stage, env, programs):
             + b"\n"
             + (tools / "server_scope.py").read_bytes()
         )
+    if "claude" in programs:
+        subprocess.run(
+            ["node", repo / "scripts/pack-claude.mjs", worker / "claude.mjs"],
+            check=True,
+            timeout=35,
+        )
     shutil.copyfile(tools / "panetide_cli.py", worker / "pt")
     (worker / "quota.py").write_bytes(
         (tools / "quota_cache.py").read_bytes()

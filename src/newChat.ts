@@ -44,7 +44,10 @@ export const isPage = (id: string) => /^new-[a-f0-9-]{36}$/.test(id)
 export function choiceFor(chat: Chat, c?: Connection) {
   return c?.station
     ? deviceChoice(c.station.device, c.station.program)
-    : serverChoice(slotOf(chat.id), chat.instance ?? c?.instance ?? chat.agent ?? 'codex')
+    : serverChoice(
+        slotOf(chat.runtimeId ?? chat.id),
+        chat.instance ?? c?.instance ?? chat.agent ?? 'codex',
+      )
 }
 export function availablePrograms(
   machines: Machine[],
@@ -212,21 +215,35 @@ export function useKnown(p: CacheScope) {
 }
 const match = (r: ProgramKey, p: ProgramKey) =>
   r.choice === p.choice && r.account === p.account && r.version === p.version
+// No active-room privileges, selected policy or provider metadata in another workspace.
+function programFeatures(caps: Capabilities): Capabilities {
+  const result: Capabilities = {}
+  for (const key of [
+    'images',
+    'files',
+    'goal',
+    'nativeDelete',
+    'cliDelete',
+    'nativeLoad',
+    'nativeResume',
+    'nativeFork',
+    'nativeTitle',
+    'nativeStatus',
+    'nativeQueue',
+    'nativeQuota',
+    'childUpdates',
+    'embeddedContext',
+    'audio',
+  ] as const)
+    if (typeof caps[key] === 'boolean') result[key] = caps[key]
+  return result
+}
 export function known(p: CacheScope): Known {
   const rows = read().filter((r) => match(r, p))
   const scoped = rows.find((r) => r.scope === p.scope)
   if (scoped) return scoped.value
   const caps = rows.at(-1)?.value.caps
-  return caps
-    ? {
-        caps: {
-          files: caps.files,
-          images: caps.images,
-          goal: caps.goal,
-          nativeDelete: caps.nativeDelete,
-        },
-      }
-    : {}
+  return caps ? { caps: programFeatures(caps) } : {}
 }
 export function rememberProgram(p: CacheScope, next: Known) {
   if (!p.choice) return
@@ -234,7 +251,13 @@ export function rememberProgram(p: CacheScope, next: Known) {
   const prior = rows.find((r) => match(r, p) && r.scope === p.scope)?.value
   const s = next.settings
   const value: Known = {
-    caps: next.caps ? { ...next.caps, goal: next.caps.goal ?? prior?.caps?.goal } : prior?.caps,
+    caps: next.caps
+      ? {
+          ...next.caps,
+          goal: next.caps.goal ?? prior?.caps?.goal,
+          cliDelete: next.caps.cliDelete ?? prior?.caps?.cliDelete,
+        }
+      : prior?.caps,
     settings: s
       ? { model: '', effort: 'default', speed: 'standard', profiles: s.profiles, modes: s.modes }
       : prior?.settings,
@@ -405,7 +428,7 @@ export async function discoverMenu(account: string, program: ProgramOption, retr
       return
     }
     const data = await fetchMenu<Known>(program)
-    if (inFlight.get(p.choice) !== job || menuReady(p, program.kind)) return
+    if (inFlight.get(p.choice) !== job || (!retry && menuReady(p, program.kind))) return
     if (!data?.caps || typeof data.caps.images !== 'boolean') throw Error()
     const validFields = (fields: Controls['fields']) =>
       Array.isArray(fields) &&
@@ -427,11 +450,7 @@ export async function discoverMenu(account: string, program: ProgramOption, retr
       if (program.kind === 'qoder') data.controls.perModel ??= []
     }
     rememberProgram(p, {
-      caps: {
-        images: data.caps.images,
-        files: data.caps.files === true,
-        nativeDelete: data.caps.nativeDelete === true,
-      },
+      caps: programFeatures(data.caps),
       controls: data.controls,
     })
     if (!menuReady(p)) failures.set(p.choice, identity)

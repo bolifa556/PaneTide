@@ -21,7 +21,7 @@ async function revise(call, threadId, message, idle) {
     !itemId ||
     !beforeTurnId ||
     !expectedHead ||
-    !text?.trim() ||
+    typeof text !== 'string' ||
     (expectedHead !== beforeTurnId && !message.confirmed)
   )
     throw Error('changed')
@@ -56,6 +56,7 @@ async function revise(call, threadId, message, idle) {
       }
       continue
     }
+    if (part.type === 'skill') continue // resolved from live registry by caller
     if (!['image', 'localImage'].includes(part.type)) throw Error('unsupported')
     if (message.dropImages) continue
     if (part.type === 'localImage' && (await checkFile(part.path, true))) {
@@ -82,13 +83,14 @@ async function revise(call, threadId, message, idle) {
       throw Error('attachment')
     }
   }
-  const lines = [text]
+  const lines = text.trim() ? [text] : []
   for (const f of message.files || []) {
     if (!(await checkFile(f.path, f.image))) throw Error('attachment')
     if (f.image) input.push({ type: 'localImage', path: f.path })
     else lines.push(f.path)
   }
-  input.push({ type: 'text', text: lines.join('\n'), text_elements: [] })
+  if (!lines.length && !input.length) throw Error('changed')
+  if (lines.length) input.push({ type: 'text', text: lines.join('\n'), text_elements: [] })
   // Check the writer's current head *after* attachment reads. No history
   // mutation on concurrent advance, active work or an unconfirmed boundary.
   const { data } = await call('thread/turns/list', {

@@ -45,7 +45,7 @@ def invalidate(paths, base, kind):
     root = {
         "codex": os.environ.get("CODEX_HOME", str(Path.home() / ".codex")),
         "antigravity": str(Path.home() / ".gemini" / "antigravity-cli"),
-        "qoder": str(Path.home() / ".qoder"),
+        "qoder": os.getenv("QODERCN_CONFIG_DIR") or str(Path.home() / ".qoder-cn"),
         "claude": os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")),
     }[kind]
     for path in paths:

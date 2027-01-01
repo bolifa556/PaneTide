@@ -4,6 +4,7 @@ fn main() {
         "src/agent-registry.json",
         "src/agent-releases.json",
         "src/conversation.cjs",
+        "src/codex-history.cjs",
         "src/revise.cjs",
         "src/workspace-shell.cjs",
         "src/codex-settings.cjs",
@@ -13,6 +14,8 @@ fn main() {
         "src/images.cjs",
         "src/station.cjs",
         "../scripts/pack-session.mjs",
+        "../scripts/pack-claude.mjs",
+        "../package.json",
         "../package-lock.json",
     ] {
         println!("cargo:rerun-if-changed={path}");
@@ -43,6 +46,7 @@ fn main() {
         .arg(out.join("session.cjs.gz"))
         .arg(out.join("agents.rs"))
         .arg(out.join("codex-menu.cjs"))
+        .arg(out.join("claude.mjs.gz"))
         .status()
         .expect("Node.js is required for the PaneTide build");
     assert!(

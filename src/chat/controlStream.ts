@@ -1,3 +1,4 @@
+import { toolKind } from './toolActivity'
 import { listen } from '@tauri-apps/api/event'
 import { raw } from '../routes'
 import { actions, type Operation } from '../bridge'
@@ -5,6 +6,7 @@ import type { Room, Rooms, Packet } from './room'
 import type { Entry } from './turnLog'
 
 export type Activity = Operation & {
+  outcome?: string
   app: string
   device: string
   target: string
@@ -58,6 +60,7 @@ let events: Promise<() => void>[] = []
 function observe() {
   if (events.length) return
   events = [
+    listen<Activity>('panetide-tool', ({ payload }) => receive(payload)),
     listen<Activity>('panetide-control', ({ payload }) => receive(payload)),
     listen<Operation>('panetide-running', ({ payload }) => {
       if (payload.tool !== 'terminal_connect') return
@@ -139,14 +142,79 @@ export function watchControls(
   station: boolean,
   rooms: Rooms,
 ) {
+  const lookups = new Map<string, { room: Room; entry: Entry }>()
   const inflight = new Map<string, { room: Room; group: ActivityGroup }>()
   clients.set(channel, {
     chat: raw(id),
     route,
     station,
     receive: (e) => {
-      if (!/^(browser|desktop|terminal)_[a-z_]+$/.test(e.tool)) return
       const active = Array.from(rooms.all.values()).filter((r) => r.busy)
+      if (['chat', 'chat_send', 'chat_wait'].includes(e.tool)) {
+        if (e.state === 'running') {
+          // Most adapters already expose the invocation as a tool item.
+          // Add a replacement only for providers with no shell event at all.
+          if (active.length !== 1) return
+          const room = active[0]
+          const pending =
+            room.transcript.blocks
+              .at(-1)
+              ?.items.filter(
+                (t) =>
+                  t.status === 'inProgress' &&
+                  ['commandExecution', 'mcpToolCall', 'dynamicToolCall'].includes(t.kind),
+              ) || []
+          const existing = pending.filter((t) => toolKind(t) === e.tool)
+          if (existing.length) {
+            if (existing.length === 1) lookups.set(e.id, { room, entry: existing[0] })
+            return
+          }
+          if (
+            pending.length === 1 &&
+            !toolKind(pending[0]) &&
+            /^(?:shell|bash|执行命令|运行命令)$/i.test(pending[0].text)
+          ) {
+            const entry = { ...pending[0], action: e.tool }
+            lookups.set(e.id, { room, entry })
+            room.transcript.apply(entry)
+          } else {
+            const entry = {
+              id: 'lookup:' + e.id,
+              turnId: room.turn,
+              kind: 'dynamicToolCall',
+              action: e.tool,
+              text:
+                e.tool === 'chat_wait'
+                  ? '等待对话回复'
+                  : e.tool === 'chat_send'
+                    ? '发送消息'
+                    : '查阅对话',
+              status: 'inProgress',
+            }
+            lookups.set(e.id, { room, entry })
+            room.transcript.apply(entry)
+          }
+        } else {
+          const call = lookups.get(e.id)
+          lookups.delete(e.id)
+          if (!call || !rooms.all.has(call.room.key) || call.room.turn !== call.entry.turnId) return
+          const current = call.room.transcript.blocks
+            .at(-1)
+            ?.items.find((row) => row.id === call.entry.id)
+          if (!current) return
+          const synthetic = call.entry.id === 'lookup:' + e.id
+          if (!synthetic && !e.outcome) return
+          call.room.transcript.apply({
+            ...current,
+            action: e.tool,
+            chatOutcome: e.outcome,
+            status: synthetic ? (e.state === 'finished' ? 'completed' : 'failed') : current.status,
+          })
+        }
+        rooms.redraw()
+        return
+      }
+      if (!/^(browser|desktop|terminal)_[a-z_]+$/.test(e.tool)) return
       const prior = inflight.get(e.id)
       if (e.state !== 'running') inflight.delete(e.id)
       if (prior && prior.room.control !== prior.group) {
@@ -167,6 +235,8 @@ export function watchControls(
       const r = related.length === 1 ? related[0] : active.length === 1 ? active[0] : undefined
       if (!r || !r.busy || !rooms.all.has(r.key)) return
       const tool = commandFor(r, e)
+      // A file copy may spawn two terminal workers. Neither is a user terminal.
+      if (tool && activityKind(e) === 'terminal' && toolKind(tool) === 'transfer') return
       let group = r.control
       if (
         group &&

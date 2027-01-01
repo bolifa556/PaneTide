@@ -1,6 +1,21 @@
+import { Continuation, transferOf, runtimeId } from './chat/continuation'
+import { Exchanges, selectedChats } from './chat/consultation'
+import { referenceLines } from './chat/context'
+import {
+  syncHistory,
+  publishHistory,
+  HistoryWriter,
+  historyPage,
+  historyKey,
+  saveHistory,
+  queryLibrary,
+  storeFile,
+  storedBlocks,
+} from './chat/library'
+import { TurnLog } from './chat/turnLog'
 import { mustKeep } from './chat/retention'
 import { advanceControl, settleControl, watchControls } from './chat/controlStream'
-import { copyTranscript } from './chat/transcript'
+import { pages } from './chat/transcript'
 import { receiveQuota } from './agentInfo'
 import { useNativeOccupation, noteTraffic, watchTransport } from './connectionHealth'
 import { CatalogContext, type Catalog, allowsImages, useCatalog } from './catalog'
@@ -13,17 +28,19 @@ import { agentTitle, programLocation, protocol } from './agents'
 import {
   type ComposePage,
   choiceFor,
+  known,
+  lastSelection,
   rememberProgram,
   programScope,
   rememberSelection,
   selectedOptions,
 } from './newChat'
-import { initialCodex, initialFields } from './chat/defaults'
+import { draftControls, initialCodex, initialFields } from './chat/defaults'
 import { ChatView } from './chat/viewState'
 import { Shell } from './chat/Shell'
 import { Companions, terminalTab, type Side } from './chat/Companions'
 import { useMemo, useContext, useEffect, useReducer, useLayoutEffect, useRef, useState } from 'react'
-import { Channel } from '@tauri-apps/api/core'
+import { Channel, invoke as invokeDesktop } from '@tauri-apps/api/core'
 import { ArrowLeft, UsersRound, X } from 'lucide-react'
 import { Editor } from './chat/Editor'
 import { options, idOf } from './chat/controls'
@@ -32,7 +49,7 @@ import { ConversationImages, imageStream } from './chat/Images'
 import { pointer } from './drag'
 import { annotatedFile, annotationNotes } from './chat/annotations'
 import { uploadFile } from './upload'
-import type { Letter } from './chat/delivery'
+import { deliveredText, type Letter } from './chat/delivery'
 import { type SavedDraft, loadPreview, savePreview } from './drafts'
 import { recentIdentity, readPreview, previewText } from './chat/recent'
 import { onServer, raw, slotOf } from './routes'
@@ -63,7 +80,10 @@ export default function Conversation({
   connected: boolean
 }) {
   const { id } = chat
-  const slot = slotOf(id)
+  const execution = runtimeId(chat)
+  const slot = slotOf(execution)
+  const transfer = transferOf(chat)
+  const continuation = useRef<Continuation | undefined>(undefined)
   const agent = agentTitle(chat.agent)
   const binding = model.servers.get(slot)?.c.station
   const station = !!binding
@@ -89,6 +109,14 @@ export default function Conversation({
       workspace: chat.workspace,
       identified,
       reachable,
+      openChat: (source: string) => {
+        const m = live.current
+        const target =
+          m.profile.chats.find((h) => raw(h.id) === source && !h.archived) ??
+          m.profile.chats.find((h) => h.runtimeId && raw(h.runtimeId) === source && !h.archived)
+        if (target) m.select(target.id)
+        else m.setToast('来源对话当前不可用')
+      },
       reconnect: () =>
         model.showDevice(
           chat.workspace ||
@@ -112,15 +140,16 @@ export default function Conversation({
   const live = useRef(model)
   live.current = model
   const rendering = useRef(false)
-  const focusSide = useRef(false)
-  const copySide = useRef('')
   const reading = useRef({ main: false, side: '' })
   const foreground = visible && !model.home && !model.view && !model.windowHidden
   rendering.current = foreground
   const view = useRef<HTMLDivElement>(null)
   const channel = useRef('')
   const imageDevice = binding?.device || 'server:' + slot
-  const images = useMemo(() => imageStream(imageDevice), [imageDevice])
+  const images = useMemo(
+    () => imageStream(imageDevice, page ? undefined : id),
+    [imageDevice, !!page, id],
+  )
   const [parked, park] = useState(false)
   useLayoutEffect(() => {
     images.visible(foreground)
@@ -133,7 +162,18 @@ export default function Conversation({
   useLayoutEffect(() => (page ? undefined : memory.mount()), [memory, !!page])
   const [restoringTabs, restoreTabs] = useState<'start' | 'loading' | 'known' | 'done'>('start')
   const [goal, setGoal] = useState<Packet>()
-  const [summary, inspect] = useState<Packet>()
+  const [summary, setSummary] = useState<Packet>()
+  const selectedWorker = useRef('')
+  // A refresh (or an earlier page) can finish after a close or another click.
+  // Keep only the selected request; partial pages never own the visible panel.
+  const inspection = useRef<{ id: string; worker: string; parent: string; log?: TurnLog } | undefined>(
+    undefined,
+  )
+  function inspect(row?: Packet) {
+    inspection.current = undefined
+    selectedWorker.current = row?.id || ''
+    setSummary(row)
+  }
   const [shell, showShell] = useState(false)
   const receive = useRef<((data: Uint8Array) => void) | null>(null)
   const [expanded, zoom] = useState(false)
@@ -146,21 +186,82 @@ export default function Conversation({
   const [cycle, retry] = useState(0)
   const lastAutoRetry = useRef(0)
   const [, redraw] = useReducer((n: number) => n + 1, 0)
-  const [rooms] = useState(() => new Rooms(draft, redraw))
+  const [rooms] = useState(() => {
+    const value = new Rooms(draft, redraw)
+    value.main.acp = protocol(chat.agent) === 'acp'
+    if (transfer) {
+      value.main.continuing = true
+      const key = choiceFor(chat, model.servers.get(slot)?.c)
+      const project = model.profile.projects.find((p) => p.id === chat.projectId)
+      const scope = programScope(
+        key,
+        model.profile.account,
+        project,
+        model.programs().find((a) => a.key === key),
+      )
+      const cached = known(scope)
+      const prior = model.shared.settings(key) ?? lastSelection(scope)
+      const codex = chat.agent === 'codex'
+      value.main.phase = 'closed'
+      value.main.caps = { ...cached.caps, ...(codex ? { files: true, images: true } : {}) }
+      value.main.skills = cached.skills
+      value.main.commands = cached.commands
+      value.main.standby = {
+        caps: value.main.caps,
+        settings: codex ? initialCodex(prior.settings, cached.settings, menu?.models) : undefined,
+        controls: codex ? undefined : draftControls(cached.controls, prior.fields).controls,
+        menu: catalog ?? undefined,
+      }
+    }
+    return value
+  })
   const main = rooms.main
+  const exchanges = useMemo(() => new Exchanges(main), [main])
   const identity = recentIdentity(chat, draft.key)
+  const writer = useMemo(
+    () => new HistoryWriter(id, agent, (notice) => live.current.setToast(notice)),
+    [id, agent],
+  )
+  useEffect(() => writer.mount(), [writer])
   const lastPreview = useRef('')
   useEffect(() => {
     if (page || main.transcript.size || main.launch || !draft.key.startsWith('draft.')) return
     let alive = true
-    void loadPreview(draft.key)
-      .then((raw) => {
+    if (transfer && connected)
+      void syncHistory(id)
+        .then(async (changed) => {
+          if (!alive || !changed || main.loaded || main.launch) return
+          const next = await historyPage(id)
+          if (alive && !main.loaded && !main.launch) {
+            main.showDisk(new TurnLog(next.turns.flatMap((b) => b.items)), next.before ?? undefined)
+            redraw()
+          }
+        })
+        .catch((e) => {
+          if (alive) live.current.setToast(String(e))
+        })
+    void historyPage(id)
+      .catch(() => undefined)
+      .then(async (page) => {
         if (!alive) return
-        const log = readPreview(raw, identity)
-        if (log && main.showRecent(log)) {
-          lastPreview.current = raw
-          redraw()
+        if (page?.turns?.length) {
+          if (main.showRecent(new TurnLog(page.turns.flatMap((b) => b.items)))) {
+            main.diskBefore = page.before ?? undefined
+            main.keepHistory = main.acp
+            if (typeof page.meta?.goal === 'string' && !main.loaded)
+              setGoal({ objective: page.meta.goal } as Packet)
+            redraw()
+          }
+          return
         }
+        return loadPreview(draft.key).then((raw) => {
+          if (!alive) return
+          const log = readPreview(raw, identity)
+          if (log && main.showRecent(log)) {
+            lastPreview.current = raw
+            redraw()
+          }
+        })
       })
       .catch(() => {})
     return () => {
@@ -184,6 +285,16 @@ export default function Conversation({
     first.current = live.current.firstPosts.current.get(id)
     created.current = first.current?.started
   }, [id])
+  useLayoutEffect(() => {
+    if (!transfer || !main.launch || first.current) return
+    first.current = {
+      ...selectedOptions(main.launch.settings, main.launch.controls),
+      settings: main.launch.settings,
+      pane: id,
+      started: Date.now(),
+    }
+    applied.current.clear()
+  }, [main.launch])
   const saveSelection = () => {
     if (main.locked || !main.loaded || main.controls?.saving || main.settings?.applying) return
     const m = live.current
@@ -220,8 +331,83 @@ export default function Conversation({
     !model.windowHidden &&
     model.active === id &&
     foreground
-  const external = useNativeOccupation(id, observe)
+  const external = useNativeOccupation(execution, observe)
+  // A peer without a process of its own checks the current writer through
+  // the paired host. A read-only native Desktop session has a channel and
+  // cannot be claimed. A stale click must never close a newer writer.
+  const stationClaim = useRef<(() => void) | undefined>(undefined)
+  const personalLock =
+    main.locked && !channel.current && !!binding && !binding.program.startsWith('ssh:')
+  useEffect(() => {
+    if (!personalLock || !binding || !foreground || !connected) return
+    let active = true,
+      timer = 0,
+      generation: string | undefined
+    const check = async (claim = false) => {
+      clearTimeout(timer)
+      if (!active || channel.current || !main.locked || (!claim && main.lease === 'claiming')) return
+      if (claim && !generation) {
+        main.lease = 'unsupported'
+        redraw()
+        return
+      }
+      try {
+        const result = await invokeDesktop<{
+          state: 'busy' | 'idle' | 'released' | 'closed' | 'unsupported'
+          generation?: string
+        }>('station_index', {
+          device: binding.device,
+          input: {
+            op: 'lease',
+            program: binding.program,
+            id: raw(execution),
+            generation: claim ? generation : undefined,
+          },
+        })
+        if (!active || channel.current || !main.locked || (!claim && main.lease === 'claiming')) return
+        generation = result.generation
+        if (claim && (result.state === 'released' || result.state === 'closed')) {
+          reconnect()
+          return
+        }
+        if (main.lease !== result.state) {
+          main.lease = result.state === 'released' ? 'closed' : result.state
+          redraw()
+          if (main.lease === 'idle' || main.lease === 'busy')
+            void syncHistory(id)
+              .then(async (changed) => {
+                if (!active || (!changed && main.transcript.size)) return
+                const page = await historyPage(id)
+                if (active && main.locked && !channel.current && page.turns.length) {
+                  main.showDisk(
+                    new TurnLog(page.turns.flatMap((b) => b.items)),
+                    page.before ?? undefined,
+                  )
+                  redraw()
+                }
+              })
+              .catch(() => {})
+        }
+      } catch (e) {
+        if (!active || channel.current || !main.locked) return
+        main.lease = 'unsupported'
+        if (claim) live.current.setToast(String(e))
+        redraw()
+      }
+      if (active && main.lease !== 'closed')
+        timer = window.setTimeout(() => void check(), main.lease === 'busy' ? 3000 : 8000)
+    }
+    stationClaim.current = () => void check(true)
+    if (main.lease === 'claiming') main.lease = undefined
+    void check()
+    return () => {
+      active = false
+      clearTimeout(timer)
+      stationClaim.current = undefined
+    }
+  }, [personalLock, binding?.device, binding?.program, foreground, connected, execution, main])
   const blocked =
+    !!chat.missingRuntime ||
     main.transport > 0 ||
     !!main.modelWait ||
     main.locked ||
@@ -261,26 +447,54 @@ export default function Conversation({
       worker.pastes = []
       worker.edits.clear()
       rooms.persist()
-      inspect((old) =>
-        old?.id === key
-          ? {
-              ...old,
-              entries: [...(old.entries || []), { kind: 'userMessage', id: String(request), text }],
-            }
-          : old,
+      if (
+        !worker.transcript.blocks.at(-1)?.items.some((e) => e.kind === 'userMessage' && e.text === text)
       )
+        worker.transcript.apply({ kind: 'userMessage', id: String(request), text })
     }
     worker.progress = ''
     redraw()
   }
   function write(cmd: Command, r = main) {
     const conn = channel.current
+    if (cmd.op === 'inspect' && typeof cmd.id === 'string' && main.acp) {
+      const w = main.agents.get(cmd.id)
+      if (w) {
+        showShell(false)
+        inspect({
+          id: w.id,
+          name: w.name,
+          worker: w,
+          type: 'summary',
+          kind: 'child',
+          text: '',
+          status: w.busy ? 'active' : 'idle',
+        })
+      }
+      return
+    }
+    if (cmd.op === 'stop') exchanges.cancel(r, r.turn)
+    if (!conn && cmd.op === 'claim') return stationClaim.current?.()
     if (!conn) return
+    if (cmd.op === 'inspect' && typeof cmd.id === 'string') {
+      const token = crypto.randomUUID()
+      inspection.current = { id: token, worker: cmd.id, parent: r.key }
+      cmd = { ...cmd, requestId: token }
+    }
     void onServer(slot)('write_terminal', {
       id: conn,
       data: JSON.stringify(route(r, cmd)) + '\n',
     }).catch((e) => {
       if (conn !== channel.current || cmd.op === 'predict' || cmd.op === 'cancelPrediction') return
+      if (cmd.op === 'inspect') {
+        if (inspection.current?.id !== cmd.requestId) return
+        inspection.current = undefined
+      }
+      if (cmd.op === 'claim') {
+        main.lease = 'unsupported'
+        redraw()
+        return
+      }
       if (cmd.op === 'guideWorker')
         return workerReceipt(String(cmd.id), cmd.requestId, '发送未确认，请先刷新记录')
       r.receive({
@@ -300,13 +514,39 @@ export default function Conversation({
       redraw()
     })
   }
+  const readOnlySides =
+    !connected ||
+    disconnected ||
+    main.locked ||
+    !!external ||
+    !main.loaded ||
+    !!main.transport ||
+    !main.caps.sideChat
   function chooseSide(key: string) {
     if (!key) {
+      if (readOnlySides) return
       key = 'draft:' + crypto.randomUUID()
     }
     const r = rooms.get(key)
-    if (!main.loaded || main.locked) {
-      if (!tabs.includes(key)) return
+    if (readOnlySides) {
+      if (
+        !tabs.includes(key) &&
+        !sides.some((s) => s.id === key) &&
+        model.searchState.current.target?.room !== key
+      )
+        return
+      r.title ||= sides.find((s) => s.id === key)?.name || '侧边聊天'
+      if (!r.transcript.size && !temporary(key))
+        void historyPage(id, key)
+          .then((p) => {
+            if (!r.loaded && !r.transcript.size && p.turns.length) {
+              r.showRecent(new TurnLog(p.turns.flatMap((b) => b.items)))
+              r.phase = 'closed'
+              r.diskBefore = p.before ?? undefined
+              redraw()
+            }
+          })
+          .catch(() => {})
     } else if (temporary(key)) {
       r.title ||= '侧边聊天 ' + ++counter.current
       r.phase = 'ready'
@@ -378,6 +618,30 @@ export default function Conversation({
     const persisted = tabs.filter((k) => k !== terminalTab.id)
     memory.panel({ tabs: persisted, selected: selected.id, open: !!(sideOpen && !shell), expanded })
   }, [restoringTabs, main.loaded, sideOpen, shell, selected.id, tabs, expanded])
+  useEffect(() => {
+    if (page || (connected && !main.locked && !disconnected && !standby)) return
+    let dead = false
+    void queryLibrary<{ id: string; meta?: { name?: string; archived?: boolean } }[]>({
+      op: 'rooms',
+      chat: historyKey(id),
+    })
+      .then((rows) => {
+        if (dead || !rows?.length) return
+        setSides(
+          rows
+            .filter((row) => row.id && !row.id.startsWith('worker:'))
+            .map((row) => ({
+              id: row.id,
+              name: row.meta?.name || '侧边聊天',
+              archived: row.meta?.archived,
+            })),
+        )
+      })
+      .catch(() => {})
+    return () => {
+      dead = true
+    }
+  }, [id, connected, main.locked, disconnected, standby, !!page])
   function terminal() {
     inspect(undefined)
     setTabs((old) => (old.includes(terminalTab.id) ? old : [...old, terminalTab.id]))
@@ -424,6 +688,7 @@ export default function Conversation({
     for (const r of rooms.all.values()) {
       if (
         !r.key ||
+        r.key.startsWith('worker:') ||
         temporary(r.key) ||
         !r.loaded ||
         r.busy ||
@@ -525,9 +790,47 @@ export default function Conversation({
       !allowsImages(catalog, main.settings.model)
     )
       return finishFirst('当前模型不支持图片，请切换模型')
-    if (letter.refs?.some((r) => (r.kind === 'skill' ? !main.caps.skills : !main.caps.files)))
+    if (letter.refs?.some((r) => r.kind === 'skill' && !main.caps.skills))
       return finishFirst('当前 Agent 不支持所选引用')
     finishFirst()
+  })
+  useEffect(() => {
+    if (page || !rooms.restored || !rooms.storage.active) return
+    exchanges.reconcile()
+    if (!model.consultations.inbox.length) return
+    const note = model.consultations.inbox.find((n) => n.destination === id)
+    if (!note) return
+    if (retired) {
+      retire(false)
+      return
+    }
+    if (parked) {
+      park(false)
+      return
+    }
+    if (!main.loaded && !main.standby && !main.locked && !main.issue && connected && !disconnected) {
+      // A delivery is real activity. Wake an idle terminal once, never a disconnected device.
+      if (!blocked && !channel.current && main.phase === 'closed' && main.quietIdle) reconnect()
+      return
+    }
+    model.consultations.consume(note.id)
+    if (
+      (!main.loaded && !main.standby) ||
+      !connected ||
+      disconnected ||
+      blocked ||
+      (main.standby && main.delivery.rows.length)
+    ) {
+      void queryLibrary({
+        op: 'reportMessage',
+        chat: note.target,
+        requestId: note.id,
+        status: 'unavailable',
+      }).catch(() => {})
+      return
+    }
+    const letter = exchanges.add(note)
+    if (main.standby && letter) rooms.beginLaunch(main.standby, letter)
   })
   // Serialize file transfers on the existing attachment lane only. Threads
   // continue working independently after the application accepts their input.
@@ -554,6 +857,8 @@ export default function Conversation({
           blocked ||
           r.locked ||
           r.stopping ||
+          r.resuming ||
+          (r.nativeBusy && !r.busy) ||
           !!r.editing ||
           !!r.retrying ||
           r.waiting ||
@@ -593,16 +898,18 @@ export default function Conversation({
       (!chat.workspace || live.current.workspaceOnline(chat.workspace))
     const execute = async () => {
       let dispatched = false
+      const savedFiles: { key: string; name: string; type: string }[] = []
+      const imageKeys: (string | null)[] = []
       try {
         await rooms.saved
-        const paths = []
+        const paths: { path: string; image: boolean; historical?: boolean }[] = []
         let size = m.files.reduce((n, f) => n + f.file.size, 0)
         let done = 0
         for (const f of m.files) {
           if (!valid()) throw Error('上传已取消')
           const file = f.image && f.marks?.length ? await annotatedFile(f.file, f.marks) : f.file
           size += file.size - f.file.size
-          const path = await uploadFile(file, id, conn, valid, (bytes) => {
+          const path = await uploadFile(file, execution, conn, valid, (bytes) => {
             if (!valid() || !size) return
             const progress = '正在上传 · ' + Math.floor(((bytes + done) * 100) / size) + '%'
             if (r.progress !== progress) {
@@ -611,6 +918,18 @@ export default function Conversation({
             }
           })
           paths.push({ path, image: f.image })
+          const key = 'upload:' + m.id + ':' + (paths.length - 1)
+          try {
+            await storeFile(id, key, file)
+            savedFiles.push({ key, name: file.name, type: file.type })
+            if (f.image) imageKeys.push(key)
+          } catch {
+            // Leave unsaved images in their native position. Keep a missing
+            // document's name so an edit cannot silently drop that attachment.
+            if (f.image) imageKeys.push(null)
+            else savedFiles.push({ key, name: file.name, type: file.type })
+            live.current.setToast('附件已上传，但未能保存在本机')
+          }
           done += file.size
         }
         if (!valid()) throw Error('工作区已断开，输入未发送')
@@ -632,21 +951,40 @@ export default function Conversation({
         )
           throw Error('任务状态已改变，输入未发送')
         const text = m.quote ? [m.quote.replace(/^/gm, '> '), m.text].join('\n\n') : m.text
-        const folders =
-          m.refs
-            ?.filter((f) => f.kind === 'folder')
-            .map((f) =>
-              f.workspace
-                ? '项目目录（通过 pt 访问） ' + JSON.stringify(f.name)
-                : JSON.stringify(f.name),
-            ) || []
+        const sendTo = selectedChats(m)
+        const folders = referenceLines(live.current, m.refs, sendTo)
+        const peer = binding && binding.device !== live.current.localDevice.id ? binding.device : ''
+        if (sendTo?.length) {
+          exchanges.reference(requestId, raw(execution), peer, r)
+          const grant = () =>
+            saveHistory<boolean>(raw(execution), {
+              op: 'reference',
+              chats: sendTo,
+              peer,
+              requestId,
+              sendTo,
+            })
+          if (!(await grant())) {
+            for (const target of sendTo) {
+              const h = live.current.profile.chats.find((c) => raw(c.id) === target && !c.archived)
+              if (!h || !valid()) throw Error('引用的对话已不可用')
+              if (!(await historyPage(h.id, '', undefined, 1)).turns.length)
+                await syncHistory(h.id).catch(() => false)
+            }
+            if (!valid() || !(await grant())) throw Error('未获取到聊天记录，请先打开引用的对话')
+          }
+          if (!valid()) throw Error('连接已断开，输入未发送')
+        }
         const skills = m.refs
           ?.filter((f) => f.kind === 'skill')
           .map(({ name, pluginId }) => ({ name, pluginId }))
+        const context = r === main && !edit && !m.expectedTurnId ? continuation.current : undefined
         const payload = {
           requestId,
           ...(!edit && !m.expectedTurnId && r === main && r.draftGoal ? { objective: r.draftGoal } : {}),
-          text: [text, ...annotationNotes(m.files), ...folders].filter(Boolean).join('\n'),
+          text: [deliveredText(text, m.origin), ...annotationNotes(m.files), ...folders]
+            .filter(Boolean)
+            .join('\n'),
           ...(skills?.length ? { skills } : {}),
           files: paths,
           ...(!m.expectedTurnId
@@ -656,10 +994,51 @@ export default function Conversation({
         const cmd = temporary(r.key)
           ? { ...payload, op: 'side', fresh: true, tab: r.key }
           : route(r, { ...payload, ...(edit || { op: 'send' }) })
+        const incoming = await context?.begin(
+          cmd,
+          binding && binding.device !== live.current.localDevice.id ? binding.device : '',
+          r.usage,
+          {
+            selected: paths,
+            images: !!r.caps.images && allowsImages(catalog, r.settings?.model),
+            documents: !!r.caps.files,
+            send: async (file) => {
+              if (!valid()) throw Error('附件传输已取消')
+              r.progress = '正在传输文件'
+              rooms.redraw()
+              return uploadFile(file, execution, conn, valid)
+            },
+            absent: () => live.current.setToast('部分历史附件不可用，已保留文件名和原对话记录'),
+          },
+        )
+        if (!valid()) {
+          if (incoming) await context?.receipt(incoming.token, false)
+          throw Error('对话已断开，未发送')
+        }
+        if (incoming) Object.assign(cmd, { continuation: incoming })
+        const priorImages = paths.some((file) => file.historical)
+        if (m.origin || savedFiles.length || m.refs?.length || m.quote || priorImages)
+          r.outgoing.set(requestId, {
+            text,
+            origin: m.origin,
+            quote: m.quote,
+            source: m.source,
+            refs: m.refs,
+            attachments: savedFiles,
+            imageKeys,
+            priorImages,
+            keepNative: !!edit && !edit.dropImages,
+          })
         if (r.launch?.letter === m) r.launch.dispatched = true
         dispatched = true
         await onServer(slot)('write_terminal', { id: conn, data: JSON.stringify(cmd) + '\n' })
       } catch (e) {
+        exchanges.settle(requestId, 'release')
+        if (!dispatched && savedFiles.length)
+          void saveHistory(historyKey(id), {
+            op: 'discardUploads',
+            files: savedFiles.map((f) => f.key),
+          }).catch(() => {})
         if (
           channel.current !== conn ||
           rooms.all.get(r.key) !== r ||
@@ -667,6 +1046,15 @@ export default function Conversation({
           r.delivery.pending?.id !== requestId
         )
           return
+        if (transfer && !dispatched && !edit) {
+          if (r.launch && !r.launch.dispatched) rooms.cancelLaunch(String(e).replace(/^Error: /, ''))
+          else if (!rooms.recoverUpload(r, requestId, String(e))) {
+            r.delivery.fail(requestId, String(e), false)
+            r.preview = undefined
+          }
+          rooms.redraw()
+          return
+        }
         if (edit) {
           r.receive({
             type: 'notice',
@@ -687,7 +1075,7 @@ export default function Conversation({
         r.delivery.fail(requestId, String(e), dispatched && !/未发送|过长|繁忙|最多/.test(String(e)))
       }
     }
-    if (m.files.length) transfers.current = transfers.current.then(execute)
+    if (m.files.length || continuation.current) transfers.current = transfers.current.then(execute)
     else void execute()
   }
   useEffect(() => {
@@ -714,13 +1102,20 @@ export default function Conversation({
       redraw()
       return
     }
+    let replaying = !!transfer
+    const checkedPages: TurnLog[] = []
+    const pageStarts = new Set<string>()
+    let pendingReplay: Packet | undefined
+    let hasOlder = false
+    const continuity = transfer ? new Continuation(id, transfer) : undefined
+    continuation.current = continuity
     const invoke = onServer(slot),
       conn = crypto.randomUUID()
     const decoder = new TextDecoder()
     channel.current = conn
     const releaseControls = watchControls(
       conn,
-      id,
+      execution,
       model.servers.get(slot)?.c.device.route,
       station,
       rooms,
@@ -792,24 +1187,292 @@ export default function Conversation({
         id,
         list.some((r) => r.waiting)
           ? 'waiting'
-          : list.some((r) => r.busy)
+          : list.some((r) => r.busy || r.nativeBusy)
             ? 'working'
             : main.phase === 'opening' && (!main.modelWait || main.modelWait === 'loading')
               ? 'opening'
               : 'idle',
       )
     }
+    async function pullHistory(initial = false) {
+      try {
+        let changed = false
+        try {
+          changed = await syncHistory(id)
+        } catch (e) {
+          if (!initial || String(e).includes('另一台设备已更新')) throw e
+        }
+        if ((!changed && (!initial || main.keepHistory)) || !alive || main.busy || main.launch) return
+        const page = await historyPage(id)
+        if (!alive || main.busy || main.launch || !page.turns.length) return
+        if (
+          main.locked ||
+          main.resumeOnly ||
+          main.previewOnly ||
+          (!main.loaded && (!main.transcript.size || main.acp))
+        ) {
+          main.showDisk(new TurnLog(page.turns.flatMap((b) => b.items)), page.before ?? undefined)
+          if (main.locked) {
+            const rows = await queryLibrary<{ id: string; meta?: Side }[]>({
+              op: 'rooms',
+              chat: historyKey(id),
+            })
+            if (alive && main.locked)
+              setSides(
+                rows
+                  .filter((r) => r.id)
+                  .map((r) => ({
+                    id: r.id,
+                    name: r.meta?.name || '侧边聊天',
+                    archived: r.meta?.archived,
+                  })),
+              )
+          }
+          redraw()
+        }
+      } catch (e) {
+        if (alive && String(e).includes('另一台设备已更新')) live.current.setToast(String(e))
+      }
+    }
+    // Let native startup run in parallel with journal retrieval. Only hold
+    // replay completion, otherwise a fast, partial ACP load can overwrite a
+    // complete journal arriving a moment later from another device.
+    let hydrating = !transfer && !live.current.fresh.current.has(id) && !main.launch
+    const deferred: Packet[] = []
+    if (hydrating)
+      void pullHistory(true).then(() => {
+        hydrating = false
+        if (!alive) return
+        try {
+          for (const event of deferred) consume(event)
+        } catch {
+          close('会话数据异常，请检查服务器环境')
+          void invoke('detach', { id: conn }).catch(() => {})
+        } finally {
+          deferred.length = 0
+        }
+      })
+    // Never interleave a background page with an interactive transcript.
+    let gaveUpControl = false
+    const archives = new Map<string, TurnLog>()
+    let supplemental: TurnLog | undefined
+    let nativeWait: { id: string; finish: () => void } | undefined
+    function nextArchive(r: Room) {
+      window.setTimeout(() => {
+        if (!alive || channel.current !== conn || rooms.all.get(r.key) !== r || !r.loaded) return
+        if (r.busy || r.waiting || r.fetching || !rendering.current) {
+          if (r.more && !r.busy)
+            window.setTimeout(() => {
+              if (alive) nextArchive(r)
+            }, 4000)
+          return
+        }
+        write({ op: 'archivePage' }, r)
+      }, 400)
+    }
+    function rejectSwitch(reason: string) {
+      if (!alive) return
+      close(reason)
+      void invoke('detach', { id: conn, drain: true }).catch(() => {})
+      if (!chat.pendingSwitch) return
+      void rooms.saved
+        .then(() => live.current.finishSwitch(chat, reason))
+        .catch((e) => live.current.setToast(String(e)))
+    }
     function consume(p: Packet) {
+      if (hydrating && (deferred.length || ['historyEnd', 'modelsPending', 'loaded'].includes(p.type))) {
+        deferred.push(p)
+        return
+      }
+      if (p.type === 'lease' || p.type === 'transferred') {
+        gaveUpControl = p.type === 'transferred'
+        if (gaveUpControl) {
+          exchanges.close()
+          for (const room of rooms.all.values()) writer.flush(room)
+          void syncHistory(id, true).catch((e) => live.current.setToast('聊天记录待同步 · ' + String(e)))
+        }
+        if (!gaveUpControl && p.state === 'idle' && main.lease === 'busy') void pullHistory()
+        main.failWake()
+        main.locked = true
+        main.lease = gaveUpControl
+          ? 'closed'
+          : p.state === 'busy' || p.state === 'idle'
+            ? p.state
+            : 'unsupported'
+        main.phase = 'closed'
+        main.notice = ''
+        live.current.activity.set(id, 'closed')
+        if (main.launch) rooms.cancelLaunch()
+        if (first.current) finishFirst()
+        redraw()
+        return
+      }
+      const roomKey = p.side && p.target ? p.target : ''
+      if ((p.type === 'acquired' || p.type === 'ready') && main.lease === 'claiming') {
+        main.reset('opening')
+        main.locked = false
+        hydrating = true
+        void pullHistory(true).then(() => {
+          if (!alive) return
+          hydrating = false
+          for (const event of deferred.splice(0)) consume(event)
+        })
+        redraw()
+        if (p.type === 'acquired') return
+      }
+      if (!p.side && p.type === 'nativeItem') {
+        ;(supplemental ??= new TurnLog()).apply(p)
+        return
+      }
+      if (!p.side && (p.type === 'loaded' || p.type === 'nativeEnd')) {
+        if (supplemental && (p.type === 'loaded' || nativeWait?.id === p.requestId)) {
+          if (continuity && replaying) continuity.supplement(supplemental)
+          else main.supplement(supplemental)
+        }
+        supplemental = undefined
+        if (p.type === 'nativeEnd') {
+          if (nativeWait && nativeWait.id === p.requestId) nativeWait.finish()
+          return
+        }
+      }
+      if (continuity && !p.side) {
+        if (p.type === 'contextInjected' && p.token) {
+          void continuity.injected(p.token)?.catch(() => live.current.setToast('接续状态未能保存'))
+          return
+        }
+        if (p.type === 'contextReceipt' && p.token) {
+          void continuity
+            .receipt(p.token, !!p.received)
+            ?.catch(() => live.current.setToast('接续位置未能保存'))
+          return
+        }
+        if (replaying) {
+          if (p.type === 'archiveStart' && pendingReplay) {
+            archives.set(roomKey, new TurnLog())
+            return
+          }
+          if (p.type === 'archiveEnd' && pendingReplay) {
+            const older = archives.get(roomKey)
+            archives.delete(roomKey)
+            if (
+              p.failed ||
+              !older ||
+              (p.more && (!p.beforeTurn || pageStarts.has(p.beforeTurn) || !older.size))
+            )
+              return rejectSwitch('无法核对较早的聊天记录，请重试')
+            if (p.beforeTurn) pageStarts.add(p.beforeTurn)
+            checkedPages.push(older)
+            if (!p.more) {
+              const entries = checkedPages.reverse().flatMap((log) => Array.from(log.values()))
+              checkedPages.length = 0
+              continuity.replay.prepend(new TurnLog(entries))
+            }
+            hasOlder = !!p.more
+            p = pendingReplay
+            pendingReplay = undefined
+          }
+          if (p.type === 'notice' && p.op === 'archivePage' && pendingReplay)
+            return rejectSwitch('无法核对较早的聊天记录，请重试')
+          if (['item', 'delta', 'output'].includes(p.type)) {
+            const older = archives.get(roomKey)
+            if (!older || ['userMessage', 'agentMessage', 'turnEnd'].includes(p.kind))
+              (older ?? continuity.replay).apply(p)
+            return
+          }
+          if (p.type === 'historyEnd') hasOlder = !!p.more
+          if (['historyStart', 'historyEnd'].includes(p.type)) return
+          if (p.type === 'loaded') {
+            if (
+              chat.pendingSwitch &&
+              chat.agent === 'codex' &&
+              continuity.active.started &&
+              !p.locked &&
+              !p.busy
+            ) {
+              continuity.fullReplay = true
+              if (hasOlder) {
+                pendingReplay = p
+                void attached
+                  .then(() =>
+                    alive && pendingReplay
+                      ? invoke('write_terminal', {
+                          id: conn,
+                          data: JSON.stringify({ op: 'archivePage' }) + '\n',
+                        })
+                      : undefined,
+                  )
+                  .catch(() => rejectSwitch('无法核对较早的聊天记录，请重试'))
+                return
+              }
+            }
+            replaying = false
+            main.more = false
+            p = { ...p, resumeOnly: true }
+            if (!p.locked) {
+              if (p.busy) {
+                rejectSwitch('原生会话正在运行，请结束后重试')
+                return
+              }
+              // Do not change permission/model, upload attachments or enqueue
+              // input until we know this is precisely the expected native head.
+              hydrating = true
+              void continuity
+                .verify()
+                .then(async () => {
+                  if (!alive) return
+                  if (chat.pendingSwitch) await live.current.finishSwitch(chat)
+                  if (!alive) return
+                  writer.metadata('', { bound: raw(execution) })
+                  hydrating = false
+                  consume(p)
+                  for (const event of deferred) consume(event)
+                  deferred.length = 0
+                })
+                .catch((e) => rejectSwitch(String(e).replace(/^Error: /, '')))
+              return
+            }
+          }
+        } else if (['item', 'delta'].includes(p.type)) p = { ...p, runtime: raw(execution), agent }
+      }
+      if (p.type === 'archiveStart') {
+        archives.set(roomKey, new TurnLog())
+        return
+      }
+      const archive = archives.get(roomKey)
+      if (p.type === 'archiveEnd') {
+        archives.delete(roomKey)
+        const r = rooms.all.get(roomKey)
+        if (!archive || !r || p.failed) return
+        void saveHistory(historyKey(id), {
+          op: 'write',
+          room: roomKey,
+          prepend: true,
+          beforeTurn: p.beforeTurn,
+          turns: storedBlocks(archive.blocks, agent),
+          complete: !p.more,
+        })
+          .then(() => {
+            if (p.more && alive) nextArchive(r)
+            else if (!p.more && !r.locked) publishHistory(id)
+          })
+          .catch(() => live.current.setToast('较早的聊天记录未能保存'))
+        return
+      }
+      if (archive && p.type === 'item') {
+        archive.apply(p)
+        return
+      }
       if (p.type === 'startupFailure') {
         startup = p
         return
       }
       if (p.type === 'quota') {
-        if (chat.agent === 'codex')
+        if (chat.agent === 'codex' || main.caps.nativeQuota)
           receiveQuota(
             live.current.servers.quotaOwner,
             choiceFor(chat, live.current.servers.get(slot)?.c),
             (p as Packet & { meters?: unknown }).meters,
+            chat.agent === 'codex',
           )
         return
       }
@@ -826,6 +1489,7 @@ export default function Conversation({
         return redraw()
       }
       if (p.type === 'goal') {
+        writer.track(main, p)
         main.caps = { ...main.caps, goal: true }
         if (p.objective && main.draftGoal) rooms.setDraftGoal()
         setGoal(p.objective ? p : undefined)
@@ -848,6 +1512,9 @@ export default function Conversation({
       }
       if (p.type === 'notice' && p.op === 'sides') restoreTabs((t) => (t === 'loading' ? 'done' : t))
       if (p.type === 'sideChanged') {
+        if (p.action === 'delete') writer.removeRoom(p.id)
+        else
+          writer.metadata(p.id, { archived: p.action === 'archive', name: rooms.all.get(p.id)?.title })
         const r = rooms.all.get(p.id)
         if (r && (p.action === 'delete' || p.action === 'archive')) {
           live.current.taskAlerts.forget(id, r.key)
@@ -880,9 +1547,71 @@ export default function Conversation({
         return
       }
       if (p.type === 'workerReceipt') return workerReceipt(p.id, p.requestId, p.message)
-      if (p.type === 'summary') {
-        showShell(false)
-        inspect(p)
+      if (
+        p.type === 'workerPage' ||
+        p.type === 'summary' ||
+        (p.type === 'notice' && p.op === 'inspect')
+      ) {
+        const pending = inspection.current
+        if (p.requestId && (p.requestId !== pending?.id || (p.target || '') !== pending.parent)) return
+        if (p.type === 'notice') {
+          inspection.current = undefined
+        } else {
+          if (pending && p.id !== pending.worker) return
+          if (p.type === 'workerPage') {
+            if (!pending) return
+            const batch = (pending.log ??= new TurnLog())
+            for (const e of p.entries || []) batch.apply(e)
+            return
+          }
+          const child = rooms.get('worker:' + p.id)
+          const incoming = pending?.log ?? new TurnLog(p.entries)
+          if (p.older) child.transcript.prepend(incoming)
+          else child.transcript = incoming
+          child.more = !!p.more
+          child.phase = 'ready'
+          writer.track(child, { type: 'historyEnd' } as Packet)
+          showShell(false)
+          inspect(p)
+          return
+        }
+      }
+      if (p.type === 'workerItem' && p.worker) {
+        const parent = p.side && p.target ? rooms.all.get(p.target) : main
+        if (!parent) return
+        const w = p.worker
+        const child = rooms.get('worker:' + w.id)
+        child.phase = 'ready'
+        if (p.entry) {
+          const row = p.entry as Packet
+          const entry = row.kind === 'userMessage' && row.requestId ? { ...row, id: row.requestId } : row
+          child.transcript.apply(entry)
+          writer.track(child, { ...entry, type: entry.type || 'item' })
+        }
+        const previous = parent.agents.get(w.id)
+        if (
+          !previous ||
+          previous.busy !== w.busy ||
+          previous.name !== w.name ||
+          previous.model !== w.model ||
+          previous.effort !== w.effort
+        ) {
+          parent.agents = new Map(parent.agents).set(w.id, { ...previous, ...w })
+          if (!w.busy) writer.flush(child)
+          redraw()
+        }
+        if (selectedWorker.current === w.id)
+          setSummary((old) =>
+            old?.id === w.id
+              ? {
+                  ...old,
+                  worker: w,
+                  name: w.name,
+                  status: w.busy ? 'active' : 'idle',
+                  guide: w.busy ? old.guide : undefined,
+                }
+              : old,
+          )
         return
       }
       if (p.type === 'sideError') {
@@ -893,6 +1622,7 @@ export default function Conversation({
           main.notice = error
           return redraw()
         }
+        if (p.requestId) exchanges.settle(p.requestId, 'release')
         if (p.requestId && r.delivery.pending?.id === p.requestId)
           r.delivery.fail(p.requestId, error, p.uncertain)
         else if (p.locked) r.locked = true
@@ -908,7 +1638,26 @@ export default function Conversation({
       if (p.side && !p.target) return
       const r = p.side ? rooms.all.get(p.target!) : main
       if (!r) return
+      if (p.type === 'nativeReadState') {
+        r.readRevision = p.unread ? p.token : undefined
+        if (!p.side)
+          live.current.mark(id, !!p.unread && !(rendering.current && live.current.active === id))
+        redraw()
+        return
+      }
+      if (
+        p.type === 'nativeState' &&
+        !p.side &&
+        ['archived', 'deleted', 'unarchived'].includes(p.state || '')
+      ) {
+        live.current.onSubmitted(id, true)
+        if (p.state === 'deleted' || p.state === 'archived') {
+          r.locked = true
+          r.delivery.pause()
+        }
+      }
       if (p.type === 'title' && p.name && r === main) {
+        if (transfer) return
         const m = live.current
         const c = m.servers.get(slot)?.c
         if (protocol(chat.agent) === 'acp') {
@@ -936,7 +1685,7 @@ export default function Conversation({
             current &&
             !current.customName &&
             !current.imported &&
-            (current.name === p.previous || /^新对话(?: \d+)?$/.test(current.name))
+            (p.external || current.name === p.previous || /^新对话(?: \d+)?$/.test(current.name))
           )
             void m.save({ type: 'chat', chat: { ...current, name: p.name } })
         } else m.onSubmitted(id, true)
@@ -956,6 +1705,7 @@ export default function Conversation({
           write({ op: 'stop', expectedTurnId: p.turnId }, r)
         }
       }
+      if (p.invalidContext && p.requestId) exchanges.settle(p.requestId, 'release')
       if (
         p.invalidContext &&
         p.requestId &&
@@ -978,6 +1728,15 @@ export default function Conversation({
         ((p.type === 'permission' && p.confirmed) || (p.type === 'controls' && !p.saving))
       )
         saveSelection()
+      exchanges.observe(r, p)
+      writer.track(r, p)
+      if (chat.agent === 'codex' && r.more && ['loaded', 'done'].includes(p.type)) {
+        void historyPage(id, r.key, undefined, 1)
+          .then((page) => {
+            if (alive && !page.complete) nextArchive(r)
+          })
+          .catch(() => {})
+      }
       if (
         r === main &&
         r.loaded &&
@@ -1058,6 +1817,8 @@ export default function Conversation({
       if (!alive) return
       alive = false
       stopWatching()
+      inspection.current = undefined
+      exchanges.close()
       releaseControls()
       for (const r of rooms.all.values()) settleControl(r)
       window.removeEventListener('online', resume)
@@ -1078,6 +1839,7 @@ export default function Conversation({
       showShell(false)
       inspect(undefined)
       main.locked = locked
+      main.lease = locked && binding && !binding.program.startsWith('ssh:') ? 'unsupported' : undefined
       if (reason) {
         if (activeTurn || first.current || Array.from(rooms.all.values()).some((r) => r.wakeLetter))
           main.requested = true
@@ -1109,6 +1871,10 @@ export default function Conversation({
     let retryTimer = 0
     const exit = new Channel<number>((code) => {
       if (!alive) return
+      if (gaveUpControl) {
+        close('对话已在另一台设备上打开', false, true)
+        return
+      }
       if (code === 255 && !station)
         window.dispatchEvent(new CustomEvent('panetide:ssh-check', { detail: slot }))
       if (
@@ -1137,29 +1903,50 @@ export default function Conversation({
       }
       if (startup && !main.transcript.size) main.requested = true
       const result = sessionExit(code, agent, startup?.op, startup?.rpcCode)
+      if (continuity && [77, 81, 83].includes(code))
+        return rejectSwitch('原生会话无法安全恢复，请转换为新对话')
       close(result.message, result.setup, result.locked)
       main.issue = result.issue
     })
-    const attached = invoke('attach', {
-      structured: true,
-      workspace: chat.workspace,
-      request: {
-        chatId: raw(id),
-        channelId: conn,
-        restoreOnly: main.everLoaded,
-        rows: 24,
-        cols: 80,
-        takeover: false,
-        fresh: live.current.fresh.current.has(id),
-      },
-      data,
-      exit,
-    })
+    const attach = async () => {
+      let restoreOnly = main.everLoaded || !!continuity?.active.started
+      if (continuity) {
+        await syncHistory(id)
+        const stored = await historyPage(id)
+        if (!stored.complete) throw Error('原对话记录未同步完整，请重试')
+        if (alive && stored.turns.length && !main.busy) {
+          main.showDisk(new TurnLog(stored.turns.flatMap((b) => b.items)), stored.before ?? undefined)
+          redraw()
+        }
+        restoreOnly ||=
+          stored.meta?.bound === raw(execution) ||
+          stored.turns.some((t) => t.items.some((e) => e.runtime === raw(execution)))
+        if (!alive) return
+      }
+      return invoke('attach', {
+        structured: true,
+        workspace: chat.workspace,
+        request: {
+          chatId: raw(execution),
+          channelId: conn,
+          restoreOnly,
+          rows: 24,
+          cols: 80,
+          takeover: false,
+          fresh: !continuity && live.current.fresh.current.has(id),
+        },
+        data,
+        exit,
+      })
+    }
+    const attached = attach()
       .then(() => {
         if (!alive) void invoke('detach', { id: conn }).catch(() => {})
       })
       .catch((e) => {
         if (!alive) return
+        if (chat.pendingSwitch && /缺少可验证|原始对话|原生会话|原生编号/.test(String(e)))
+          return rejectSwitch('原生会话不可用，请转换为新对话')
         close(String(e), false, /对话正在另一台设备上使用/.test(String(e)))
         main.issue = { stage: '建立会话' }
       })
@@ -1171,22 +1958,29 @@ export default function Conversation({
     const entry = {
       running,
       log: () => main.transcript,
-      copy(code: boolean, mainOnly = false) {
-        const target =
-          !mainOnly && focusSide.current && copySide.current
-            ? rooms.all.get(copySide.current)
-            : undefined
-        const r = target || main
-        return copyTranscript(
-          r,
-          agent,
-          code,
-          () => {
-            write({ op: 'older' }, r)
-            redraw()
-          },
-          live.current.setToast,
-        )
+      occupied: () =>
+        !!(
+          main.locked ||
+          main.transport ||
+          list().some((r) => r.delivery.pending || r.delivery.rows.length || r.opening)
+        ),
+      snapshot: async () => {
+        if (main.more && !(await historyPage(id)).complete)
+          await pages(main, () => write({ op: 'older' }))
+        if (main.loaded && !main.busy && main.caps.nativeRead && !nativeWait && !continuity) {
+          await new Promise<void>((resolve) => {
+            const requestId = crypto.randomUUID()
+            const finish = () => {
+              clearTimeout(timer)
+              nativeWait = undefined
+              resolve()
+            }
+            const timer = window.setTimeout(finish, 5000)
+            nativeWait = { id: requestId, finish }
+            write({ op: 'nativeHistory', requestId })
+          })
+        }
+        writer.flush(main)
       },
       attention() {
         const notes: { side: string; priority: number }[] = []
@@ -1264,9 +2058,13 @@ export default function Conversation({
       close()
       detached = true
       retire(true)
-      void invoke('detach', { id: conn, drain: true }).catch(() => {
-        if (channel.current === '') retire(false)
-      })
+      void invoke('detach', { id: conn, drain: true })
+        .then(() => {
+          if (!rendering.current && !channel.current) live.current.onReady(id, 'retired')
+        })
+        .catch(() => {
+          if (channel.current === '') retire(false)
+        })
       return true
     }
     return () => {
@@ -1338,8 +2136,7 @@ export default function Conversation({
   // Opening a chat clears its visible notices, never a pending approval in
   // another tab. A hidden side chat can remain busy in the background.
   const viewed = foreground && model.active === id && !model.popup
-  copySide.current = sideOpen && !shell && !summary ? selected.id : ''
-  const visibleSide = viewed ? copySide.current : ''
+  const visibleSide = viewed && sideOpen && !shell && !summary ? selected.id : ''
   reading.current = { main: viewed && !full, side: visibleSide }
   useEffect(() => {
     if (!viewed) return
@@ -1355,6 +2152,24 @@ export default function Conversation({
     window.addEventListener('focus', seen)
     return () => window.removeEventListener('focus', seen)
   }, [viewed, full, visibleSide, id])
+  const hit = model.searchState.current.target
+  useEffect(() => {
+    if (hit?.chat !== id || !foreground || model.active !== id) return
+    if (!hit.room) {
+      if (expanded) zoom(false)
+      return
+    }
+    if (temporary(hit.room) || hit.room.startsWith('worker:') || hit.room === terminalTab.id) return
+    if (sideOpen && selected.id === hit.room && !summary) return
+    if (
+      !connected ||
+      sides.some((s) => s.id === hit.room) ||
+      tabs.includes(hit.room) ||
+      main.caps.sideChat
+    ) {
+      chooseSide(hit.room)
+    }
+  }, [hit, id, foreground, model.active, connected, sides, main.caps.sideChat])
   const destination = model.taskAlerts.destination
   useEffect(() => {
     if (destination?.id !== id || !foreground || !main.loaded || model.active !== id) return
@@ -1491,20 +2306,19 @@ export default function Conversation({
       <ConversationImages source={images}>
         <div
           ref={view}
-          onFocusCapture={(e) => {
-            focusSide.current = !!e.target.closest('.thread-companion')
-          }}
-          onPointerDownCapture={(e) => {
-            focusSide.current = !!(e.target as Element).closest('.thread-companion')
-          }}
           className={page ? 'thread-view new-chat' : 'thread-view'}
           data-paused={!foreground || undefined}
           data-split={split}
           data-full={full}
         >
-          {((main.caps.sideChat && main.loaded) || tabs.length > 0) && (
+          {((main.caps.sideChat && main.loaded) ||
+            workers.size > 0 ||
+            tabs.length > 0 ||
+            sides.length > 0) && (
             <Companions
-              shell={chat.workspace ? undefined : terminal}
+              readOnly={readOnlySides}
+              sideEnabled={!!main.caps.sideChat}
+              shell={chat.workspace || !main.caps.sideChat ? undefined : terminal}
               rows={directoryRows}
               mainWaiting={main.waiting}
               tabs={tabs.map(viewRow)}
@@ -1588,7 +2402,7 @@ export default function Conversation({
                   )}
                   <span>{summary.name}</span>
                 </div>
-                {summary.id && (
+                {summary.id && !main.acp && (
                   <button
                     className="pt-refresh"
                     onClick={() =>
@@ -1610,9 +2424,31 @@ export default function Conversation({
                   <div className="thread-log">
                     <div className="thread-column">
                       <div className="thread-state">
-                        {summary.status === 'active' ? '运行中' : '最近消息'}
+                        {[
+                          summary.status === 'active' ? '运行中' : '最近消息',
+                          summary.worker?.model,
+                          summary.worker?.effort,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </div>
-                      <SummaryTimeline entries={summary.entries} />
+                      {summary.more && (
+                        <button
+                          className="pt-refresh"
+                          onClick={() =>
+                            write(
+                              { op: 'inspect', id: summary.id, older: true },
+                              rooms.all.get(summary.target || '') || main,
+                            )
+                          }
+                        >
+                          加载更早消息
+                        </button>
+                      )}
+                      <SummaryTimeline
+                        log={rooms.get('worker:' + summary.id).transcript}
+                        inspect={(id) => write({ op: 'inspect', id })}
+                      />
                     </div>
                   </div>
                   {guide && (

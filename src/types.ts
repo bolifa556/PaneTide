@@ -38,7 +38,30 @@ export type Project = {
   path: string
   pinned?: boolean
 }
+export type NativeBinding = {
+  id: string
+  key: string
+  agent: Agent
+  after?: string
+  lastReply?: string
+  lastQuestion?: string
+  lastMessage?: string
+  replies?: number
+  started?: boolean
+}
+export type Transfer = {
+  root: string
+  active: string
+  revision: number
+  sessions: NativeBinding[]
+  source?: string
+  workspace?: Workspace
+}
 export type Chat = {
+  transfer?: Transfer | { root: string }
+  runtimeId?: string
+  missingRuntime?: boolean
+  pendingSwitch?: boolean
   branch?: { source: string; turn: string | null }
   instance?: string
   structured?: boolean

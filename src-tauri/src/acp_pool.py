@@ -85,12 +85,15 @@ class AcpRouter:
         self.child = child
         self.clients = set()
         self.sessions = {}
+        self.workers = {}
         self.pending = {}
         self.sequence = 0
         self.workspace = None
         self.negotiated = None
         self.closed = asyncio.Event()
         self.timer = None
+        self.warm = False
+        self.supervised = False
         self.writing = asyncio.Lock()
         self.deferred = None
 
@@ -122,6 +125,7 @@ class AcpRouter:
         if (
             lane.session
             and lane.session != sid
+            or sid in self.workers
             or self.sessions.get(sid, lane) is not lane
         ):
             raise ValueError()
@@ -160,8 +164,8 @@ class AcpRouter:
                 v[0] is lane and v[2] == method for v in self.pending.values()
             ):
                 raise ValueError()
-        elif method == "session/list":
-            if not lane.session:
+        elif method in ("session/list", "quota/status"):
+            if not lane.session or (method == "quota/status" and params):
                 raise ValueError()
         elif not lane.session or params.get("sessionId") != lane.session:
             raise ValueError()
@@ -174,7 +178,7 @@ class AcpRouter:
 
     async def images(self, lane, msg):
         params = msg["params"]
-        if not lane.session or lane.session != params["sessionId"] or lane.active:
+        if not lane.session or lane.session != params["sessionId"]:
             raise ValueError()
         ctx = lane.context
         root = (
@@ -186,11 +190,17 @@ class AcpRouter:
             # Both adapters run in the same user and filesystem. Open every
             # input with the same no-follow and size checks before sending.
             try:
+                documents = params.get("documents") or []
+                resources = {
+                    i: Path(path).as_uri()
+                    for i, path in enumerate(params["files"])
+                    if i in documents
+                }
                 files = [
                     opened.enter_context(
-                        uploaded_image(Path(path), root, IMAGE_LIMIT)  # noqa: F821
+                        uploaded_image(Path(path), root, IMAGE_LIMIT, i in resources)  # noqa: F821
                     )
-                    for path in params["files"]
+                    for i, path in enumerate(params["files"])
                 ]
                 if not files or not isinstance(params["text"], str):
                     raise ValueError()
@@ -210,7 +220,12 @@ class AcpRouter:
             self.deferred = []
             try:
                 for data in image_prompt_parts(  # noqa: F821 - bundled with acp.py
-                    ident, lane.session, files, params["text"]
+                    ident,
+                    lane.session,
+                    files,
+                    params["text"],
+                    resources,
+                    params.get("audio") is True,
                 ):
                     self.child.stdin.write(data)
                     await self.child.stdin.drain()
@@ -233,8 +248,41 @@ class AcpRouter:
                     if lane.initialized:
                         lane.send(packet)
                 return
-            lane = self.sessions.get((msg.get("params") or {}).get("sessionId"))
+            params = msg.get("params") or {}
+            if not isinstance(params, dict):
+                return
+            sid = params.get("sessionId")
+            if (
+                sid is None
+                and msg["method"] == "quota/status_update"
+                and "id" not in msg
+            ):
+                # A provider-wide window is shared only within this same
+                # process. User input, approvals and history always need a session.
+                for client in self.clients:
+                    if client.session:
+                        client.send(packet)
+                return
+            if not isinstance(sid, str):
+                return
+            lane = self.sessions.get(sid) or self.workers.get(sid)
             if lane:
+                update = params.get("update") or {}
+                if not isinstance(update, dict):
+                    return
+                if (
+                    msg["method"] == "session/update"
+                    and update.get("sessionUpdate") == "subagent_update"
+                ):
+                    child = update.get("sessionId")
+                    if (
+                        not isinstance(child, str)
+                        or not 0 < len(child) <= 160
+                        or child in self.sessions
+                        or self.workers.get(child, lane) is not lane
+                    ):
+                        return
+                    self.workers[child] = lane
                 if "id" in msg:
                     lane.questions.add(msg["id"])
                 lane.send(packet)
@@ -277,7 +325,14 @@ class AcpRouter:
         if lane not in self.clients:
             return
         if method == "session/prompt":
-            lane.active = False
+            lane.active = any(
+                peer is lane and op == "session/prompt"
+                for peer, _, op in self.pending.values()
+            )
+            self.warm = (
+                not lane.active
+                and (msg.get("result") or {}).get("stopReason") == "end_turn"
+            )
         if method == "session/list" and isinstance(msg.get("result"), dict):
             rows = msg["result"].get("sessions") or []
             msg["result"] = {
@@ -297,6 +352,9 @@ class AcpRouter:
 
     def remove(self, lane):
         self.clients.discard(lane)
+        self.workers = {
+            sid: peer for sid, peer in self.workers.items() if peer is not lane
+        }
         if lane.session and self.sessions.get(lane.session) is lane:
             self.sessions.pop(lane.session)
             for ident in lane.questions:
@@ -327,7 +385,10 @@ class AcpRouter:
                 else:
                     del self.pending[key]
         if not self.clients:
-            self.timer = asyncio.get_running_loop().call_later(0.35, self.closed.set)
+            # The lease, tools and session have already been released. A
+            # healthy worker can reuse its model catalog on a quick return.
+            delay = 180 if self.supervised and self.warm and not lane.active else 0.35
+            self.timer = asyncio.get_running_loop().call_later(delay, self.closed.set)
 
     async def connect(self, reader, writer):
         lane = None
@@ -384,7 +445,7 @@ class AcpRouter:
                 await asyncio.gather(task, return_exceptions=True)
 
 
-async def acp_host(listener, cmd, cwd, env):
+async def acp_host(listener, cmd, cwd, env, lifetime=None):
     child = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=cwd,
@@ -396,8 +457,15 @@ async def acp_host(listener, cmd, cwd, env):
         start_new_session=True,
     )
     try:
-        await AcpRouter(child).serve(listener)
+        router = AcpRouter(child)
+        if lifetime is not None:
+            asyncio.get_running_loop().add_reader(lifetime, router.closed.set)
+            router.supervised = True
+        await router.serve(listener)
     finally:
+        if lifetime is not None:
+            asyncio.get_running_loop().remove_reader(lifetime)
+            os.close(lifetime)
         child.stdin.close()
         for delay, sig in ((1.5, signal.SIGTERM), (0.6, signal.SIGKILL)):
             try:
@@ -426,12 +494,26 @@ def start_acp_host(folder, cmd, cwd, env, variable):
         os.setsid()
         if os.fork():
             os._exit(0)
-        fd = listener.fileno()
-        os.closerange(0, fd)
-        os.closerange(
-            fd + 1, min(1048576, resource.getrlimit(resource.RLIMIT_NOFILE)[0])
+        lifetime = env.pop("PANETIDE_ACP_LIFETIME", None)
+        # Antigravity needs another model service handshake after a cold
+        # launch. Retain only the scoped router supervised by this SSH bus.
+        lifetime = (
+            int(lifetime)
+            if lifetime and variable == "ANTIGRAVITY_ROOT_CONVERSATION_ID"
+            else None
         )
-        for i in range(3):
+        keep = {listener.fileno()}
+        if lifetime is not None:
+            keep.add(lifetime)
+            os.set_inheritable(lifetime, False)
+        start = 0
+        for fd in sorted(keep):
+            os.closerange(start, fd)
+            start = fd + 1
+        os.closerange(
+            start, min(1048576, resource.getrlimit(resource.RLIMIT_NOFILE)[0])
+        )
+        for _ in range(3):
             os.open(os.devnull, os.O_RDWR)
         if not env.get("PANETIDE_ACP_WORKSPACE"):
             tool = folder / "pt"
@@ -451,7 +533,7 @@ def start_acp_host(folder, cmd, cwd, env, variable):
             config.setdefault("plugin", []).append(hook.as_uri())
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
         env["PANETIDE_ACP_ROUTER"] = str(path)
-        asyncio.run(acp_host(listener, cmd, cwd, env))
+        asyncio.run(acp_host(listener, cmd, cwd, env, lifetime))
     finally:
         with contextlib.suppress(OSError):
             if os.path.samestat(path.lstat(), info):

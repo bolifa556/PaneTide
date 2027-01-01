@@ -157,10 +157,10 @@
       await until(() => q('.pt-paste') && !entry.value, '原生输入撤销')
       await click('.new-chat .thread-send')
       await until(() => q('.thread-main article table'), 'ACP 表格', 85)
-      const marker = q('.thread-main .agent-stamp')
+      const marker = q('.pane-bar .agent-stamp')
       if (
-        !marker?.textContent.includes('Qoder') ||
-        marker.getBoundingClientRect().top <= q('.pane-bar').getBoundingClientRect().bottom
+        !marker?.getAttribute('aria-label')?.includes('Qoder CN') ||
+        marker.getBoundingClientRect().bottom > q('.pane-bar').getBoundingClientRect().bottom
       )
         throw Error('Agent 标识')
       await until(() => q('.pt-meter')?.getAttribute('aria-valuenow') === '45', '上下文比例')

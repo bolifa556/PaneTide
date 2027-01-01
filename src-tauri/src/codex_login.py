@@ -37,7 +37,9 @@ def start(program):
             method="initialize",
             params=dict(
                 clientInfo=dict(
-                    name="panetide_login", title="PaneTide", version="0.37.0"
+                    name="panetide_login",
+                    title="PaneTide",
+                    version=globals().get("PT_APP_VERSION", "0.0.0"),
                 )
             ),
         )

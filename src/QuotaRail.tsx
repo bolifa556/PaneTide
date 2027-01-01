@@ -165,12 +165,14 @@ function Details({ row }: { row: Row }) {
       )}
       {groups.map((group) => (
         <section key={group || '_'}>
-          {group && <small>{group}</small>}
+          {group && meters.some((m) => m.group === group && m.period !== 'plan') && (
+            <small>{group}</small>
+          )}
           {meters
             .filter((m) => m.group === group)
             .map((m, i) => (
               <div className="quota-limit" key={i}>
-                <span>{m.period === 'plan' && m.group ? '剩余额度' : periods[m.period]}</span>
+                <span>{m.period === 'plan' && m.group ? m.group : periods[m.period]}</span>
                 <b data-low={m.remaining < 10 || undefined}>{m.remaining}%</b>
                 <Track m={m} />
                 {m.period === 'plan' && (
@@ -205,16 +207,18 @@ function Strip({ row }: { row: Row }) {
     const node = anchor.current
     if (node?.hasAttribute('data-peek')) peek.refresh(node, () => <Details row={row} />)
   }, [peek, row])
-  const current = quotaMeters(row.quota)[0]?.group ?? row.meters[0]?.group
+  const current = row.meters.some((m) => !m.group)
+    ? undefined
+    : (quotaMeters(row.quota)[0]?.group ?? row.meters[0]?.group)
   const meters = row.meters
-    .filter((m) => m.group === current)
+    .filter((m) => m.period === 'plan' || m.group === current)
     .sort((a, b) => priority[a.period] - priority[b.period])
   const label =
     agentTitle(row.item.kind) +
     ' ' +
     (row.quota.email || row.item.device) +
     ' ' +
-    meters.map((m) => periods[m.period] + '剩余 ' + m.remaining + '%').join('，')
+    meters.map((m) => (m.group || periods[m.period]) + '剩余 ' + m.remaining + '%').join('，')
   const show = (target: HTMLElement, fast = false) =>
     peek.show(target, () => <Details row={row} />, 'quota-detail', fast)
   return (
@@ -249,8 +253,15 @@ function previous(key: string): string[] {
     return []
   }
 }
+// Allocate about 15% of the actual sidebar to 24px meters with a 2px gap.
+const quotaRows = (height: number) => Math.max(1, Math.floor((height * 0.15) / 26))
 export function QuotaRail({ m }: { m: Model }) {
   const items = sources(m)
+  const rail = useRef<HTMLDivElement>(null)
+  const [capacity, resize] = useReducer(
+    (_: number, height: number) => quotaRows(height),
+    quotaRows(innerHeight),
+  )
   const key = 'panetide.quota-order.' + (m.stations.snapshot?.username || m.profile.account)
   const used = items.map((a) => a.choice)
   const deps = JSON.stringify(items.map((a) => [a.id, a.route, a.restoring]))
@@ -355,14 +366,21 @@ export function QuotaRail({ m }: { m: Model }) {
     const timer = window.setTimeout(expire, Math.min(2147483647, Math.max(0, wait) + 1))
     return () => clearTimeout(timer)
   }, [boundary, m.windowHidden])
+  useEffect(() => {
+    const host = rail.current?.closest('.rail')
+    if (!host) return
+    const observer = new ResizeObserver(() => resize(host.clientHeight))
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [!!all.length])
   if (!all.length) return null
   const show = (row: Row) => <Strip key={row.sources[0].choice} row={row} />
   return (
-    <div className="quota-rail">
-      {all.length > 4 && (
+    <div ref={rail} className="quota-rail">
+      {all.length > capacity && (
         <Popover.Root>
           <Popover.Trigger className="quota-more" aria-label="更多额度">
-            <ChevronUp size={13} />另 {all.length - 4} 个
+            <ChevronUp size={13} />另 {all.length - capacity} 个
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content
@@ -371,12 +389,12 @@ export function QuotaRail({ m }: { m: Model }) {
               className="menu quota-more-menu"
               collisionPadding={8}
             >
-              {all.slice(4).reverse().map(show)}
+              {all.slice(capacity).reverse().map(show)}
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
       )}
-      {all.slice(0, 4).reverse().map(show)}
+      {all.slice(0, capacity).reverse().map(show)}
     </div>
   )
 }

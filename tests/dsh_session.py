@@ -206,7 +206,13 @@ def run(home, server, images):
                         assert not resume
                         params["thread"] = m["thread"]
                     elif op == "loaded":
-                        assert m["imageInput"] is images and m["resumeOnly"] is resume
+                        assert m["imageInput"] is images and not m["resumeOnly"]
+                        if resume:
+                            assert any(
+                                row.get("kind") == "agentMessage"
+                                and row.get("text") == "HELLO_DSH"
+                                for row in seen
+                            )
                         if resume:
                             break
                         controls = next(

@@ -1,3 +1,4 @@
+import { drainHistory, storedAttachment, savedImage } from './chat/library'
 import { type Annotation, marksOf } from './chat/annotations'
 import { nativeStore, drainStore, put, text as getText, get, pack, unpack } from './desktopStore'
 import type { Letter } from './chat/delivery'
@@ -89,7 +90,7 @@ export async function flushDrafts() {
   window.dispatchEvent(new Event('panetide:commit-views'))
   await Promise.all([...activeQueues.values()].map((q) => q.commit()))
   await Promise.all(pending.values())
-  await drainStore()
+  await Promise.all([drainStore(), drainHistory()])
 }
 if (typeof window !== 'undefined') {
   const flush = async () => {
@@ -492,5 +493,58 @@ export class DraftQueue {
     }
     this.legacy = false
     this.saved = used
+  }
+}
+
+// The library owns the bytes. Edits can keep native pictures in place;
+// an independent branch must resolve its own copy before it is sent.
+export async function originalInput(
+  chat: string,
+  entry: import('./chat/turnLog').Entry,
+  branch = false,
+) {
+  const files: PendingFile[] = []
+  const saved = entry.attachments ?? []
+  for (const a of saved) {
+    const image = /^image\//.test(a.type)
+    if (image && !branch) continue
+    try {
+      files.push({ file: await storedAttachment(chat, a.key, a.name, a.type), image })
+    } catch {
+      files.push({ file: new File([], a.name, { type: a.type }), image, missing: true })
+    }
+  }
+  if (branch)
+    for (const picture of entry.images ?? []) {
+      if (saved.some((a) => a.key === picture.id)) continue
+      const file = await savedImage(chat, picture).catch(() => undefined)
+      files.push(
+        file ? { file, image: true } : { file: new File([], picture.name), missing: true, image: true },
+      )
+    }
+  const prefix = entry.quote && entry.quote.replace(/^/gm, '> ') + '\n\n'
+  const quoted = prefix && entry.text.startsWith(prefix)
+  return {
+    text: quoted ? entry.text.slice(prefix.length) : entry.text,
+    refs: entry.refs ?? [],
+    quote: quoted ? entry.quote! : '',
+    source: quoted ? entry.source || '' : '',
+    files,
+  }
+}
+
+export async function branchDraft(key: string, chat: string, entry: import('./chat/turnLog').Entry) {
+  const input = await originalInput(chat, entry, true)
+  if (!input.files.length && !input.refs.length && !input.quote)
+    return writeText(restoreDraft(key), input.text)
+  if (activeQueues.has(key)) throw Error('目标草稿已打开')
+  const queue = new DraftQueue(key)
+  try {
+    const rows = await queue.load()
+    if (rows.some((r) => r.text || r.quote || r.files.length || r.rows.length || r.refs?.length))
+      throw Error('目标已有草稿')
+    await queue.save(new Map([['', { key: '', ...input, delivery: { rows: [] } }]]))
+  } finally {
+    queue.release()
   }
 }

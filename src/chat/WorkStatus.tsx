@@ -1,3 +1,4 @@
+import { activityLabel } from './toolActivity'
 import { InlineError } from '../Feedback'
 import { SessionDetails } from './SessionDetails'
 import { useState, useEffect, useRef, useLayoutEffect } from 'react'
@@ -39,6 +40,14 @@ const kinds = {
 } as const
 
 export function runningLabel(e: Entry) {
+  const operation = activityLabel(e)
+  if (operation)
+    return (
+      <>
+        <operation.Icon size={15} />
+        <Shine title={operation.title} />
+      </>
+    )
   const k = e.action && Object.hasOwn(kinds, e.action) ? e.action : e.kind
   const [Icon, fallback] = Object.hasOwn(kinds, k)
     ? kinds[k as keyof typeof kinds]
@@ -131,12 +140,12 @@ type PhaseProps = {
   retryModels: () => void
 }
 // Let consecutive operations hand off without flashing a fallback between them.
-function BriefGap({ delay }: { delay: number }) {
+function BriefGap() {
   const [settled, settle] = useState(false)
   useEffect(() => {
-    const timer = window.setTimeout(() => settle(true), delay)
+    const timer = window.setTimeout(() => settle(true), 450)
     return () => clearTimeout(timer)
-  }, [delay])
+  }, [])
   return settled ? <Status title="正在思考" plain /> : null
 }
 // A warm reattach can finish in one paint. A transition from reconnecting
@@ -214,7 +223,7 @@ export function WorkStatus({
   }
   if (r.stopping) return <Status icon={Square} title="正在停止" />
   if (r.retrying) return <Status icon={RefreshCw} title={r.retrying} />
-  if (r.sending && r.progress.startsWith('正在上传'))
+  if (r.sending && (r.progress.startsWith('正在上传') || r.progress === '正在传输文件'))
     return <Status icon={Upload} title={r.progress} style={starting ? 'pt-starting' : ''} />
   if (starting && !r.busy) return <Status title={'正在启动 ' + agent} style="pt-starting" />
   if (
@@ -233,9 +242,7 @@ export function WorkStatus({
   )
     return null
   if (!summary && last && last.kind !== 'userMessage' && last.kind !== 'reasoning') {
-    const short =
-      last.kind === 'agentMessage' || (last.kind === 'commandExecution' && last.status === 'completed')
-    return <BriefGap key={last.id} delay={short ? 1000 : 5000} />
+    return <BriefGap key={last.id} />
   }
   return <Status plain title={summary || '正在思考'} />
 }

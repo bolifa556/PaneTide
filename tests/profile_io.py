@@ -116,3 +116,37 @@ with tempfile.TemporaryDirectory() as home:
         len(json.dumps(delta(2))),
         "bytes",
     )
+
+    assert save("Mirror", 0, [dict(id="one", structured=True)])["ok"]
+
+    def journal(payload, **options):
+        return call(
+            "Mirror",
+            **{
+                **dict(
+                    journal=payload,
+                    chat="one",
+                    device="pc",
+                    route="r",
+                    linkKey="secretMirror",
+                ),
+                **options,
+            },
+        )
+
+    assert journal(dict(inspect=True))["current"]
+    assert journal(dict(expected=None, v="1", head="abc", put={"one": "hello"}))["ok"]
+    assert journal(dict(inspect=True)) == dict(v="1", head="abc")
+    assert journal(dict(expected="1", get=["one"]))["data"] == ["hello"]
+    assert journal(dict(expected="stale", put={"one": "stale"}))["conflict"]
+    for wrong in [dict(linkKey="secretA"), dict(chat="other"), dict(route="old")]:
+        try:
+            journal(dict(inspect=True), **wrong)
+        except subprocess.CalledProcessError:
+            continue
+        raise AssertionError("must reject a different identity")
+    assert save("Mirror", 1, [], patch=True, removed=["one"])["ok"]
+    import sqlite3
+
+    with sqlite3.connect(Path(home) / ".panetide/users/Mirror/index.db") as db:
+        assert not db.execute("SELECT 1 FROM mirror").fetchone()

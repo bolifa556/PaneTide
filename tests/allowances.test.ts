@@ -294,3 +294,30 @@ test('only confirmed pools with matching windows share a refresh, with a fallbac
     vi.useRealTimers()
   }
 })
+
+test('a base weekly window and two model pools never overwrite one another, even on a cold account read', () => {
+  const choice = 'device:claude:live'
+  const id = quotaId('claude', choice)
+  quotas.remember(id, choice, { email: 'fixture@example.com' })
+  try {
+    receiveQuota('claude', choice, [
+      { period: 'week', remaining: 57 },
+      { period: '5h', remaining: 89 },
+      { group: 'Opus weekly', period: 'week', remaining: 18 },
+      { group: 'Sonnet weekly', period: 'week', remaining: 69 },
+    ])
+    receiveQuota('claude', choice, [{ group: 'Opus weekly', period: 'week', remaining: 11 }])
+    const q = quotas.peek(id)!
+    expect(q.remaining).toBe(57)
+    expect(q.meters).toHaveLength(4)
+    expect(q.meters?.find((m) => m.group === 'Opus weekly')?.remaining).toBe(11)
+    expect(q.meters?.find((m) => m.group === 'Sonnet weekly')?.remaining).toBe(69)
+    expect(q.meters?.find((m) => m.period === 'week' && !m.group)?.remaining).toBe(57)
+  } finally {
+    quotas.invalidate(choice)
+  }
+})
+
+test('a bare legacy balance does not invent a weekly window', () => {
+  expect(quotaMeters({ remaining: 86 })).toEqual([])
+})

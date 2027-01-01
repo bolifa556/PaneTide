@@ -316,6 +316,7 @@ test('Desktop association can prepare a private runtime without installing anoth
   await button(page, '关联已有应用 Codex').click()
   await expect(page.getByText('配置运行环境')).toHaveCount(0)
   await expect(page.locator('.folder-picker')).toBeVisible()
+  expect(await page.evaluate(() => (window as any).installedEnvironment)).toBeFalsy()
   await button(page, '选择').click()
   await page
     .locator('.program-results')
@@ -408,7 +409,7 @@ test('manual updates use the selected registration only, offer recovery and neve
       {
         key: 'q',
         kind: 'qoder',
-        name: 'Qoder',
+        name: 'Qoder CN',
         path: '/Users/test/Apps/qoder/qoder',
         version: '1.2.6',
         problem: '',
@@ -554,11 +555,11 @@ test('manual agent search keeps the original folder and filter on no results', a
     ;(window as any).findMatches = {}
   })
   await local(page)
-  await button(page, '添加 Qoder').click()
-  await button(page, '关联已有应用 Qoder').click()
+  await button(page, '添加 Qoder CN').click()
+  await button(page, '关联已有应用 Qoder CN').click()
   const filter = page.getByPlaceholder('搜索当前目录')
   await filter.fill('Code')
-  await button(page, '自动查找 Qoder').click()
+  await button(page, '自动查找 Qoder CN').click()
   await expect(page.locator('.folder-picker [role=alert]')).toContainText('常用位置未找到程序')
   await expect(filter).toHaveValue('Code')
   await expect(page.locator('.program-results')).toHaveCount(0)
@@ -637,8 +638,8 @@ test('same server path on host and Docker has distinct programs, common search a
     true,
   )
   await button(page, '添加 Agent').click()
-  await button(page, '添加 Qoder').click()
-  await button(page, '下载并授权 Qoder').click()
+  await button(page, '添加 Qoder CN').click()
+  await button(page, '下载并授权 Qoder CN').click()
   await expect(button(page, '选择安装位置')).toBeVisible()
   expect(await page.evaluate(() => (window as any).setupCalls.at(-1).native)).toBe(true)
   await button(page, '选择安装位置').click()
@@ -745,7 +746,7 @@ test('unsupported sign-out is absent, Desktop warns about shared login and the n
         kind: 'qoder',
         key: 'q',
         path: '/usr/local/bin/qoder',
-        name: 'Qoder',
+        name: 'Qoder CN',
         version: '1.2.6',
         problem: '',
       },
@@ -905,19 +906,23 @@ test('a stopped Docker environment leaves the host available on first associatio
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  const message = page.locator('.runtime-unavailable')
-  await expect(message).toContainText('启动环境 暂不可用')
-  await shot(page, 'runtime-offline')
+  await expect(page.locator('.server-name').first()).toBeVisible()
+  await expect(page.locator('.catalog-row')).toHaveCount(0)
   expect(await page.evaluate(() => (window as any).environmentChecks)).toBeUndefined()
-  await message.getByRole('button', { name: '切换到服务器' }).click()
+  await page.locator('.server-name').first().click()
+  await button(page, '添加 Agent').click()
   await button(page, '添加 Codex').click()
   await button(page, '关联已有应用 Codex').click()
+  const message = page.locator('.catalog-row:first-child + .catalog-error')
+  await expect(message).toContainText('Docker 未启动')
+  await shot(page, 'runtime-offline')
+  await message.getByRole('button', { name: '切换到服务器' }).click()
   await expect(page.locator('.folder-picker aside [aria-pressed=true]')).toHaveText('服务器')
   await expect(page.getByText('host-tools')).toBeVisible()
   await page.keyboard.press('Escape')
   expect(
     await page.evaluate(() => (window as any).environmentChecks.map((s: any) => s.destination.native)),
-  ).toEqual([true])
+  ).toEqual([false, true])
   expect(await page.evaluate(() => (window as any).inspectionsHost)).toBe(1)
 })
 test('failed preflight explains the failure alongside the chosen program and changes location in place', async ({
@@ -977,7 +982,7 @@ test('remove only offers an opt-in uninstall for a verified managed program, and
       {
         key: 'pkg',
         kind: 'qoder',
-        name: 'Qoder',
+        name: 'Qoder CN',
         version: '1.2.7',
         problem: '',
         path: '/Users/test/PaneTide/agents/qoder/qoder',

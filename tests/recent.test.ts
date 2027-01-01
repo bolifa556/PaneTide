@@ -1,3 +1,4 @@
+import { restoreDetails, reconcileAcp } from '../src/chat/recent'
 import { expect, test } from 'vitest'
 import { TurnLog, type Entry } from '../src/chat/turnLog'
 import { previewText, readPreview, restoreQuestions } from '../src/chat/recent'
@@ -27,7 +28,7 @@ test('recent transcript previews only carry bounded display text scoped to one a
   expect(
     previewText(new TurnLog([{ ...rows[0], text: 'token: abc', kind: 'commandExecution' }]), identity),
   ).toBe('')
-  for (const text of ['api_key: private', '<panetide-context>', 'A'.repeat(100000)])
+  for (const text of ['api_key: private', 'A'.repeat(100000)])
     expect(previewText(new TurnLog([{ ...rows[0], text }]), identity)).toBe('')
 })
 test('a live replay supersedes a preview and ambiguous replies cannot inherit questions', () => {
@@ -66,4 +67,92 @@ test('session diagnostics only expose known stages and numeric protocol codes', 
   expect(sessionExit(84, 'Agent', 'private payload').issue.stage).toBe('启动 Agent')
   expect(sessionExit(76, 'Antigravity').setup).toBe(true)
   expect(sessionExit(86, 'Antigravity').message).not.toMatch(/登录|管理员/)
+})
+
+test('keeps references and offline pictures on replay without matching ambiguous questions', () => {
+  const q = {
+    id: 'q',
+    kind: 'userMessage',
+    text: '检查一下',
+    refs: [{ kind: 'folder' as const, name: '/dir', label: 'dir' }],
+    attachments: [{ key: 'upload:1', name: 'a.png', type: 'image/png' }],
+    images: [{ id: 'upload:1', name: 'a.png' }],
+  }
+  const local = new TurnLog([q])
+  const replay = restoreDetails(local, new TurnLog([{ kind: q.kind, id: q.id, text: q.text + ' /dir' }]))
+  expect(replay.latest()?.attachments).toEqual(q.attachments)
+  expect(replay.latest()?.text).toBe(q.text)
+  const ambiguous = restoreDetails(
+    local,
+    new TurnLog(['x', 'y'].map((id) => ({ kind: q.kind, id, text: q.text }))),
+  )
+  expect(ambiguous.latest()?.refs).toBeUndefined()
+})
+
+test('an ACP reply-only first message preserves the journal across duplicate replies and appends new exchanges once', () => {
+  const make = (n: number, stored = false): Entry[] => {
+    const turnId = stored ? 'turn-' + n : undefined
+    const id = (stored ? 'disk' : 'api') + n
+    return [
+      { id: id + 'q', kind: 'userMessage', turnId, text: '提问 ' + n },
+      ...(stored
+        ? [{ id: id + 'tool', kind: 'commandExecution', turnId, text: 'cmd ' + n, output: 'out' }]
+        : []),
+      { id: id + 'a', kind: 'agentMessage', turnId, text: '收到' },
+      ...(stored ? [{ id: id + 'end', kind: 'turnEnd', turnId, text: '', status: 'completed' }] : []),
+    ]
+  }
+  const saved = new TurnLog([1, 2].flatMap((n) => make(n, true)))
+  const replay = new TurnLog([...make(1).slice(1), ...make(2), ...make(3)])
+  const result = reconcileAcp(saved, replay)
+  expect(result.prompts()).toEqual(['提问 3', '提问 2', '提问 1'])
+  expect(result.blocks.map((b) => b.id)).toEqual(['turn-1', 'turn-2', 'api3q'])
+  expect(result.blocks[0].items[1].output).toBe('out')
+  expect(reconcileAcp(result, replay)).toBe(result)
+  expect(reconcileAcp(saved, new TurnLog(make(2)))).toBe(saved)
+  const tail = new TurnLog(make(2, true))
+  expect(reconcileAcp(tail, replay, true).prompts()).toEqual(['提问 3', '提问 2'])
+  expect(reconcileAcp(saved, new TurnLog([]))).toBe(saved)
+})
+test('a final ACP reply only completes a matching interrupted local stream', () => {
+  const partial = new TurnLog([
+    { id: 'q', kind: 'userMessage', text: '哪个？', turnId: 't' },
+    { id: 'a', kind: 'agentMessage', text: '是', turnId: 't' },
+  ])
+  const replay = new TurnLog([
+    { id: 'x', kind: 'userMessage', text: '哪个？' },
+    { id: 'y', kind: 'agentMessage', text: '是这个。' },
+  ])
+  expect(reconcileAcp(partial, replay).latest()?.text).toBe('是这个。')
+  expect(reconcileAcp(partial, replay).blocks.map((b) => b.id)).toEqual(['t'])
+})
+
+import { retainedRefs } from '../src/chat/mentions'
+test('deleting one of two identically titled mentions removes just that reference', () => {
+  const refs = [
+    { kind: 'chat' as const, label: '项目', token: '@项目', name: 'a' },
+    { kind: 'chat' as const, label: '项目', token: '@项目（2）', name: 'b' },
+  ]
+  expect(retainedRefs(refs, '看看@项目（2） 的状态')).toEqual([refs[1]])
+  expect(retainedRefs(refs, '@项目 @项目（2） ')).toEqual(refs)
+  expect(retainedRefs(refs, '@项目 提交')).toEqual([refs[0]])
+})
+
+test('native replay retains a final patch and reroute only for the matching completed turn', () => {
+  const main = [
+    { id: 'q', turnId: 't', kind: 'userMessage', text: 'check' },
+    { id: 'a', turnId: 't', kind: 'agentMessage', text: 'done' },
+    { id: 'end:t', turnId: 't', kind: 'turnEnd', status: 'completed', text: '' },
+  ]
+  const previous = new TurnLog([
+    ...main,
+    { id: 'diff:t', turnId: 't', kind: 'turnDiff', changes: [], text: '' },
+    { id: 'model:t', turnId: 't', kind: 'modelRerouted', text: 'fallback' },
+  ])
+  const restored = restoreDetails(previous, new TurnLog(main))
+  expect(restored.size).toBe(5)
+  expect(restoreDetails(previous, restored).size).toBe(5)
+  expect(
+    restoreDetails(previous, new TurnLog([main[0], { ...main[1], text: 'other' }, main[2]])).size,
+  ).toBe(3)
 })

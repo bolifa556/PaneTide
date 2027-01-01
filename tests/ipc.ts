@@ -1,3 +1,4 @@
+import { dockRight } from './dockRight'
 import type { Page } from '@playwright/test'
 // Isolated local frontend fixture. Rust's opt-in integration tests exercise real OpenSSH and Codex.
 export async function mockIpc(page: Page) {
@@ -406,6 +407,12 @@ export async function mockIpc(page: Page) {
           case 'ssh_alive':
             return !w.deadMaster
           case 'bootstrap':
+            // Reconstruct the server state, not just the boot response. The
+            // next preferences write must not discard chats saved before reload.
+            if (!w.deadMaster && profile.version === 1) {
+              const stored = JSON.parse(sessionStorage.getItem(key) ?? 'null')
+              if (stored?.profile) Object.assign(profile, structuredClone(stored.profile))
+            }
             if (w.mockInstances) Object.assign(profile, { instances: w.mockInstances })
             if (w.blankAccount)
               profile.chats = JSON.parse(sessionStorage.getItem(key) ?? 'null')?.profile?.chats || []
@@ -574,6 +581,7 @@ export async function mockIpc(page: Page) {
           case 'attach': {
             ;(w.bindings ??= []).push(args.workspace)
             counter.attach++
+            ;(w.openRequests ??= []).push(args.request)
             channels.set(args.request.channelId, [args.data.id, args.exit.id])
             counter.takeover.push(args.request.takeover)
             if (args.structured) {
@@ -605,6 +613,7 @@ export async function mockIpc(page: Page) {
                       ? { nativeDelete: w.nativeDelete }
                       : {
                           recoverable: true,
+                          nativeDelete: w.nativeDelete,
                           steer: true,
                           images: true,
                           files: true,
@@ -687,6 +696,7 @@ export async function mockIpc(page: Page) {
                 if (msg.op === 'inspect')
                   emit({
                     type: 'summary',
+                    requestId: msg.requestId,
                     id: msg.id,
                     name: 'Orion',
                     status: 'active',
@@ -949,7 +959,12 @@ export async function mockIpc(page: Page) {
             if (w.captureImage) w.pictureBytes = args.slice(0)
             w.attachments.push({ bytes: args.byteLength, ...opts?.headers })
             if (+opts.headers['x-offset'] + args.byteLength < +opts.headers['x-length']) return ''
-            return '/home/dev/.panetide/tmp/uploads/test/' + atob(opts.headers['x-filename'])
+            return (
+              '/home/dev/.panetide/tmp/uploads/test/' +
+              new TextDecoder().decode(
+                Uint8Array.from(atob(opts.headers['x-filename']), (c) => c.charCodeAt(0)),
+              )
+            )
           case 'write_terminal':
             counter.writes.push(args.data)
             if (
@@ -1079,7 +1094,7 @@ export async function mockIpc(page: Page) {
             ;(w.programRequests ??= []).push(args)
             if (args.request.find) {
               if (w.findBarrier) await w.findBarrier
-              return w.findMatches ?? { codex: ['/usr/bin/codex'], qoder: ['/usr/bin/qoder'] }
+              return w.findMatches ?? { codex: ['/usr/bin/codex'], qoder: ['/usr/bin/qoderclicn'] }
             }
             if (!args.choose && args.request.path === '/opt/tools/codex') {
               return {
@@ -1137,7 +1152,18 @@ export async function mockIpc(page: Page) {
                 (!n.startsWith('.') || r.hidden) &&
                 n.toLowerCase().includes((r.filter || '').toLowerCase()),
             )
-            return { path, folders: visible, count: visible.length, writable: true }
+            const files = r.includeFiles
+              ? ['README.md', '构建清单.csv'].filter((n) =>
+                  n.toLowerCase().includes((r.filter || '').toLowerCase()),
+                )
+              : []
+            return {
+              path,
+              folders: [...visible, ...files],
+              files,
+              count: visible.length + files.length,
+              writable: true,
+            }
           }
           case 'native_busy':
             return !!w.desktopBusy
@@ -1164,6 +1190,8 @@ export async function mockIpc(page: Page) {
           case 'delete_chat': {
             ;(w.removalTrace ??= []).push('delete')
             w.deleteCalls = (w.deleteCalls || 0) + 1
+            ;(w.deletions ??= []).push(args)
+            if (w.failDeleteAt === w.deleteCalls) throw '测试设备连接已断开'
             if (w.failDelete) throw '此对话正在另一台设备上使用'
             w.deleted = args
             profile.chats = profile.chats.filter((h) => h.id !== args.chatId)
@@ -1301,11 +1329,132 @@ export async function mockIpc(page: Page) {
           case 'server_quota':
             w.quotaLookups = (w.quotaLookups || 0) + 1
             if (w.quotaBarrier) await w.quotaBarrier
-            return w.quotaData ?? { email: 'alex@example.com', remaining: 86 }
+            return (
+              w.quotaData ?? { email: 'alex@example.com', meters: [{ period: 'week', remaining: 86 }] }
+            )
+          case 'sync_history': {
+            if (w.exchange) return w.exchange(args)
+            return false
+          }
+          case 'library_file':
+            if (w.attachmentUnavailable) throw Error('missing')
+            return w.fixtureAttachment?.slice(0) ?? new ArrayBuffer(0)
+          case 'library_query': {
+            const q = args.query
+            if (q.op === 'claimMessage') {
+              const item = w.incoming?.[q.requestId]
+              if (item) delete w.incoming[q.requestId]
+              return item
+            }
+            if (['reportMessage', 'finishReference', 'cancelWait'].includes(q.op)) {
+              ;(w.reports ??= []).push(q)
+              return true
+            }
+            if (q.op === 'reference') {
+              w.references = q
+              return true
+            }
+            if (q.op === 'move') {
+              w.movedHistory = q.name + '/conversations'
+              return w.movedHistory
+            }
+            const key = 'library:' + q.chat + ':' + (q.room || '')
+            const state = JSON.parse(sessionStorage.getItem(key) || '{"turns":[],"revision":0}')
+            if (q.op === 'delete' || q.op === 'removeRoom') {
+              sessionStorage.removeItem(key)
+              return
+            }
+            if (q.op === 'rooms') {
+              const prefix = 'library:' + q.chat + ':'
+              return Object.keys(sessionStorage)
+                .filter((k) => k.startsWith(prefix))
+                .map((k) => ({
+                  id: k.slice(prefix.length),
+                  meta: JSON.parse(sessionStorage.getItem(k)!).meta,
+                }))
+            }
+            if (q.op === 'search') {
+              const found: Record<string, any[]> = {}
+              for (const id of q.chats) {
+                const prefix = 'library:' + id + ':'
+                for (const key of Object.keys(sessionStorage).filter((key) => key.startsWith(prefix))) {
+                  const room = key.slice(prefix.length)
+                  if (/^(worker|draft):/.test(room)) continue
+                  const list = JSON.parse(sessionStorage.getItem(key)!).turns
+                  for (const block of list)
+                    for (const e of block.items)
+                      if (
+                        ['userMessage', 'agentMessage'].includes(e.kind) &&
+                        e.text?.toLowerCase().includes(q.query)
+                      )
+                        (found[id] ??= []).push({
+                          id: e.id,
+                          room,
+                          turn: e.turnId,
+                          snippet: e.text,
+                          count: e.text.toLowerCase().split(q.query).length - 1,
+                          user: e.kind === 'userMessage',
+                        })
+                }
+              }
+              return found
+            }
+            if (q.op === 'write') {
+              let turns = state.turns
+              const extra = []
+              if (q.replace) turns = []
+              if (q.until)
+                turns = turns.slice(
+                  0,
+                  turns.findIndex((b: any) => b.id === q.until),
+                )
+              for (const t of q.turns || []) {
+                const n = turns.findIndex((v: any) => v.id === t.id)
+                if (n >= 0) turns[n] = t
+                else if (q.prepend) extra.push(t)
+                else turns.push(t)
+              }
+              if (extra.length)
+                turns.splice(
+                  Math.max(
+                    0,
+                    turns.findIndex((v: any) => v.id === q.beforeTurn),
+                  ),
+                  0,
+                  ...extra,
+                )
+              sessionStorage.setItem(
+                key,
+                JSON.stringify({
+                  ...state,
+                  turns,
+                  complete: q.complete ?? state.complete,
+                  meta: { ...state.meta, ...q.meta },
+                  revision: state.revision + 1,
+                }),
+              )
+              return null
+            }
+            const end =
+                q.beforeTurn != null
+                  ? Math.max(
+                      0,
+                      state.turns.findIndex((entry: any) => entry.id === q.beforeTurn),
+                    )
+                  : (q.before ?? state.turns.length),
+              begin = Math.max(0, end - (q.limit || 30))
+            return { ...state, turns: state.turns.slice(begin, end), before: begin || null }
+          }
           case 'usage_local':
           case 'usage_remote':
             return {
               path: cmd === 'usage_local' ? '/Users/dev/.panetide/desktop' : '/home/dev/.panetide',
+              ...(cmd === 'usage_local'
+                ? {
+                    history: 650000,
+                    historyPath: w.movedHistory || '/Users/dev/.panetide/desktop/conversations',
+                  }
+                : {}),
               bytes: 2080000,
               cache: 12400,
               plugins: 1200000,
@@ -1370,6 +1519,10 @@ export async function mockIpc(page: Page) {
             return
           }
           case 'station_index': {
+            if (args.input.op === 'lease') {
+              if (!w.lease) return { state: 'closed' }
+              return w.lease(args.input)
+            }
             if (args.input.op === 'models')
               return w.deviceModels || previewMenu(args.input, menuModels())
             if (w.historyFixture && !w.projectsFixture)
@@ -1595,9 +1748,7 @@ export async function splitLegacy(page: Page, bottom = false) {
     if (await page.locator('.pane[data-id="' + id + '"]').count()) continue
     const row = page.locator('[data-chat="' + id + '"]').first()
     if (!(await row.isVisible())) continue
-    await row.click({ button: 'right' })
-    await page.getByRole('menuitem', { name: '在分屏中打开' }).hover()
-    await page.getByRole('menuitem', { name: bottom ? '移到下方' : '移到右侧' }).click()
+    await dockRight(page, row, bottom)
     await page.locator('.pane[data-id="' + id + '"]').waitFor()
     return
   }

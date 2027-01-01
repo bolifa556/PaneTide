@@ -343,21 +343,20 @@ def legacy_qoder_project(session, runtime, stable):
     except ValueError:
         return
     prefix = re.sub(r"[^a-zA-Z0-9]", "-", str(runtime) + "/")
-    for profile in (".qoder", ".qoder-cn"):
-        projects = HOME / profile / "projects"
-        if not projects.is_dir() or projects.is_symlink():
+    projects = HOME / ".qoder-cn" / "projects"
+    if not projects.is_dir() or projects.is_symlink():
+        return
+    current = projects / re.sub(r"[^a-zA-Z0-9]", "-", str(stable))
+    if not current.is_symlink() and (current / (session + ".jsonl")).is_file():
+        return
+    for project in projects.glob(prefix + "tmp????????"):
+        suffix = project.name[len(prefix) :]
+        if not re.fullmatch(r"tmp[a-z0-9_-]{8}", suffix) or project.is_symlink():
             continue
-        current = projects / re.sub(r"[^a-zA-Z0-9]", "-", str(stable))
-        if not current.is_symlink() and (current / (session + ".jsonl")).is_file():
-            return
-        for project in projects.glob(prefix + "tmp????????"):
-            suffix = project.name[len(prefix) :]
-            if not re.fullmatch(r"tmp[a-z0-9_-]{8}", suffix) or project.is_symlink():
-                continue
-            record = project / (session + ".jsonl")
-            if record.is_file() and not record.is_symlink():
-                # In Qoder's project key an underscore becomes a hyphen.
-                return runtime / suffix.replace("-", "_")
+        record = project / (session + ".jsonl")
+        if record.is_file() and not record.is_symlink():
+            # In Qoder's project key an underscore becomes a hyphen.
+            return runtime / suffix.replace("-", "_")
 
 
 @contextlib.contextmanager
@@ -601,12 +600,18 @@ def provider(programs):
             scoped = req.get("sessionRoute") is True and bool(marker)
             if scoped:
                 env["PANETIDE_TOOL_SESSION"] = marker
+            cmd = [exe, *args]
+            if kind == "claude":
+                # Launch the adapter beside the CLI in the provider's context.
+                # Only the fixed provider manifest supplies executable paths.
+                env.update(CLAUDE_CODE_EXECUTABLE=exe, CLAUDE_AGENT_ACP_PROTOCOL="v1")
+                cmd = ["node", str(BASE / "claude.mjs")]
             link = listen_file(endpoint)
             (folder / "route").write_text(str(route))
             with (
                 acp_folder(kind, req, folder) as cwd,
                 subprocess.Popen(
-                    [exe, *args],
+                    cmd,
                     cwd=cwd,
                     env=env,
                     stdin=subprocess.PIPE,
@@ -643,6 +648,10 @@ def provider(programs):
     }
     if kind == "qoder":
         options["login"] = ["status", "--output", "json"]
+    if kind == "claude":
+        options["login"] = ["auth", "status"]
+    if kind == "antigravity":
+        options["cleanHelp"] = ["conversations", "clean", "--help"]
     if op == "usage" and kind != "antigravity":
         raise ValueError()
     if op == "quota":
@@ -667,12 +676,13 @@ def provider(programs):
             check=False,
             timeout=25,
         )
-    if kind == "qoder" and op == "login":
-        active = json.loads(result.stdout).get("logged_in")
+    if kind in ("qoder", "claude") and op == "login":
+        key = "logged_in" if kind == "qoder" else "loggedIn"
+        active = json.loads(result.stdout).get(key)
         if not isinstance(active, bool):
             raise ValueError()
         send_header(1, {"code": 0 if active else 1})
-        return write_all(1, json.dumps({"logged_in": active}).encode())
+        return write_all(1, json.dumps({key: active}).encode())
     send_header(1, {"code": result.returncode})
     write_all(1, result.stdout or result.stderr)
 
@@ -750,6 +760,8 @@ def run_acp(kind):
                     event = json.loads(line)
                     if event.get("method") in (
                         "session/new",
+                        "session/options",
+                        "session/fork",
                         "session/load",
                         "session/resume",
                     ):
@@ -832,7 +844,7 @@ def daemon():
         stdout=subprocess.DEVNULL,
     ) as proc:
         try:
-            for i in range(60):
+            for _ in range(60):
                 if proc.poll() is not None:
                     raise RuntimeError("执行组件启动失败")
                 try:
@@ -1001,8 +1013,10 @@ def main():
     op = {
         ("--version",): "version",
         ("status", "--output", "json"): "login",
+        ("auth", "status"): "login",
         ("login", "status"): "login",
         ("login", "--status"): "login",
+        ("conversations", "clean", "--help"): "cleanHelp",
         ("usage", "--json"): "usage",
         ("panetide-quota",): "quota",
         ("panetide-index",): "index",

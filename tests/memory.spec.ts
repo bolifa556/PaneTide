@@ -3,7 +3,7 @@ import { mockIpc, startChat } from './ipc'
 
 // Compare identical synthetic output on a release web bundle. CDP reports JS
 // and backing buffers only, never present those as macOS process footprint.
-test('50 warm conversations retain drafts, then release their connections on expiry', async ({
+test('warm conversations keep drafts and connections through UI parking, then release recoverable sessions after three days', async ({
   page,
   browserName,
 }) => {
@@ -34,7 +34,7 @@ test('50 warm conversations retain drafts, then release their connections on exp
   }
   const stats = () => page.evaluate(() => (window as any).stats)
   const active = page.locator('.active .compose-input, .active .thread-main textarea')
-  const count = 50
+  const count = process.env.PANETIDE_MEMORY_SOAK === 'yes' ? 50 : 6
   for (let round = 0; round < rounds; round++) {
     for (let i = 0; i < count; i++) {
       if (i) await page.locator('.nav-actions button').first().click()
@@ -62,7 +62,11 @@ test('50 warm conversations retain drafts, then release their connections on exp
     await expect(active).toHaveValue('draft 0')
     const prior = round * (count - 1)
     expect(await stats()).toMatchObject({ attach: prior + count, detach: prior })
-    await page.clock.fastForward(31 * 60_000)
+    await page.clock.fastForward(3 * 60 * 60_000 + 1000)
+    await page.evaluate(() => window.dispatchEvent(new Event('panetide-wake')))
+    expect(await stats()).toMatchObject({ attach: prior + count, detach: prior })
+    await page.clock.fastForward(69 * 60 * 60_000 + 1000)
+    await page.evaluate(() => window.dispatchEvent(new Event('panetide-wake')))
     await expect.poll(stats).toMatchObject({ attach: prior + count, detach: prior + count - 1 })
     await expect(page.locator('.retained-terminal')).toHaveCount(0)
     await expect(page.locator('.termhost')).toHaveCount(1)

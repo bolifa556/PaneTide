@@ -20,6 +20,7 @@ import {
   Eye,
   EyeOff,
   Folder,
+  FileText,
   FolderOpen,
   FolderPlus,
   LoaderCircle,
@@ -104,6 +105,7 @@ export function FolderPicker({
   find,
   source,
   boundary,
+  chooseMany,
   device,
   session,
   m,
@@ -114,13 +116,14 @@ export function FolderPicker({
 }: {
   device?: string
   boundary?: string
+  chooseMany?: (selected: { path: string; file: boolean }[]) => Promise<void>
   source?: { slot: string; select: (s: string) => void }
   runtime?: { label: string; native: boolean; select: (host: boolean) => void }
   find?: { label: string; run: () => Promise<ProgramMatch[]> }
   session: ReturnType<typeof directorySession>
   m: Model
   initial: string
-  purpose: 'reference' | 'default' | 'project' | 'program' | 'install' | 'environment'
+  purpose: 'history' | 'reference' | 'default' | 'project' | 'program' | 'install' | 'environment'
   choose: (path: string, native?: boolean) => Promise<void>
   close: () => void
 }) {
@@ -132,6 +135,8 @@ export function FolderPicker({
   const [editing, setEditing] = useState(false)
   const [address, setAddress] = useState(initial)
   const [selected, setSelected] = useState('')
+  const [selection, selectMany] = useState<string[]>([])
+  const reference = purpose === 'reference'
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -173,7 +178,12 @@ export function FolderPicker({
     clearTimeout(timer.current)
     const serial = ++seq.current
     const append = mode === 'append'
-    const query = { hidden, filter: mode === 'replace' || append ? filter : '', ...request }
+    const query = {
+      ...(reference ? { includeFiles: true } : {}),
+      hidden,
+      filter: mode === 'replace' || append ? filter : '',
+      ...request,
+    }
     setOpening(request.path !== path ? request.path : '')
     setLoading(true)
     setError('')
@@ -198,6 +208,7 @@ export function FolderPicker({
       setDraft(null)
       if (!append) {
         setSelected(next.selected || '')
+        selectMany([])
         list.current?.scrollTo(0, 0)
       }
       setHistory((old) => {
@@ -305,12 +316,13 @@ export function FolderPicker({
       }
       if (e.key === 'Enter' && selected) {
         e.preventDefault()
-        if (isProgramFile(selected)) void confirm()
+        if (isProgramFile(selected) || selection.length > 1) void confirm()
         else void load({ path: destination })
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         const idx = page.folders.indexOf(selected) + (e.key === 'ArrowDown' ? 1 : -1)
+        selectMany([])
         setSelected(page.folders[Math.max(0, Math.min(idx, page.folders.length - 1))] || '')
         requestAnimationFrame(() =>
           list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }),
@@ -333,6 +345,13 @@ export function FolderPicker({
   async function confirm(value = destination) {
     if (locked || loading || !page || draft !== null || editing || value === home) return
     await submit(async () => {
+      if (chooseMany) {
+        return await chooseMany(
+          selection.length
+            ? selection.map((n) => ({ path: join(path, n), file: !!page.files?.includes(n) }))
+            : [{ path: value, file: !!page.files?.some((n) => join(path, n) === value) }],
+        )
+      }
       if (!program) return await choose(value)
       const match = await session.resolve(value)
       if (Array.isArray(match)) results(match.map((path) => ({ path, native: runtime?.native })))
@@ -404,7 +423,7 @@ export function FolderPicker({
                     type="button"
                     key={s.id}
                     disabled={!m.servers.get(s.id) || locked}
-                    aria-pressed={s.id === source.slot}
+                    aria-pressed={!device && s.id === source.slot}
                     onClick={() => source.select(s.id)}
                   >
                     <Server />
@@ -426,10 +445,12 @@ export function FolderPicker({
                     : purpose === 'environment'
                       ? '选择环境位置'
                       : purpose === 'reference'
-                        ? '引用文件夹'
+                        ? '引用文件'
                         : purpose === 'project'
                           ? '选择工作区'
-                          : '选择默认目录'}
+                          : purpose === 'history'
+                            ? '选择聊天记录存储位置'
+                            : '选择默认目录'}
               </Dialog.Title>
               {program && find && !choices.length && (
                 <button
@@ -636,6 +657,7 @@ export function FolderPicker({
             <div
               className="folder-list"
               role="listbox"
+              aria-multiselectable={reference || undefined}
               aria-label="文件夹"
               ref={list}
               tabIndex={0}
@@ -693,12 +715,33 @@ export function FolderPicker({
                   role="option"
                   className="folder-entry"
                   key={name}
-                  aria-selected={opening ? opening === join(path, name) : selected === name}
+                  aria-selected={
+                    opening
+                      ? opening === join(path, name)
+                      : selection.length
+                        ? selection.includes(name)
+                        : selected === name
+                  }
                   disabled={locked || loading}
                   tabIndex={-1}
                   title={name}
-                  onClick={() => {
-                    setSelected(name)
+                  onClick={(e) => {
+                    if (reference && page) {
+                      const from = page.folders.indexOf(selected),
+                        to = page.folders.indexOf(name)
+                      const toggle =
+                        e.metaKey || e.ctrlKey || (e.target as Element).closest('.ref-toggle')
+                      const next =
+                        e.shiftKey && from >= 0
+                          ? page.folders.slice(Math.min(from, to), Math.max(from, to) + 1)
+                          : toggle
+                            ? selection.includes(name)
+                              ? selection.filter((n) => n !== name)
+                              : [...selection, name]
+                            : [name]
+                      selectMany(next)
+                      setSelected(next.includes(name) ? name : next.at(-1) || '')
+                    } else setSelected(name)
                     setDraft(null)
                     setError('')
                   }}
@@ -708,8 +751,13 @@ export function FolderPicker({
                       : void load({ path: join(path, name) })
                   }
                 >
-                  {isProgramFile(name) ? <SquareTerminal /> : <Folder />}
+                  {isProgramFile(name) ? reference ? <FileText /> : <SquareTerminal /> : <Folder />}
                   <span>{name}</span>
+                  {reference && (
+                    <i className="ref-toggle" title="多选">
+                      {selection.includes(name) && <Check />}
+                    </i>
+                  )}
                   {!isProgramFile(name) && (
                     <ChevronRight
                       aria-label="进入目录"
@@ -724,7 +772,13 @@ export function FolderPicker({
               {!loading && !error && !page?.count && draft === null && (
                 <div className="folder-empty">
                   <FolderOpen />
-                  {filter ? '没有匹配项' : program ? '这里没有程序或文件夹' : '这里还没有文件夹'}
+                  {filter
+                    ? '没有匹配项'
+                    : program
+                      ? '这里没有程序或文件夹'
+                      : reference
+                        ? '这里还没有文件'
+                        : '这里还没有文件夹'}
                 </div>
               )}
               {page && page.count > page.folders.length && (
@@ -745,7 +799,9 @@ export function FolderPicker({
                   ? device
                     ? '选择应用、程序文件或安装目录'
                     : '选择程序文件或安装目录'
-                  : opening || destination}
+                  : selection.length > 1
+                    ? '已选择 ' + selection.length + ' 项'
+                    : opening || destination}
               </div>
             )}
           </section>

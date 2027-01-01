@@ -472,9 +472,30 @@
 .storage-meter small:before {
   background: var(--accent);
 }
-.storage-meter i:nth-child(2),
-.storage-meter small:nth-of-type(2):before {
+.storage-meter i.plugin-size,
+.storage-meter small.plugin-size:before {
   opacity: 0.55;
+}
+.storage-meter i.history-size,
+.storage-meter small.history-size:before {
+  background: var(--week, var(--fg));
+}
+.history-path {
+  max-width: 100%;
+  gap: 4px;
+  color: var(--sub);
+}
+.history-path span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.history-path svg {
+  flex: none;
+}
+.history-path:hover {
+  color: var(--fg);
 }
 .storage-meter i:last-child {
   opacity: 0.18;

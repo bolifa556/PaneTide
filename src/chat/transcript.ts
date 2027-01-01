@@ -1,9 +1,6 @@
 import type { Room } from './room'
 import type { TurnLog } from './turnLog'
 
-function visibleText(value: string) {
-  return value.replace(/<panetide-context>[\s\S]*?(?:<\/panetide-context>|$)\s*/gi, '').trim()
-}
 // Export only dialogue, never tool output, approvals, attachment bytes,
 // credentials supplied by plugins, or agent-side instructions.
 export function transcriptText(log: TurnLog, agent: string) {
@@ -11,41 +8,24 @@ export function transcriptText(log: TurnLog, agent: string) {
   for (const e of log.values()) {
     const fromUser = e.kind === 'userMessage'
     if (!fromUser && (e.kind !== 'agentMessage' || e.phase === 'commentary')) continue
-    const body = visibleText(e.text || '')
-    if (body || e.images?.length)
+    const body = e.text || ''
+    const files =
+      e.attachments?.filter((f) => !f.type.startsWith('image/')).map((f) => '[附件 ' + f.name + ']') ??
+      []
+    const refs = e.refs?.filter((r) => !('token' in r)).map((r) => r.label) ?? []
+    if (body || e.images?.length || files.length || refs.length)
       text.push(
         '## ' +
-          (fromUser ? '我' : agent) +
+          (fromUser ? '我' : e.agent || agent) +
           '\n\n' +
-          [body, e.images?.length ? '[图片 × ' + e.images.length + ']' : '']
+          [body, ...refs, ...files, e.images?.length ? '[图片 × ' + e.images.length + ']' : '']
             .filter(Boolean)
             .join('\n\n'),
       )
   }
   return text.join('\n\n')
 }
-export function lastCode(log: TurnLog) {
-  let last = ''
-  for (const e of log.values()) {
-    if (e.kind !== 'agentMessage' || !e.text || e.phase === 'commentary') continue
-    let fence = '',
-      start = 0
-    const text = visibleText(e.text)
-    for (const m of text.matchAll(/^ {0,3}(\x60{3,}|~{3,})([^\r\n]*)(?:\r?\n|$)/gm)) {
-      if (!fence) {
-        if (m[1][0] === '\x60' && m[2].includes('\x60')) continue
-        fence = m[1]
-        start = m.index! + m[0].length
-      } else if (m[1].startsWith(fence) && !m[2].trim()) {
-        const body = text.slice(start, m.index).replace(/\r?\n$/, '')
-        if (body.trim()) last = body
-        fence = ''
-      }
-    }
-  }
-  return last
-}
-async function pages(room: Room, request: () => void) {
+export async function pages(room: Room, request: () => void) {
   while (room.more && room.loaded) {
     if (room.fetching || room.transport) throw Error('请等历史消息加载完成后重试')
     const size = room.transcript.size
@@ -65,41 +45,26 @@ async function pages(room: Room, request: () => void) {
     if (room.more && size === room.transcript.size) throw Error('未能完整读取历史消息')
   }
 }
+// WebKit requires clipboard.write during the click itself. Resolve the
+// Markdown asynchronously so reading disk or older pages keeps that gesture.
 export async function copyTranscript(
-  room: Room,
-  agent: string,
-  code: boolean,
-  request: () => void,
+  load: () => Promise<{ text: string; complete: boolean }>,
   notify: (s: string) => void,
 ) {
-  const loadedOnly = room.previewOnly || room.resumeOnly || (room.more && !room.loaded)
-  let failure = ''
-  function read() {
-    const text = code ? lastCode(room.transcript) : transcriptText(room.transcript, agent)
-    if (!text) throw Error(code ? '对话里还没有完整的代码块' : '没有可复制的消息')
-    return text
-  }
+  let issue = ''
+  const data = load().catch((e) => {
+    issue = e instanceof Error ? e.message : '无法读取对话'
+    throw e
+  })
   try {
-    if (room.more && room.loaded && (!code || !lastCode(room.transcript))) {
-      notify('正在读取更早的消息…')
-      const data = pages(room, request)
-        .then(() => new Blob([read()], { type: 'text/plain' }))
-        .catch((e) => {
-          failure = String(e.message)
-          throw e
-        })
-      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': data })])
-    } else {
-      let text
-      try {
-        text = read()
-      } catch (e) {
-        return notify((e as Error).message)
-      }
-      await navigator.clipboard.writeText(text)
-    }
-    notify(code ? '已复制最后一个代码块' : loadedOnly ? '已复制本机可见记录' : '已复制对话 Markdown')
+    if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+      const content = data.then(({ text }) => new Blob([text], { type: 'text/plain' }))
+      void content.catch(() => {})
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': content })])
+    } else await navigator.clipboard.writeText((await data).text)
+    notify((await data).complete ? '已复制对话' : '已复制本机可见记录')
   } catch {
-    notify(failure || '无法复制，请重试')
+    void data.catch(() => {})
+    notify(issue || '无法复制，请重试')
   }
 }

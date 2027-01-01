@@ -1,7 +1,9 @@
+import { mentionAt, mentions, type Suggestion } from './mentions'
+import { useFileDrop } from './drop'
 import { TextCard } from './Paste'
-import { longText, fold, unfold, type Selection, type Paste } from './editing'
+import { adjust, longText, fold, unfold, type Selection, type Paste } from './editing'
 import type { Rooms, Room } from './room'
-import { AddMenu, ReferenceChips, type Panel } from './AddMenu'
+import { AddMenu, ReferenceIcon, ReferenceChips, type Panel } from './AddMenu'
 import { attachRef, skillRef, type Goal, type FolderSource } from './context'
 import type { Skill, ContextRef } from './controls'
 import { commandList } from './commands'
@@ -99,9 +101,9 @@ export function Editor({
   descriptions,
   query,
 }: Props) {
-  const editor = useRef<HTMLTextAreaElement>(null),
-    picker = useRef<HTMLInputElement>(null)
+  const editor = useRef<HTMLTextAreaElement>(null)
   const anchor = useRef<HTMLDivElement>(null)
+  useFileDrop(anchor, ready && !disconnected ? add : undefined)
   const [panel, show] = useState<Panel>()
   const [expanded, expand] = useState(false)
   const [overflow, markOverflow] = useState(false)
@@ -113,11 +115,11 @@ export function Editor({
     expand(false)
     send()
   }
-  const pick = (r: ContextRef) => reference(attachRef(refs, r))
+  const pick = (...items: ContextRef[]) => reference(items.reduce(attachRef, refs))
   const actions = goal ? { ...commands, '/goal': () => show('goal') } : commands
   const history = useRef<{
     n: number
-    original?: { text: string; pastes: Paste[]; selection: Selection }
+    original?: { text: string; pastes: Paste[]; refs: ContextRef[]; selection: Selection }
   }>({ n: 0 })
   const { edits, pastes } = room
   const selection = (el: HTMLTextAreaElement): Selection => [el.selectionStart, el.selectionEnd]
@@ -151,8 +153,17 @@ export function Editor({
   const [focused, focus] = useState(false)
   const [composing, compose] = useState(false)
   const listId = useId()
-  const suggestions =
-    ready && !disconnected && !pastes.length && focused && !composing && dismissed !== value
+  const [caret, moveCaret] = useState(0)
+  const [ignoredAt, ignoreAt] = useState(-1)
+  const suggest = ready && !disconnected && focused && !composing && dismissed !== value
+  const mention = suggest && workspace ? mentionAt(value, caret, ignoredAt, refs) : undefined
+  function closeSuggestions() {
+    if (mention) ignoreAt(mention.at)
+    dismiss(value)
+  }
+  const suggestions: Suggestion[] = mention
+    ? mentions(model, id, mention.query, refs)
+    : suggest && !pastes.length
       ? commandList(value, Object.keys(actions || {}), choices, descriptions)
       : []
   const stopping = busy && room.stopping
@@ -165,7 +176,18 @@ export function Editor({
   function choose(k: string) {
     highlight(0)
     history.current.n = 0
-    if (actions && Object.hasOwn(actions, k)) {
+    const chosen = suggestions.find((s) => s.key === k)?.ref
+    if (chosen && mention) {
+      const next = value.slice(0, mention.at) + chosen.token + ' ' + value.slice(mention.caret)
+      const pos = mention.at + chosen.token.length + 1
+      book.replace(
+        room,
+        { text: next, pastes: adjust(room, next, pos), refs: attachRef(refs, chosen) },
+        [pos, pos],
+      )
+      dismiss(next)
+      moveCaret(pos)
+    } else if (actions && Object.hasOwn(actions, k)) {
       update('')
       actions[k]()
     } else {
@@ -213,7 +235,7 @@ export function Editor({
       modal={false}
       open={suggestions.length > 0}
       onOpenChange={(next) => {
-        if (!next) dismiss(value)
+        if (!next) closeSuggestions()
       }}
     >
       <Popover.Anchor asChild>
@@ -224,13 +246,6 @@ export function Editor({
           data-composer-expanded={expanded || undefined}
           data-composer-expandable={expanded || overflow || undefined}
           data-escape={expanded || undefined}
-          onDragOver={(e) => {
-            if (add) e.preventDefault()
-          }}
-          onDrop={(e) => {
-            e.preventDefault()
-            if (add) add(e.dataTransfer.files)
-          }}
         >
           {children}
           {ready && pastes.length > 0 && (
@@ -251,7 +266,10 @@ export function Editor({
               ))}
             </div>
           )}
-          <ReferenceChips refs={refs} change={reference} />
+          <ReferenceChips
+            refs={refs.filter((r) => !('token' in r))}
+            change={(next) => reference([...refs.filter((r) => 'token' in r), ...next])}
+          />
           {(overflow || expanded) && (
             <button
               type="button"
@@ -277,6 +295,8 @@ export function Editor({
             }}
             onSelect={(e) => {
               edits.selection = selection(e.currentTarget)
+              if (value.includes('@'))
+                moveCaret(edits.selection[0] === edits.selection[1] ? edits.selection[0] : -1)
             }}
             onCompositionStart={() => {
               edits.separate()
@@ -288,7 +308,7 @@ export function Editor({
             }}
             rows={1}
             aria-label={side ? '侧聊消息' : '消息'}
-            aria-description={!composing && prediction ? 'Tab 接受输入建议，Esc 忽略' : undefined}
+            aria-description={!composing && prediction ? '空格或 Tab 接受输入建议，Esc 忽略' : undefined}
             data-prediction={!!(!composing && prediction) || undefined}
             placeholder={
               (!composing && prediction) || (agent === 'Codex' ? '和 Codex 一起工作' : '询问 ' + agent)
@@ -313,9 +333,24 @@ export function Editor({
             onChange={(e) => {
               history.current.n = 0
               highlight(0)
-              dismiss(undefined)
-              if (e.target.value.startsWith('/') && !value.startsWith('/')) query?.()
               const input = e.nativeEvent as InputEvent
+              const next = e.target.value
+              const pos = e.target.selectionStart
+              if (next.includes('@')) moveCaret(pos)
+              // Escape applies to this mention until the trigger is removed.
+              // Pasted references are plain text unless the user types a new @.
+              const pasted =
+                input.inputType === 'insertFromPaste' && pos > 0 ? next.lastIndexOf('@', pos - 1) : -1
+              if (pasted >= edits.selection[0]) ignoreAt(pasted)
+              else if (
+                ignoredAt >= 0 &&
+                (next[ignoredAt] !== '@' ||
+                  value.slice(0, ignoredAt + 1) !== next.slice(0, ignoredAt + 1) ||
+                  (edits.selection[0] <= ignoredAt && edits.selection[1] > ignoredAt))
+              )
+                ignoreAt(-1)
+              dismiss(undefined)
+              if (next.startsWith('/') && !value.startsWith('/')) query?.()
               const kind =
                 composing || input.isComposing
                   ? 'ime'
@@ -333,17 +368,6 @@ export function Editor({
                 e.preventDefault()
                 history.current = { n: 0 }
                 book.undo(room, e.shiftKey || key === 'y')
-                return
-              }
-              if (
-                add &&
-                (e.metaKey || e.ctrlKey) &&
-                !e.altKey &&
-                !e.shiftKey &&
-                e.key.toLowerCase() === 'u'
-              ) {
-                e.preventDefault()
-                picker.current?.click()
                 return
               }
               const field = e.currentTarget,
@@ -365,7 +389,7 @@ export function Editor({
                 if (e.key === 'Escape') {
                   e.preventDefault()
                   e.stopPropagation()
-                  dismiss(value)
+                  closeSuggestions()
                   return
                 }
               }
@@ -383,7 +407,7 @@ export function Editor({
                   book.redraw()
                   return
                 }
-                if (e.key === 'Tab' && prediction) {
+                if ((e.key === 'Tab' || e.key === ' ') && prediction && !e.repeat) {
                   e.preventDefault()
                   room.dismissPrediction()
                   update(prediction)
@@ -402,7 +426,7 @@ export function Editor({
                 const list = prompts()
                 if (!list.length) return
                 e.preventDefault()
-                if (!h.n) h.original = { text: value, pastes, selection: selection(field) }
+                if (!h.n) h.original = { text: value, pastes, refs, selection: selection(field) }
                 h.n = Math.max(0, Math.min(list.length, h.n + (e.key === 'ArrowUp' ? 1 : -1)))
                 if (h.n) {
                   const text = list[h.n - 1]
@@ -432,7 +456,6 @@ export function Editor({
                   accept={picturesOnly ? 'image/png,image/jpeg,image/gif,image/webp' : undefined}
                   hidden
                   multiple
-                  ref={picker}
                   onChange={(e) => {
                     if (e.target.files) add(e.target.files)
                     e.target.value = ''
@@ -446,8 +469,6 @@ export function Editor({
               disabled={!ready || disconnected || !!room.launch}
               panel={panel}
               show={show}
-              picturesOnly={picturesOnly}
-              files={add ? () => picker.current?.click() : undefined}
               workspace={workspace}
               skills={skills}
               refs={refs}
@@ -558,9 +579,9 @@ export function Editor({
         <Popover.Portal>
           <Popover.Content
             role="listbox"
-            aria-label="指令"
+            aria-label={mention ? '引用设备或对话' : '指令'}
             id={listId}
-            className="menu pt-commands"
+            className={'menu pt-commands' + (mention ? ' pt-mentions' : '')}
             side="top"
             align="start"
             sideOffset={8}
@@ -571,20 +592,24 @@ export function Editor({
               if (e.target === editor.current) e.preventDefault()
             }}
           >
-            {suggestions.map(({ key, hint }, i) => (
+            {suggestions.map(({ key, hint, ref }, i) => (
               <button
                 type="button"
                 role="option"
                 aria-selected={i === selected}
                 tabIndex={-1}
                 key={key}
+                data-section={
+                  (ref?.kind === 'chat' && suggestions[i - 1]?.ref?.kind === 'device') || undefined
+                }
                 id={listId + '-' + i}
                 onMouseDown={(e) => e.preventDefault()}
                 onPointerMove={() => highlight(i)}
                 onClick={() => choose(key)}
-                title={hint || key}
+                title={ref?.label || hint || key}
               >
-                <span>{key}</span>
+                {ref && <ReferenceIcon r={ref} />}
+                <span>{ref?.label || key}</span>
                 {hint && <small>{hint}</small>}
               </button>
             ))}

@@ -55,7 +55,7 @@ finally:
 `
 module.exports = ({ cwd, config }, emit) => {
   let current
-  return (msg) => {
+  const shell = (msg) => {
     if (msg.action === 'start' && !current) {
       const env = { ...process.env, TERM: 'xterm-256color' }
       for (const key of ['PATH', 'PANETIDE_ROUTE', 'PANETIDE_CHAT', 'PANETIDE_GENERATION']) {
@@ -99,4 +99,6 @@ module.exports = ({ cwd, config }, emit) => {
       }
     }
   }
+  shell.busy = () => !!current
+  return shell
 }

@@ -135,26 +135,25 @@ export function useReading(
         !room.delivery.rows.length
       )
         room.placePrompt = false
-      if (room.placePrompt && (room.sending || room.busy)) {
+      if (room.placePrompt && (room.launch || room.sending || room.busy)) {
         stopSeeking()
         motion.cancel()
         spacing = true
         room.placePrompt = false
       }
-      if (spacing && !room.busy && !room.sending && !room.delivery.pending) releaseSpace(true)
+      if (spacing && !room.launch && !room.busy && !room.sending && !room.delivery.pending)
+        releaseSpace(true)
       if (spacing) {
         const id = room.transcript.questions.at(-1)
         const question =
           column.querySelector<HTMLElement>(':scope > .pt-pending') ??
           (id && column.querySelector<HTMLElement>('.pt-user[data-message="' + CSS.escape(id) + '"]'))
         if (question) {
-          const needed = Math.max(
-            0,
-            Math.min(
-              h * 0.58,
-              h - 32 - (column.getBoundingClientRect().bottom - question.getBoundingClientRect().top),
-            ),
-          )
+          // Reserve space from the top of the prompt, including the message
+          // and the live status. Exchanging the preview for real content must
+          // not move a short conversation or push the question off screen.
+          const below = column.getBoundingClientRect().bottom - question.getBoundingClientRect().top
+          const needed = Math.max(0, h * 0.6 - below)
           space.dataset.settle = 'false'
           space.style.height = Math.floor(needed) + 'px'
         }

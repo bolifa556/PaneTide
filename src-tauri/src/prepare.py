@@ -104,6 +104,7 @@ def subscription(params, thread, context):
         "owner": params.get("owner"),
         "generation": params.get("generation"),
         "companionPath": params.get("companionPath"),
+        "transferPath": params.get("transferPath"),
         "cwd": params["cwd"],
         "thread": thread,
         "chat": params["id"],

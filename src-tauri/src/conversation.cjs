@@ -1,4 +1,43 @@
 // Never expose the daemon RPC surface or notifications for other threads.
+// The last turn/diff snapshot supersedes all intermediate patches, including
+// an explicitly empty diff after a change was reverted.
+function netChanges(diff) {
+  if (typeof diff !== 'string') return
+  if (!diff.trim()) return []
+  const changes = []
+  let budget = 196608
+  for (const chunk of diff.split(/^diff --git /m).slice(1)) {
+    const header = chunk.split(/^@@ /m, 1)[0]
+    const after = /^\+\+\+ (.+)$/m.exec(header)?.[1]
+    const before = /^--- (.+)$/m.exec(header)?.[1]
+    let name = after && after !== '/dev/null' ? after : before
+    if (!name) name = chunk.split('\n', 1)[0].match(/^a\/(.+) b\/(.+)$/)?.[2]
+    if (!name) return
+    if (name.startsWith('"')) {
+      try {
+        name = JSON.parse(
+          name.replace(/(?:\\[0-7]{3})+/g, (seq) =>
+            Buffer.from(
+              seq
+                .split('\\')
+                .slice(1)
+                .map((v) => parseInt(v, 8)),
+            ).toString('utf8'),
+          ),
+        )
+      } catch {
+        return
+      }
+    }
+    const path = name.replace(/^[ab]\//, '').replace(/\t$/, '')
+    if (!path || path === '/dev/null' || path.length > 4096 || changes.length >= 1024) return
+    const text = 'diff --git ' + chunk
+    changes.push({ path, diff: text.slice(0, budget), truncated: text.length > budget })
+    budget = Math.max(0, budget - text.length)
+  }
+  return changes.length ? changes : undefined
+}
+
 function writerConflict(e) {
   return /already has (?:an active|a live local) writer/i.test(e?.message || '')
 }
@@ -56,9 +95,89 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     }
   }
   const children = new Set()
+  let readRevision,
+    queueGeneration = 0,
+    interrupted,
+    queueEnabled = true,
+    searchToken,
+    searchEnabled = true
+  async function findOccurrences(msg) {
+    searchToken = msg.requestId
+    if (
+      !searchEnabled ||
+      !searchToken ||
+      typeof msg.query !== 'string' ||
+      !msg.query.trim() ||
+      msg.query.length > 4096
+    )
+      return
+    let cursor
+    const seen = new Set()
+    try {
+      do {
+        const result = await call('thread/searchOccurrences', {
+          threadId,
+          searchTerm: msg.query,
+          limit: 100,
+          cursor,
+        })
+        if (searchToken !== msg.requestId || !Array.isArray(result?.data)) return
+        const matches = result.data.flatMap((m) =>
+          typeof m.itemId === 'string' && typeof m.snippet === 'string'
+            ? [{ id: m.itemId, turn: m.turnId, snippet: m.snippet.slice(0, 1024) }]
+            : [],
+        )
+        emit('occurrences', { requestId: msg.requestId, matches })
+        cursor = result.nextCursor
+        if (cursor && seen.has(cursor)) return
+        seen.add(cursor)
+      } while (cursor)
+    } catch (error) {
+      if (error?.code === -32601) searchEnabled = false
+    }
+  }
+  const diffs = new Map()
+  function readState(state) {
+    if (typeof state?.revision !== 'string' || state.revision === readRevision) return
+    readRevision = state.revision
+    emit('nativeReadState', { token: readRevision, unread: !!state.firstUnread })
+  }
+  async function fetchQueue() {
+    if (!queueEnabled || environment.readOnly) return
+    const generation = ++queueGeneration,
+      rows = [],
+      cursors = new Set()
+    let cursor
+    try {
+      do {
+        const page = await call('thread/queue/list', { threadId, cursor, limit: 50 })
+        if (generation !== queueGeneration || !Array.isArray(page?.data)) return
+        for (const q of page.data) {
+          if (!q.id || !Array.isArray(q.input)) continue
+          rows.push({
+            id: q.id,
+            requestId: q.clientUserMessageId,
+            text: q.input
+              .map((c) => (c.type === 'text' ? c.text : '[附件]'))
+              .join(' ')
+              .slice(0, 1024),
+          })
+        }
+        cursor = page.nextCursor
+        if (cursor && cursors.has(cursor)) return
+        cursors.add(cursor)
+      } while (cursor)
+      if (generation === queueGeneration) emit('nativeQueue', { queue: rows })
+    } catch (e) {
+      if (e?.code === -32601) queueEnabled = false
+    }
+  }
   // This capability is issued only after verifying both the native parent and
   // a current, non-blocked turn. It can never start or resume a child thread.
   const workerTurns = new Map()
+  const inspectedWorkers = new Map()
+  const workerPages = new Map()
+  let inspecting
   const guiding = new Set()
   const skills = (environment.skills ??= require('./codex-skills.cjs')(call, environment.cwd))
   let disabled = new Set(),
@@ -114,6 +233,14 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       ...(environment.noSamples && { capabilities: { prediction: false } }),
     })
   }
+  function unsupported(error) {
+    return (
+      error?.code === -32601 ||
+      /method not found|unknown (?:method|variant)|not implemented|unsupported method/i.test(
+        String(error?.message),
+      )
+    )
+  }
   async function predict(turnId) {
     if (
       !turnId ||
@@ -134,6 +261,30 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     timer.unref()
     let suggestion
     try {
+      // A few app-server versions advertise the RPC but return -32601.
+      // Once the server accepts it, only its notification may supply a
+      // suggestion. A timeout or transient error must never start a sample.
+      if (!environment.noPredictionRequest) {
+        try {
+          await call('thread/prediction/request', { threadId, sourceTurnId: turnId })
+          if (!controller.signal.aborted)
+            await new Promise((resolve) =>
+              controller.signal.addEventListener('abort', resolve, { once: true }),
+            )
+          return
+        } catch (error) {
+          if (!unsupported(error)) return
+          environment.noPredictionRequest = true
+        }
+        if (
+          controller.signal.aborted ||
+          latest !== turnId ||
+          active ||
+          sending ||
+          prediction?.controller !== controller
+        )
+          return
+      }
       const response = await call(
         'thread/sample',
         {
@@ -160,13 +311,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         return
       suggestion = JSON.parse(response.text)?.suggestion
     } catch (error) {
-      if (
-        /method not found|unknown (?:method|variant)|not implemented|unsupported method/i.test(
-          String(error?.message),
-        ) ||
-        error?.code === -32601
-      )
-        environment.noSamples = true
+      if (unsupported(error)) environment.noSamples = true
     } finally {
       clearTimeout(timer)
       if (prediction?.controller === controller) {
@@ -181,6 +326,11 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
   const hidden = new Set()
   const runningTools = new Map()
   const liveChildren = new Set()
+  const readCheckpoints = require('./codex-history.cjs').checkpointReader(
+    threadId,
+    async () => (await call('thread/read', { threadId, includeTurns: false })).thread,
+  )
+  const liveCompactions = new Map()
   function observeChild(entry) {
     if (!environment.worker) return
     for (const peer of entry.receiverThreadIds || [entry.agentThreadId]) {
@@ -293,6 +443,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         break
       case 'contextCompaction':
         text = '压缩上下文'
+        output = e.portable?.output
         break
       case 'hookPrompt':
         text = '运行钩子'
@@ -300,10 +451,10 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       default:
         text = typeof e.title === 'string' ? e.title : type
     }
-    const limit = snapshot ? 8192 : 32768
+    const limit = 32768
     const parsed = e.commandActions?.[0]
     // Codex recognizes "pt" as a text search utility. In a PaneTide shell
-    // it is the workspace CLI, so keep the real command and its terminal icon.
+    // it is the workspace CLI. Let the timeline describe the operation.
     const action =
       parsed?.type === 'search' &&
       [e.command, parsed.command].some((cmd) =>
@@ -330,16 +481,33 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       editable:
         type === 'userMessage' &&
         visible(e) &&
-        text &&
+        (text || e.content.some((c) => c.type === 'image' || c.type === 'localImage')) &&
         text.length <= 1048576 &&
-        e.content.every((part) => ['text', 'localImage', 'image'].includes(part.type))
+        e.content.every((part) => ['text', 'localImage', 'image', 'skill'].includes(part.type))
           ? true
           : undefined,
       changes,
+      ...(type === 'userMessage' &&
+        visible(e) && {
+          nativeInput: require('node:crypto')
+            .createHash('sha256')
+            .update(text.trim().replace(/\r\n/g, '\n'))
+            .digest('hex'),
+          nativeMedia: e.content
+            .filter((c) => c.type === 'image' || c.type === 'localImage')
+            .map((c) => {
+              const key = c.imageRef?.sourceKey || c.path || c.url
+              return key
+                ? (c.imageRef?.sourceKey ? 'ref' : c.path ? 'file' : 'data') +
+                    ':' +
+                    require('node:crypto').createHash('sha256').update(String(key)).digest('hex')
+                : ''
+            }),
+        }),
       requestId: type === 'userMessage' ? e.clientId || e.clientUserMessageId || undefined : undefined,
       title: status === 'inProgress' ? label?.slice(0, 180) : undefined,
       images: visible(e) ? images.known(e, origin, turnId) : undefined,
-      text: String(text || '').slice(0, snapshot ? 8192 : 1048576),
+      text: String(text || '').slice(0, 1048576),
       status,
       durationMs,
       phase,
@@ -349,9 +517,15 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       states: peers?.map((peer) => e.agentsStates?.[peer]?.status),
       prompts: visible(e) && e.delivery === 'async' ? e.questions : undefined,
       delegated: e.kind === 'delegation',
-      action: action?.type,
+      action:
+        /^(?:panetide|pt)$/i.test(e.server || e.namespace || '') && typeof e.tool === 'string'
+          ? e.tool
+          : action?.type,
       output: typeof output === 'string' ? output.slice(-limit) : undefined,
       truncated: output?.length > limit,
+      ...(type === 'contextCompaction' && e.portable
+        ? { ...e.portable, status: 'completed', truncated: false }
+        : {}),
     }
     if (!snapshot && ['commandExecution', 'fileChange'].includes(type)) {
       if (status === 'inProgress') runningTools.set(id, value)
@@ -380,7 +554,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       text: '',
     })
   }
-  function ask(id, method, p) {
+  function ask(id, method, p, worker) {
     if (requests.has(id)) return true
     const cmd = method === 'item/commandExecution/requestApproval'
     const file = method === 'item/fileChange/requestApproval'
@@ -471,6 +645,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
                   : '执行命令'
     requests.set(id, {
       turn: p.turnId,
+      worker: worker?.id,
       options,
       questions,
       form,
@@ -484,13 +659,13 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       blocking: p.isBlocking !== false,
       approvalId: p.approvalId,
       reason: p.reason,
-      title,
+      title: worker ? worker.name + ' · ' + title : title,
       questions,
-      toolId: p.itemId,
+      toolId: worker ? undefined : p.itemId,
       networkHost: network?.host,
-      changes: file ? runningTools.get(p.itemId)?.changes : undefined,
+      changes: file && !worker ? runningTools.get(p.itemId)?.changes : undefined,
       text: [
-        p.command || (!file && runningTools.get(p.itemId)?.text),
+        p.command || (!worker && !file && runningTools.get(p.itemId)?.text),
         network && network.protocol + ' · ' + network.host,
         p.grantRoot,
         p.message,
@@ -615,6 +790,18 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     else if (terminal && msg.action === 'stop')
       await call('command/exec/terminate', { processId: terminal })
   }
+  function publishDiff(turnId, diff) {
+    const changes = netChanges(diff)
+    if (changes)
+      emit('item', {
+        kind: 'turnDiff',
+        id: 'diff:' + turnId,
+        turnId,
+        text: '',
+        status: 'completed',
+        changes,
+      })
+  }
   function event({ id, method, params: p }) {
     if (environment.readOnly) return false
     // Use explicit account windows only. Token usage, balance and costs
@@ -654,6 +841,48 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       emit('shellData', { text: p.deltaBase64 })
       return true
     }
+    if (p?.threadId !== threadId && inspectedWorkers.has(p?.threadId)) {
+      const worker = inspectedWorkers.get(p.threadId)
+      if (id != null) return ask(id, method, p, worker)
+      if (method === 'serverRequest/resolved') {
+        if (requests.get(p.requestId)?.worker === p.threadId) {
+          requests.delete(p.requestId)
+          emit('resolved', { id: p.requestId })
+        }
+        return true
+      }
+      const push = (entry) => emit('workerItem', { worker, entry })
+      if (method === 'item/started' || method === 'item/completed') {
+        const items = []
+        item(p.item, p.turnId, items, p.threadId)
+        for (const row of items) push({ type: 'item', ...row })
+      } else if (method === 'item/agentMessage/delta' && !hidden.has(p.itemId)) {
+        push({ type: 'delta', kind: 'agentMessage', id: p.itemId, turnId: p.turnId, text: p.delta })
+      } else if (method === 'item/commandExecution/outputDelta') {
+        push({ type: 'output', id: p.itemId, turnId: p.turnId, text: p.delta })
+      } else if (method === 'turn/completed') {
+        for (const [key, r] of requests)
+          if (r.worker === p.threadId && r.turn === p.turn.id) {
+            requests.delete(key)
+            emit('resolved', { id: key })
+          }
+        worker.busy = false
+        workerTurns.delete(p.threadId)
+        push({
+          type: 'item',
+          kind: 'turnEnd',
+          id: 'end:' + p.turn.id,
+          turnId: p.turn.id,
+          status: p.turn.status,
+          text: '',
+        })
+      } else if (method === 'turn/started') {
+        worker.busy = true
+        workerTurns.delete(p.threadId)
+        push()
+      }
+      return true
+    }
     if (p?.threadId !== threadId)
       return companions.get(p?.threadId)?.child.event({ id, method, params: p }) || false
     if (id != null) {
@@ -681,9 +910,28 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         updateState(p.threadSettings)
         if (!applying) emit('permission', policy.describe())
       }
-    } else if (side && method === 'thread/name/updated' && p.threadName) {
-      environment.onTitle?.(p.threadName)
-      emit('title', { name: p.threadName })
+    } else if (method === 'thread/name/updated' && p.threadName) {
+      if (side) environment.onTitle?.(p.threadName)
+      emit('title', { name: p.threadName, external: true })
+    } else if (method === 'thread/status/changed' && p.status?.type) {
+      emit('nativeState', { state: p.status.type })
+    } else if (['thread/archived', 'thread/unarchived', 'thread/deleted'].includes(method)) {
+      emit('nativeState', { state: method.slice(7) })
+    } else if (method === 'thread/readState/changed') {
+      readState(p.readState)
+    } else if (method === 'thread/queue/changed') {
+      void fetchQueue()
+    } else if (method === 'model/rerouted' && p.turnId && typeof p.toModel === 'string') {
+      emit('item', {
+        kind: 'modelRerouted',
+        id: 'model:' + p.turnId,
+        turnId: p.turnId,
+        text: p.toModel.slice(0, 150),
+      })
+    } else if (method === 'turn/diff/updated' && p.turnId && typeof p.diff === 'string') {
+      // Keep only the final snapshot, not a copy on every keystroke.
+      if (active === p.turnId) diffs.set(p.turnId, p.diff)
+      else if (head === p.turnId) publishDiff(p.turnId, p.diff)
     } else if (method === 'thread/tokenUsage/updated') {
       // total is lifetime billing usage. Only last measures the current context.
       const used = p.tokenUsage?.last?.totalTokens,
@@ -704,6 +952,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       suggest(latest, p.result?.type === 'completed' ? p.result.text : '')
     } else if (method === 'thread/goal/cleared') goal(null)
     else if (method === 'serverRequest/resolved') {
+      if (requests.get(p.requestId)?.worker) return true
       requests.delete(p.requestId)
       emit('resolved', { id: p.requestId })
     } else if (method === 'item/agentMessage/delta' && !hidden.has(p.itemId))
@@ -736,19 +985,25 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
           : p.item,
         p.turnId,
       )
+      if (p.item.type === 'contextCompaction' && method === 'item/completed') {
+        const markers = liveCompactions.get(p.turnId) || []
+        markers.push({ ...p.item, status: 'completed' })
+        liveCompactions.set(p.turnId, markers)
+      }
       if (p.item.type === 'subAgentActivity' || p.item.tool === 'spawnAgent')
         void agents().catch(() => {})
     } else if (method === 'turn/started') {
       if (prediction) cancelPrediction(prediction.turn)
       offered = undefined
+      interrupted = undefined
       loadedTurns.add(p.turn.id)
       head = p.turn.id
       active = p.turn.id
       startedAt = p.turn.startedAt
       emit('working', { turnId: active, elapsedMs: elapsed() })
     } else if (method === 'turn/completed') {
-      for (const [key, { turn }] of requests)
-        if (turn === p.turn.id) {
+      for (const [key, { turn, worker }] of requests)
+        if (!worker && turn === p.turn.id) {
           requests.delete(key)
           emit('resolved', { id: key })
         }
@@ -761,6 +1016,19 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         startedAt = undefined
       }
       runningTools.clear()
+      const compactions = liveCompactions.get(p.turn.id)
+      if (compactions) {
+        liveCompactions.delete(p.turn.id)
+        void readCheckpoints([{ id: p.turn.id, items: compactions }]).then(() => {
+          if (loadedTurns.has(p.turn.id))
+            for (const row of compactions) if (row.portable) item(row, p.turn.id)
+        })
+      }
+      if (diffs.has(p.turn.id)) {
+        publishDiff(p.turn.id, diffs.get(p.turn.id))
+        diffs.delete(p.turn.id)
+      }
+      if (head === p.turn.id) interrupted = p.turn.status === 'interrupted' ? head : undefined
       finish(p.turn)
       emit('done', {
         status: p.turn.status,
@@ -770,8 +1038,40 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     }
     return true
   }
+  let archiveCursor,
+    archiveBefore,
+    archiving = false
   let cursor,
     fetching = false
+  // A second read cursor fills the local history without rendering older turns
+  // or changing the interactive pager. The client acknowledges each saved page.
+  async function archivePage() {
+    if (!archiveCursor || archiving) return
+    archiving = true
+    try {
+      const page = await call('thread/turns/list', {
+        threadId,
+        limit: 20,
+        cursor: archiveCursor,
+        sortDirection: 'desc',
+        itemsView: 'full',
+        deferImages: true,
+      })
+      await readCheckpoints(page.data)
+      emit('archiveStart')
+      for (const turn of page.data.reverse()) {
+        for (const entry of turn.items) item(entry, turn.id)
+        if (turn.status !== 'inProgress') finish(turn)
+      }
+      archiveCursor = page.nextCursor
+      emit('archiveEnd', { more: !!archiveCursor, beforeTurn: archiveBefore })
+      archiveBefore = page.data[0]?.id
+    } catch {
+      emit('archiveEnd', { failed: true })
+    } finally {
+      archiving = false
+    }
+  }
   async function history() {
     const page = await call('thread/turns/list', {
       threadId,
@@ -781,9 +1081,13 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       itemsView: 'full',
       deferImages: true,
     })
+    await readCheckpoints(page.data)
     emit('historyStart')
     if (!cursor) {
+      archiveCursor = page.nextCursor
+      archiveBefore = page.data.at(-1)?.id
       head = page.data[0]?.id
+      interrupted = page.data[0]?.status === 'interrupted' ? head : undefined
       latest = page.data.find((t) => t.status === 'completed')?.id
       if (
         environment.recovering &&
@@ -825,6 +1129,8 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
             name: t.agentNickname || t.name || t.agentRole || '智能体',
             updatedAt: t.updatedAt,
             busy: t.status?.type === 'active',
+            model: t.model,
+            effort: t.reasoningEffort,
             preview: t.preview?.slice(0, 140),
           })
         }
@@ -1028,6 +1334,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       input.on('line', async (line) => {
         try {
           const msg = JSON.parse(line)
+          if (msg.op === 'archivePage') return await archivePage()
           if (msg.op === 'older' && cursor) return await load()
           if (msg.op === 'image') return await images.send(msg)
         } catch {
@@ -1066,6 +1373,8 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       void goalQuery.then((r) => {
         if (r && 'goal' in r) goal(r.goal)
       })
+    if (!readRevision) readState(result?.readState)
+    void fetchQueue()
     emit('loaded', {
       busy: !!active,
       turnId: active,
@@ -1075,6 +1384,8 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         recoverable: true,
         edit: canEdit,
         steer: true,
+        resumeInterrupted: true,
+        occurrences: true,
         prediction: !environment.noSamples,
         fork: !side,
         sideChat: !side,
@@ -1086,11 +1397,13 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     input.on('line', async (line) => {
       let op,
         requestId,
+        uncheckedContext,
         attempted = false
       try {
         const msg = JSON.parse(line)
         requestId = msg.requestId
         op = msg.op
+        if (op === 'send') uncheckedContext = msg.continuation?.token
         if (!side && op === 'models') {
           const models = await environment.modelsForAccount()
           emit('models', { models })
@@ -1133,8 +1446,61 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
           lease.childInput.emit('line', line)
           return
         }
+        if (op === 'archivePage') return await archivePage()
+        if (op === 'find') return await findOccurrences(msg)
+        if (op === 'markRead') {
+          if (!readRevision || msg.token !== readRevision) return
+          const revision = readRevision
+          try {
+            const result = await call('thread/readState/update', {
+              threadId,
+              expectedRevision: revision,
+              operation: { type: 'read' },
+            })
+            if (revision === readRevision) readState(result?.readState)
+          } catch {}
+          return
+        }
+        if (op === 'continue') {
+          if (
+            !interrupted ||
+            msg.expectedTurnId !== interrupted ||
+            head !== interrupted ||
+            active ||
+            sending ||
+            requests.size ||
+            applying
+          )
+            throw Error()
+          sending = true
+          try {
+            const latestPage = await call('thread/turns/list', {
+              threadId,
+              limit: 1,
+              sortDirection: 'desc',
+              itemsView: 'notLoaded',
+            })
+            if (
+              active ||
+              !interrupted ||
+              latestPage.data[0]?.id !== interrupted ||
+              latestPage.data[0]?.status !== 'interrupted'
+            )
+              throw Error()
+            interrupted = undefined
+            await call('turn/start', { threadId, input: [], turnTrigger: 'resume_interrupted_task' })
+          } catch {
+            emit('notice', { op, message: '未能确认继续执行，请查看当前对话' })
+          } finally {
+            sending = false
+          }
+          return
+        }
         if (op === 'predict') return await predict(msg.turnId)
-        if (op === 'cancelPrediction') return cancelPrediction(msg.turnId)
+        if (op === 'cancelPrediction') {
+          if (offered === msg.turnId) offered = undefined
+          return cancelPrediction(msg.turnId)
+        }
         if ((op === 'send' || op === 'edit') && prediction) cancelPrediction(prediction.turn)
         if (op === 'skills') return await sendSkills()
         if (op === 'permission') return await update(msg.access)
@@ -1158,13 +1524,32 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
             if (
               thread.id !== target ||
               thread.parentThreadId !== threadId ||
-              thread.status?.type !== 'active' ||
-              thread.status.activeFlags?.length
+              thread.canAcceptDirectInput === false ||
+              thread.status?.activeFlags?.length
             )
               return receipt('子代理当前无法接收引导')
-            await call('turn/steer', {
+            const idle =
+              thread.status?.type === 'idle' &&
+              thread.canAcceptDirectInput === true &&
+              msg.expectedTurnId.startsWith('idle:')
+            if (!idle && (thread.status?.type !== 'active' || msg.expectedTurnId.startsWith('idle:')))
+              return receipt('子代理状态已变化，请刷新')
+            if (idle) {
+              const latest = await call('thread/turns/list', {
+                threadId: target,
+                limit: 1,
+                sortDirection: 'desc',
+                itemsView: 'notLoaded',
+              })
+              if (
+                'idle:' + latest.data[0]?.id !== msg.expectedTurnId ||
+                latest.data[0]?.status !== 'completed'
+              )
+                return receipt('子代理状态已变化，请刷新')
+            }
+            await call(idle ? 'turn/start' : 'turn/steer', {
               threadId: target,
-              expectedTurnId: msg.expectedTurnId,
+              ...(idle ? {} : { expectedTurnId: msg.expectedTurnId }),
               clientUserMessageId: requestId,
               input: [{ type: 'text', text: msg.text, text_elements: [] }],
             })
@@ -1177,27 +1562,39 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
           return
         }
         if (op === 'inspect' && children.has(msg.id)) {
+          const current = (inspecting = Symbol())
           const { thread } = await call('thread/read', { threadId: msg.id, includeTurns: false })
+          if (inspecting !== current) return
           if (thread.id !== msg.id || thread.parentThreadId !== threadId) throw Error()
+          const cursor = msg.older && workerPages.get(msg.id)
+          if (msg.older && !cursor) throw Error()
           const page = await call('thread/turns/list', {
             threadId: msg.id,
-            limit: 8,
+            ...(cursor ? { cursor } : {}),
+            limit: 12,
             sortDirection: 'desc',
             itemsView: 'full',
             deferImages: true,
           })
+          if (inspecting !== current || !children.has(msg.id)) return
           const head = page.data[0]
-          const guide =
-            thread.status?.type === 'active' &&
-            !thread.status.activeFlags?.length &&
-            head?.status === 'inProgress'
-              ? head.id
-              : undefined
+          const guide = msg.older
+            ? workerTurns.get(msg.id)
+            : thread.status?.type === 'idle' &&
+                thread.canAcceptDirectInput === true &&
+                head?.status === 'completed'
+              ? 'idle:' + head.id
+              : thread.status?.type === 'active' &&
+                  thread.canAcceptDirectInput !== false &&
+                  !thread.status.activeFlags?.length &&
+                  head?.status === 'inProgress'
+                ? head.id
+                : undefined
           workerTurns.delete(msg.id)
           if (guide) workerTurns.set(msg.id, guide)
           const entries = []
           for (const t of page.data.reverse()) {
-            for (const e of t.items.slice(-48)) item(e, t.id, entries, msg.id)
+            for (const e of t.items) item(e, t.id, entries, msg.id)
             if (t.status !== 'inProgress')
               entries.push({
                 id: 'end:' + t.id,
@@ -1209,13 +1606,40 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
                 text: '',
               })
           }
-          if (entries.length > 96) entries.splice(0, entries.length - 96)
+          workerPages.set(msg.id, page.nextCursor)
+          const worker = {
+            id: msg.id,
+            busy: thread.status?.type === 'active',
+            name: thread.agentNickname || thread.agentRole || '子代理',
+            model: thread.model,
+            effort: thread.reasoningEffort,
+          }
+          inspectedWorkers.set(msg.id, worker)
+          // Preserve turn boundaries and all items. Send bounded pages instead of a single oversized snapshot.
+          let chunk = [],
+            bytes = 0
+          const flush = () => {
+            if (!chunk.length) return
+            emit('workerPage', { id: msg.id, requestId, entries: chunk })
+            chunk = []
+            bytes = 0
+          }
+          for (const entry of entries) {
+            const size = Buffer.byteLength(JSON.stringify(entry))
+            if (bytes + size > 262144) flush()
+            chunk.push(entry)
+            bytes += size
+          }
+          flush()
           emit('summary', {
             id: msg.id,
+            requestId,
             guide,
-            entries,
+            worker,
+            older: !!msg.older,
+            more: !!page.nextCursor,
             status: thread.status?.type,
-            name: thread.agentNickname || thread.agentRole || '子代理',
+            name: worker.name,
           })
           return
         }
@@ -1230,7 +1654,6 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
             msg.expectedHead !== head ||
             !loadedTurns.has(msg.beforeTurnId) ||
             typeof msg.text !== 'string' ||
-            !msg.text.trim() ||
             msg.text.length > 1048576
           )
             throw Error()
@@ -1247,6 +1670,9 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
                 ? { model: msg.model, effort: msg.effort || undefined, serviceTier: msg.tier || null }
                 : {}),
             }
+            // Resolve before the irreversible revert, using the same live
+            // workspace registry as a normal send. Never trust a saved skill path.
+            const selected = await skills.inputs(disabled, msg.skills || [], msg.text)
             const { input, previous } = await require('./revise.cjs')(
               call,
               threadId,
@@ -1254,6 +1680,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
               () => idle() && msg.expectedHead === head,
             )
             reverted = true
+            input.push(...selected)
             let discard = false
             for (const turn of loadedTurns) {
               if (turn === msg.beforeTurnId) discard = true
@@ -1261,6 +1688,9 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
             }
             images.retain(threadId, loadedTurns)
             workerTurns.clear()
+            inspectedWorkers.clear()
+            workerPages.clear()
+            inspecting = undefined
             if (children.size) {
               children.clear()
               void agents().catch(() => {})
@@ -1350,6 +1780,70 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
               await call('turn/steer', { ...common, expectedTurnId: msg.expectedTurnId })
             } else {
               const permission = policy.fields(msg.access, msg.mode, msg)
+              if (msg.continuation) {
+                const { token, items, reference } = msg.continuation
+                if (
+                  side ||
+                  typeof token !== 'string' ||
+                  !Array.isArray(items) ||
+                  !items.length ||
+                  items.some(
+                    (e) => !['user', 'assistant'].includes(e.role) || typeof e.text !== 'string',
+                  )
+                )
+                  throw Error()
+                const messages = items.map(({ role, text }) => ({
+                  type: 'message',
+                  role,
+                  content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }],
+                }))
+                if (reference)
+                  messages.unshift({
+                    type: 'message',
+                    role: 'user',
+                    content: [
+                      {
+                        type: 'input_text',
+                        text: '更早的历史可通过 pt chat ' + reference + ' --last 20 查看。',
+                      },
+                    ],
+                  })
+                // Do not append a second copy if the native history changed
+                // between our replay and the user pressing Send.
+                const latestPage = await call('thread/turns/list', {
+                  threadId,
+                  limit: 1,
+                  sortDirection: 'desc',
+                  itemsView: 'full',
+                  deferImages: true,
+                })
+                if (active || latestPage.data[0]?.id !== head) {
+                  emit('notice', {
+                    op,
+                    requestId,
+                    invalidContext: true,
+                    message: '原生会话已变化，请转换为新对话',
+                  })
+                  return
+                }
+                // An interrupted RPC may have reached the server. Only
+                // explicit rejection makes resending this input safe.
+                uncheckedContext = undefined
+                try {
+                  await call('thread/inject_items', { threadId, items: messages })
+                  emit('contextInjected', { token })
+                } catch (e) {
+                  if (typeof e?.code === 'number') emit('contextReceipt', { token, received: false })
+                  emit('notice', {
+                    op,
+                    requestId,
+                    invalidContext: true,
+                    message: '无法写入接续历史，未提交新消息。请转换为新对话。',
+                  })
+                  return
+                }
+                if (active) throw Error()
+              }
               // An active goal on an idle thread starts an autonomous turn. Stage
               // it paused so the user's first message supplies the model and policy.
               const objective = !side && typeof msg.objective === 'string' && msg.objective.trim()
@@ -1387,6 +1881,8 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
                   ? { model: msg.model, effort: msg.effort || undefined, serviceTier: msg.tier || null }
                   : {}),
               })
+              if (msg.continuation)
+                emit('contextReceipt', { token: msg.continuation.token, received: true })
               requestSummary = false
               if (objective && started?.turn?.id && started.turn.id !== latest) {
                 try {
@@ -1427,6 +1923,8 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
                   : '任务状态已改变，消息未发送'
                 : '请求已失效，请检查当前对话',
         })
+      } finally {
+        if (uncheckedContext) emit('contextReceipt', { token: uncheckedContext, received: false })
       }
     })
   }
@@ -1435,7 +1933,18 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     open,
     invalidateSkills,
     cancelPrediction,
-    busy: () => !!(active || applying || sending || requests.size || fetching),
+    busy: () =>
+      !!(
+        active ||
+        applying ||
+        sending ||
+        requests.size ||
+        fetching ||
+        opening.size ||
+        terminal ||
+        userShell?.busy?.() ||
+        [...companions.values()].some((row) => row.child.busy())
+      ),
   }
 }
 

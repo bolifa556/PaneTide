@@ -51,6 +51,10 @@
   background: color-mix(in srgb, var(--accent) 26%, transparent);
   color: var(--fg);
 }
+::highlight(pt-match-current) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
 .thread-log [data-found] {
   box-shadow: -2px 0 0 color-mix(in srgb, var(--accent) 64%, transparent);
 }

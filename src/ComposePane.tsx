@@ -67,7 +67,7 @@ export function DraftHeader({
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Content className="menu" sideOffset={5} align="start">
-            <SplitMenu m={m} chat={page} context={false} create />
+            <SplitMenu m={m} chat={page} context={false} />
             {split && (
               <Menu.Item onSelect={() => m.toggleLock(id)}>
                 {locked ? <LockKeyholeOpen /> : <LockKeyhole />}
@@ -185,9 +185,7 @@ export function useCompose(
   if (!draft) return
   function configure(key: string) {
     if (waiting || page.choice === key) return
-    if (r.draftGoal) return note('请先清除当前对话目标')
     if (r.delivery.rows.length) return note('请先处理待发送消息')
-    if (r.refs.length) return note('请先移除已选择的技能或目录')
     switched.current = true
     m.updatePage(id, choosePage(programs.find((a) => a.key === key)))
     note('')
@@ -201,6 +199,20 @@ export function useCompose(
     if (!ready) return
     const files = retry ? retry.files : r.files
     if (mode === 'terminal' && retry) return note('请先选择支持结构化对话的 Agent')
+    const refs = retry?.refs ?? r.refs
+    if (refs.length && mode === 'terminal') return note('此终端不支持结构化引用，请移除引用或切换 Agent')
+    if (
+      refs.some(
+        (ref) =>
+          ref.kind === 'skill' &&
+          (mode !== 'codex' ||
+            (cache.skills &&
+              !cache.skills.some(
+                (skill) => skill.name === ref.name && skill.pluginId === ref.pluginId,
+              ))),
+      )
+    )
+      return note('此 Agent 没有选中的技能，请移除该技能或切换 Agent')
     if (r.draftGoal && (mode !== 'codex' || !cache.caps?.goal))
       return note('请核对当前 Agent 是否支持目标，或清除目标后发送')
     if (!imageInput && files.some((f) => f.image)) return note('当前模型不支持图片，请切换模型')
@@ -429,7 +441,7 @@ export function useCompose(
         : undefined,
     useImages: imageInput,
     workspace:
-      current && (mode === 'codex' || cache.caps?.files)
+      current && mode !== 'terminal'
         ? folderSource(
             m,
             page.projectId,

@@ -1,3 +1,4 @@
+import { tabInPopover } from './shortcuts'
 import { InlineError } from './Feedback'
 import { useAnnotation, AnnotationLayer } from './chat/AnnotationLayer'
 import type { Annotation } from './chat/annotations'
@@ -223,6 +224,7 @@ export function ImagePreview({
           onPointerMove={wake}
           onKeyDownCapture={(e) => {
             wake()
+            if (!marking && e.key === 'Tab') return tabInPopover(e)
             if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
             e.preventDefault()
             e.stopPropagation()

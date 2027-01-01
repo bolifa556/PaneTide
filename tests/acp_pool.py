@@ -37,19 +37,25 @@ for line in sys.stdin:
     method=msg.get("method")
     params=msg.get("params",{})
     if method=="initialize":
-        emit(id=k,result=dict(protocolVersion=1,agentCapabilities=dict(loadSession=True,promptCapabilities={"image":True},sessionCapabilities=dict(close={}))))
+        emit(id=k,result=dict(protocolVersion=1,agentCapabilities=dict(loadSession=True,quota={},promptCapabilities={"image":True,"audio":True,"embeddedContext":True},sessionCapabilities=dict(close={}))))
     elif method in ("session/new","session/load"):
         sid=params.get("sessionId") or str(uuid.uuid4())
         assert sid not in sessions
         sessions.add(sid)
         emit(id=k,result=dict(sessionId=sid,models=dict(availableModels=[dict(modelId="one",name="One")],currentModelId="one")))
+    elif method=="quota/status":
+        emit(id=k,result={"pools":[{"poolId":"plan","meters":[{"window":"P7D","usedPercent":27}]}]})
     elif method=="session/prompt":
         sid=params["sessionId"]
         assert sid in sessions
         prompt=params["prompt"]
         if prompt[0]["type"]=="image":
-            assert [p["type"] for p in prompt]==["image","image","text"]
+            assert [p["type"] for p in prompt]==["image","image","audio","resource","text"]
             assert [len(base64.b64decode(p["data"],validate=True)) for p in prompt[:2]]==[125008,142009]
+            assert base64.b64decode(prompt[2]["data"])==b"voice"
+            assert prompt[2]["mimeType"].startswith("audio/")
+            assert prompt[3]["resource"]["mimeType"]=="application/pdf"
+            assert base64.b64decode(prompt[3]["resource"]["blob"])==b"%PDF-example"
             assert prompt[-1]["text"]=="picture check"
             record("images "+sid)
         token='approval-'+sid
@@ -101,8 +107,9 @@ def run(home):
     group = str(uuid.uuid4())
     log = home / "test-log"
     live = []
+    lifetime, hold = os.pipe()
 
-    def open_chat(label):
+    def open_chat(label, thread=None):
         tool = home / label / "panetide"
         tool.parent.mkdir()
         tool.write_text(
@@ -119,6 +126,7 @@ def run(home):
             executable=str(exe),
             owner=owner,
             pool=group,
+            thread=thread,
         )
         p = subprocess.Popen(
             [sys.executable, "-I", "-u", "-c", BUNDLE, "panetide-station"],
@@ -128,11 +136,13 @@ def run(home):
             env=dict(
                 os.environ,
                 HOME=str(home),
+                PANETIDE_ACP_LIFETIME=str(lifetime),
                 PANETIDE_CLI=str(tool),
                 PANETIDE_CONTEXT=context,
                 PANETIDE_BOOT=json.dumps(args),
             ),
             bufsize=0,
+            pass_fds=(lifetime,),
         )
         live.append(p)
         return p, context
@@ -145,6 +155,9 @@ def run(home):
         assert sa != sb
         for proc in (a, b):
             until(proc, "loaded")
+            assert until(proc, "quota")[0]["meters"] == [
+                dict(period="week", remaining=73)
+            ]
             send(proc, op="send", text="check", requestId="same")
         assert len(log.read_text().splitlines()) == 1
         socket_path = Path(log.read_text().split()[-1])
@@ -171,6 +184,10 @@ def run(home):
             path = uploads / (str(size) + ".png")
             path.write_bytes(b"\x89PNG\r\n\x1a\n" + os.urandom(size))
             files.append(dict(image=True, path=str(path)))
+        for name, body in (("voice.mp3", b"voice"), ("doc.pdf", b"%PDF-example")):
+            path = uploads / name
+            path.write_bytes(body)
+            files.append(dict(image=False, path=str(path)))
         send(b, op="send", text="picture check", files=files, requestId="b")
         until(b, "approval")
         send(b, op="decide", id="approval-" + sb, index=0, allow=True)
@@ -178,18 +195,31 @@ def run(home):
         assert any(row.get("text") == second for row in events)
         b.stdin.close()
         assert b.wait(timeout=5) == 0
+        time.sleep(0.7)
+        assert socket_path.exists()
+        again, _ = open_chat("c", sa)
+        until(again, "loaded")
+        again.stdin.close()
+        assert again.wait(timeout=5) == 0
+        os.close(hold)
+        hold = None
         end = time.monotonic() + 5
         while socket_path.exists() and time.monotonic() < end:
             time.sleep(0.05)
         assert not socket_path.parent.exists()
         lines = log.read_text().splitlines()
-        assert len(set(l.split()[0] for l in lines)) == 1
+        assert len({line.split()[0] for line in lines}) == 1
         assert sum(line.endswith("images " + sb) for line in lines) == 1
-        assert sum("closed " in l for l in lines) == 2 and lines[-1].endswith("exit")
+        assert sum("closed " in line for line in lines) == 3 and lines[-1].endswith(
+            "exit"
+        )
         print(
             "PASS one ACP process, two concurrent sessions, isolated approvals, pt route, streamed images and release"
         )
     finally:
+        os.close(lifetime)
+        if hold is not None:
+            os.close(hold)
         for p in live:
             if p.poll() is None:
                 p.stdin.close()

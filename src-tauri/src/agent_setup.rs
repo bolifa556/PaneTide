@@ -616,7 +616,7 @@ pub async fn agent_authorize(
         };
         let exe = executable.as_str();
         let transport = if kind == Agent::Codex {
-            let helper = include_str!("codex_login.py");
+            let helper = agent_script!("codex_login.py");
             let mut cmd = if let Some(t) = target.as_ref() {
                 t.command(&t.inside(&format!("python3 -I -c {} {}", quote(helper), quote(exe))))?
             } else {

@@ -29,6 +29,7 @@ static BUNDLE: LazyLock<String> = LazyLock::new(|| {
             "conversation.py",
             "acp_workspace.py",
             "acp_pool.py",
+            "acp_history.py",
             "acp.py",
             "cleanup.py",
             "attach.py"
@@ -115,6 +116,8 @@ pub struct Browse {
     pub(crate) offset: u32,
     #[serde(default)]
     find: bool,
+    #[serde(default, rename = "includeFiles")]
+    include_files: bool,
 }
 pub(crate) fn directories(t: &Target, body: Value) -> Result<Value, String> {
     let cmd = format!("python3 -c {}", quote(include_str!("directories.py")));
@@ -158,7 +161,7 @@ pub async fn browse_directory(
         check_path(&request.path)?;
         if let Some(name)=request.create.as_ref(){if name.len()>255 || name.contains('/') || name.chars().any(char::is_control){return Err("文件夹名称无效".into())}}
         if request.filter.len()>1024{return Err("请缩短搜索条件".into())}
-        let body=json!({"path":request.path,"hidden":request.hidden,"filter":request.filter,"offset":request.offset,"create":request.create});
+        let body=json!({"path":request.path,"includeFiles":request.include_files,"hidden":request.hidden,"filter":request.filter,"offset":request.offset,"create":request.create});
         let result=folders.read(&t,(route,picker),body)?;
         if !session.lock().unwrap().as_ref().is_some_and(|a|a.conn.device.route==route){return Err("入口已切换".into())}
         Ok(result)
@@ -455,6 +458,7 @@ pub(crate) fn program_menu(
     exe: &str,
     kind: crate::profile::Agent,
     workspace: Option<&str>,
+    published: bool,
 ) -> Result<Value, String> {
     let codex = kind == crate::profile::Agent::Codex;
     if codex && workspace.is_none() {
@@ -472,7 +476,12 @@ pub(crate) fn program_menu(
     let source = if codex {
         include_bytes!(concat!(env!("OUT_DIR"), "/codex-menu.cjs")).to_vec()
     } else {
-        ACP.as_bytes().to_vec()
+        if kind == crate::profile::Agent::Claude {
+            let adapter = crate::claude::adapter(target, root, published)?;
+            format!("PT_CLAUDE = {adapter}\n{ACP}").into_bytes()
+        } else {
+            ACP.as_bytes().to_vec()
+        }
     };
     let timeout = if codex { 35 } else { 99 };
     let name = format!("{kind:?}").to_ascii_lowercase();
@@ -538,6 +547,7 @@ pub(crate) fn server_menu(
         &target.codex,
         kind,
         inspect.then_some(workspace),
+        c.is_published(id),
     )
 }
 #[tauri::command]

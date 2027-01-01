@@ -80,10 +80,19 @@ for crate in sorted(packages, key=lambda c: (c["name"], c["version"])):
         fallback,
     )
 
+# The adapter is compiled by the Rust build. Its npm packages are build
+# dependencies even though their JavaScript ships inside the application.
+adapter = set(
+    json.loads(subprocess.check_output(["node", "scripts/pack-claude.mjs", "--list"]))
+)
 for directory, record in sorted(
     json.loads(Path("package-lock.json").read_text())["packages"].items()
 ):
-    if not directory or record.get("dev") or not Path(directory).is_dir():
+    if (
+        not directory
+        or (record.get("dev") and directory not in adapter)
+        or not Path(directory).is_dir()
+    ):
         continue
     package = json.loads((Path(directory) / "package.json").read_text())
     name, version = package["name"], package["version"]

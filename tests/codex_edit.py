@@ -8,7 +8,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from codex_loopback import loopback, seen, hold
+from codex_loopback import hold, loopback, seen
 
 
 @contextmanager
@@ -82,7 +82,10 @@ with (
             return row
 
         def post(text, **extra):
-            send(app, dict(op="send", requestId=text, text=text, **extra))
+            send(
+                app,
+                dict(op="send", requestId=text or "picture-only", text=text, **extra),
+            )
             prompt = read(app, lambda e: e.get("kind") == "userMessage")
             assert prompt.get("editable") and prompt.get("sentAt"), prompt
             end = until("done")
@@ -117,6 +120,20 @@ with (
                 itemsView="full",
             )["result"]["data"]
 
+        with process(node) as branch:
+            send(
+                branch,
+                dict(
+                    **request,
+                    fork=dict(threadId=tid, lastTurnId="before:" + original["turnId"]),
+                ),
+            )
+            child = read(branch, lambda e: e.get("type") == "ready")["thread"]
+            assert child != tid
+            read(branch, lambda e: e.get("type") == "loaded")
+            assert [t["id"] for t in turns(child)] == [first["turnId"]]
+            assert len(turns()) == 3
+            print("PASS exclusive page-edge branch, no selected or later message")
         edit(original, first)
         until("notice")
         assert len(turns()) == 3
@@ -140,6 +157,15 @@ with (
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1UAAAAASUVORK5CYII="
             )
         )
+        picture = post("", files=[dict(image=True, path=str(image))])
+        edit(picture, picture, "describe picture", False)
+        until("reverted")
+        until("done")
+        assert any(
+            i["type"] in ("localImage", "image")
+            for i in turns()[0]["items"][0]["content"]
+        )
+        print("PASS picture-only prompt can be edited")
         original = post("image sample", files=[dict(image=True, path=str(image))])
         edit(original, original, "edited image", False)
         until("reverted")
@@ -277,3 +303,9 @@ with (
         finally:
             hold.set()
         print("PASS stale interrupt rejected and live turn interrupted")
+        send(app, dict(op="continue", expectedTurnId=done["turnId"]))
+        resumed = until("working")
+        assert resumed["turnId"] != done["turnId"]
+        assert until("done")["status"] == "completed"
+        assert not [x for x in turns()[0]["items"] if x["type"] == "userMessage"]
+        print("PASS native empty continuation after interruption, no user bubble")

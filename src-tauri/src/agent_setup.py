@@ -367,9 +367,10 @@ def npm_install(binary, node, archive, root, cache, kind):
             )
         code = reason[1].decode() if reason else str(proc.returncode)
         sys.exit(f"npm 安装失败（{code}），请检查网络与磁盘空间")
-    if not (root / "node_modules" / ".bin" / kind).is_file():
+    binary_name = "qoderclicn" if kind == "qoder" else kind
+    if not (root / "node_modules" / ".bin" / binary_name).is_file():
         sys.exit("安装包未提供预期的程序入口")
-    return "node_modules/.bin/" + kind
+    return "node_modules/.bin/" + binary_name
 
 
 def describe(root, kind, index):

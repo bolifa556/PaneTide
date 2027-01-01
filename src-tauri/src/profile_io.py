@@ -64,11 +64,17 @@ def index(write=False):
             "CREATE TABLE IF NOT EXISTS chats (id TEXT, rev INTEGER, body TEXT, at INTEGER, PRIMARY KEY(id,rev)) WITHOUT ROWID"
         )
         db.execute("CREATE INDEX IF NOT EXISTS changes ON chats(rev)")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS mirror(chat TEXT,key TEXT,data TEXT,PRIMARY KEY(chat,key)) WITHOUT ROWID"
+        )
     return db
 
 
 def encode(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+drop_mirrors = []
 
 
 def store(data, prior):
@@ -99,6 +105,7 @@ def store(data, prior):
                 r[0] for r in db.execute("SELECT id FROM chats WHERE body IS NOT NULL")
             }
             drop = have.difference(c["id"] for c in chats)
+        drop_mirrors.extend(drop)
         now = int(time.time())
         db.executemany(
             "INSERT INTO chats VALUES (?,?,NULL,?)", ((k, version, now) for k in drop)
@@ -120,6 +127,64 @@ def read():
         with file.open(encoding="utf-8") as f:
             return json.load(f)
     return None
+
+
+def exchange(db, chat, msg):
+    def lookup(key):
+        row = db.execute(
+            "SELECT data FROM mirror WHERE chat=? AND key=?", (chat, key)
+        ).fetchone()
+        return row[0] if row else None
+
+    version = lookup("v")
+    if msg.get("inspect"):
+        if msg.get("known") == version:
+            return dict(current=True)
+        return dict(v=version, head=lookup("head"))
+    if msg.get("expected") != version:
+        return dict(conflict=True)
+    if "get" in msg:
+        return dict(data=[lookup(k) for k in msg["get"]])
+    rows = list(msg.get("put", {}).items())
+    if "head" in msg:
+        rows.extend([("head", msg["head"]), ("v", msg["v"])])
+        db.executemany(
+            "DELETE FROM mirror WHERE chat=? AND key=?",
+            ((chat, k) for k in msg.get("remove", [])),
+        )
+    db.executemany(
+        "INSERT OR REPLACE INTO mirror VALUES (?,?,?)", ((chat, k, v) for k, v in rows)
+    )
+    return dict(ok=True)
+
+
+if "journal" in request:
+    lock = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    current = read()
+    if (
+        not current
+        or not current.get("indexed")
+        or current["account"] != account
+        or not current.get("linkKey")
+        or current["linkKey"] != request.get("linkKey")
+        or not any(
+            d["id"] == request["device"] and d.get("route") == request["route"]
+            for d in current["devices"]
+        )
+    ):
+        sys.exit("设备连接已更新")
+    chat = request["chat"]
+    with index(True) as db:
+        row = db.execute(
+            "SELECT body FROM chats WHERE id=? AND rev<=? ORDER BY rev DESC LIMIT 1",
+            (chat, current["version"]),
+        ).fetchone()
+        if not row or not row[0] or not json.loads(row[0]).get("structured"):
+            sys.exit("对话不可用")
+        result = exchange(db, chat, request["journal"])
+    print(encode(result))
+    sys.exit(0)
 
 
 data = request.get("write")
@@ -184,6 +249,11 @@ if data is not None or request.get("migrate"):
         finally:
             pathlib.Path(tmp.name).unlink(missing_ok=True)
     os.fsync(lock)
+    if request.get("index") and drop_mirrors:
+        with index() as db:
+            db.executemany(
+                "DELETE FROM mirror WHERE chat=?", ((v,) for v in drop_mirrors)
+            )
     print('{"ok":true}')
 else:
     if folder.is_dir():

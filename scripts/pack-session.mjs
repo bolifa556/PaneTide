@@ -99,3 +99,10 @@ if (process.argv[3]) {
     ].join('\n') + '\n',
   )
 }
+
+// Ship the upstream ACP adapter separately. Keep the existing installation's
+// CLI and sign-in; the optional platform-specific SDK executable is not bundled.
+if (process.argv[5]) {
+  const { claudeAdapter } = await import('./pack-claude.mjs')
+  await writeFile(process.argv[5], gzipSync(await claudeAdapter(), { level: 9 }))
+}

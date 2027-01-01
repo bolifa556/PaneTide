@@ -1,3 +1,4 @@
+import { dockRight } from './dockRight'
 import { test, expect, type Page } from '@playwright/test'
 import { mockIpc, startChat } from './ipc'
 
@@ -326,15 +327,17 @@ test('manual discovery reuses one catalog within one add page', async ({ page })
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await button('添加 ' + label).click()
     await button('关联已有应用 ' + label).click()
-    await button('查找 ' + label).click()
+    await button('自动查找 ' + label).click()
     await expect(page.locator('.bundle-choice')).toHaveCount(1)
-    await expect(page.locator('.bundle-choice')).toContainText('/usr/bin/' + label.toLowerCase())
+    await expect(page.locator('.bundle-choice')).toContainText(
+      '/usr/bin/' + (label === 'Qoder CN' ? 'qoderclicn' : label.toLowerCase()),
+    )
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
     await expect(page.locator('.folder-picker')).toHaveCount(0)
   }
   await search('Codex')
-  await search('Qoder')
+  await search('Qoder CN')
   expect(
     await page.evaluate(() => (window as any).programRequests.filter((r: any) => r.request.find).length),
   ).toBe(1)
@@ -389,9 +392,7 @@ test('conversation dividers stay local and draggable alongside a second pane', a
   await expect.poll(async () => (await handle.boundingBox())!.x).toBeLessThan(box!.x - 30)
   await page.mouse.move(30, 87)
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('')
-  await page.locator('[data-chat=chat1]').first().click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '在分屏中打开' }).hover()
-  await page.getByRole('menuitem', { name: '移到右侧' }).click()
+  await dockRight(page, page.locator('.chat [data-chat=chat1]').first())
   await expect(page.locator('.sash').first()).toBeVisible()
   await expect(handle).toBeVisible()
   await shot(page, 'side-review')
@@ -434,7 +435,7 @@ test('command summary only counts actions and preserves individual failures', as
           turnId: key,
           id: key + i,
           kind: 'commandExecution',
-          text: 'pt list',
+          text: 'ls -la',
           cwd: i && key === 'b' ? '/other' : '/tmp',
           status: i ? 'completed' : 'failed',
           exitCode: i ? 0 : 1,
@@ -454,7 +455,7 @@ test('command summary only counts actions and preserves individual failures', as
   await expect(summaries).toHaveCount(2)
   await expect(page.getByText(/重试后成功|有操作未成功/)).toHaveCount(0)
   await summaries.last().click()
-  await page.getByText('命令执行失败（pt list）', { exact: true }).click()
+  await page.getByText('命令执行失败（ls -la）', { exact: true }).click()
   await expect(page.locator('.pt-shell footer')).toContainText('退出码 1')
   await shot(page, 'command-summary')
 })
@@ -480,7 +481,7 @@ test('shared software hides provider-only actions while the host authorization s
       { kind: 'codex', name: 'Codex', version: '0.180.0', path: '/usr/bin/codex', problem: '' },
       {
         kind: 'qoder',
-        name: 'Qoder',
+        name: 'Qoder CN',
         version: '1.2.7',
         path: '/opt/shared/qoder',
         problem: '',
@@ -500,9 +501,12 @@ test('shared software hides provider-only actions while the host authorization s
   await rows.nth(1).locator('.agent-line').click()
   await expect(rows.nth(1).getByRole('button', { name: '登录账号', exact: true })).toBeVisible()
   await shot(page, 'provider-login')
+  await expect(rows.first().getByRole('button', { name: '移除', exact: true })).not.toBeVisible()
+  await rows.first().locator('.agent-line').click()
   await rows.first().getByRole('button', { name: '移除', exact: true }).click()
   await expect(rows.first().getByRole('button', { name: '确认移除' })).toBeVisible()
   await rows.first().getByRole('button', { name: '取消', exact: true }).click()
+  await rows.nth(1).locator('.agent-line').click()
   await rows.nth(1).getByRole('button', { name: '登录账号' }).click()
   await expect(rows.nth(1).locator('.xterm')).toBeVisible()
   expect(await page.evaluate(() => (window as any).lastAuth)).toEqual({ registered: 'test-qoder' })
@@ -690,13 +694,17 @@ test('private, relayed and remote allowances keep registration order across disc
           { period: 'month', remaining: 60, group: 'Flash' },
         ],
       },
-      'ssh:published': { email: 'shared@example.org', remaining: 35 },
-      three: { email: 'three@example.org', remaining: 62 },
-      four: { email: 'four@example.org', remaining: 75 },
+      'ssh:published': { email: 'shared@example.org', meters: [{ period: 'week', remaining: 35 }] },
+      three: { email: 'three@example.org', meters: [{ period: 'week', remaining: 62 }] },
+      four: { email: 'four@example.org', meters: [{ period: 'week', remaining: 75 }] },
     }
   })
   await page.goto('/')
   const strips = page.locator('.quota-rail .quota-strip')
+  await expect(strips).toHaveCount(4)
+  await page.setViewportSize({ width: 1280, height: 1100 })
+  await expect(strips).toHaveCount(5)
+  await page.setViewportSize({ width: 1280, height: 824 })
   await expect(strips).toHaveCount(4)
   await expect(strips.last()).toHaveAttribute('aria-label', /one@example/)
   await expect(strips.nth(2).locator('.quota-track')).toHaveCount(2)
@@ -811,8 +819,8 @@ test('environment conflicts can be fixed at the reported directory before downlo
   await page.locator('.welcome-local').click()
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await button('添加 Agent').click()
-  await button('添加 Qoder').click()
-  await button('下载并授权 Qoder').click()
+  await button('添加 Qoder CN').click()
+  await button('下载并授权 Qoder CN').click()
   await expect(button('下载并授权')).toBeDisabled()
   await expect(page.locator('.install-issue')).toContainText('运行环境目录不可用')
   await expect(button('选择环境位置')).toHaveAttribute('aria-invalid', 'true')
@@ -1095,7 +1103,7 @@ test('first ACP draft uses the registered menu before sending, including after r
   })
   await page.reload()
   for (const [name, model, other] of [
-    ['Qoder', 'Auto', 'Qwen'],
+    ['Qoder CN', 'Auto', 'Qwen'],
     ['Antigravity', 'Gemini Helium', 'Gemini Hydrogen'],
   ]) {
     await page.getByLabel('选择 Agent 新建对话').click()
@@ -1112,7 +1120,7 @@ test('first ACP draft uses the registered menu before sending, including after r
     if (name === 'Antigravity') await page.getByRole('button', { name: model, exact: true }).click()
     await expect(page.getByText(other, { exact: true })).toBeVisible()
     await shot(page, 'draft-' + name, { x: 380, y: 340, width: 870, height: 480 })
-    if (name === 'Qoder') {
+    if (name === 'Qoder CN') {
       await page.getByText(other, { exact: true }).click()
       const effort = page.getByRole('slider', { name: '思考强度' })
       await expect(effort).toHaveAttribute('aria-valuetext', '极高')
@@ -1207,8 +1215,10 @@ test('SSH host and Mac relay share one program and one quota query per installat
         capabilities: [],
       },
     ]
-    w.deviceMeters = Object.fromEntries(agents.map((a) => [a.key, { remaining: 52 }]))
-    w.quotaData = { remaining: 52 }
+    w.deviceMeters = Object.fromEntries(
+      agents.map((a) => [a.key, { meters: [{ period: 'week', remaining: 52 }] }]),
+    )
+    w.quotaData = { meters: [{ period: 'week', remaining: 52 }] }
   })
   await page.goto('/')
   await page.locator('.welcome-add').click()

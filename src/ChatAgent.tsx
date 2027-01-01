@@ -7,7 +7,7 @@ import { usePeek } from './Peek'
 import { cleanFailure } from './InstallFeedback'
 
 export function sharedProgram(m: Model, chat: Chat) {
-  const c = m.servers.get(slotOf(chat.id))?.c
+  const c = m.servers.get(slotOf(chat.runtimeId ?? chat.id))?.c
   return c && !c.station
     ? serverPrograms(c).find((p) =>
         chat.instance
@@ -18,7 +18,7 @@ export function sharedProgram(m: Model, chat: Chat) {
 }
 
 export function executionLocation(m: Model, chat: Chat) {
-  const slot = slotOf(chat.id)
+  const slot = slotOf(chat.runtimeId ?? chat.id)
   const binding = m.servers.get(slot)?.c.station
   const device = binding && m.stations.list.find((d) => d.id === binding.device)
   const program = device?.agents.find((p) => p.key === binding?.program)
@@ -56,7 +56,7 @@ export function DisplayPath({ value }: { value: string }) {
 export function ChatAgent({ m, chat }: { m: Model; chat: Chat }) {
   const peek = usePeek()
   const { host, program, target } = executionLocation(m, chat)
-  const c = m.servers.get(slotOf(chat.id))?.c
+  const c = m.servers.get(slotOf(chat.runtimeId ?? chat.id))?.c
   const server = sharedProgram(m, chat)
   const version =
     program?.version ||

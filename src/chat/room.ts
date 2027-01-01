@@ -1,3 +1,4 @@
+import { retainedRefs } from './mentions'
 import type { Revision } from './Revision'
 import type { ChatView } from './viewState'
 import type { Catalog } from '../catalog'
@@ -9,15 +10,29 @@ import type { Settings, ContextRef, Skill, Controls } from './controls'
 import type { Usage } from './ContextMeter'
 import type { Decision } from './Approval'
 import type { ImagePacket } from './Images'
-import { restoreQuestions } from './recent'
+import { restoreQuestions, restoreDetails, reconcileAcp } from './recent'
 import { TurnLog, type Entry } from './turnLog'
 import { Edits, expand, adjust, type Paste, type Selection } from './editing'
 import { Delivery, type Letter } from './delivery'
 import type { ModelCatalog } from '../catalog'
 
 export type Capabilities = {
+  occurrences?: boolean
+  resumeInterrupted?: boolean
   recoverable?: boolean
   nativeDelete?: boolean
+  cliDelete?: boolean
+  nativeLoad?: boolean
+  nativeResume?: boolean
+  nativeFork?: boolean
+  nativeTitle?: boolean
+  nativeStatus?: boolean
+  nativeQueue?: boolean
+  nativeQuota?: boolean
+  childUpdates?: boolean
+  embeddedContext?: boolean
+  audio?: boolean
+  nativeRead?: boolean
   edit?: boolean
   steer?: boolean
   prediction?: boolean
@@ -33,8 +48,15 @@ export type Packet = Entry &
   Partial<Controls> &
   Usage & {
     type: string
+    unread?: boolean
+    external?: boolean
+    matches?: { id: string; snippet: string; turn?: string }[]
+    queue?: { id: string; requestId?: string; text: string }[]
     guide?: string
     elapsedMs?: number
+    token?: string
+    received?: boolean
+    beforeTurn?: string
     locked?: boolean
     part?: number
     requestId?: string
@@ -54,6 +76,9 @@ export type Packet = Entry &
     commands?: string[]
     descriptions?: Record<string, string>
     agents?: AgentRow[]
+    worker?: AgentRow
+    entry?: Entry & { type?: string }
+    older?: boolean
     rows?: Side[]
     entries?: Entry[]
     action?: string
@@ -109,11 +134,17 @@ export class Room {
   notice = ''
   stopping = false
   editing?: Revision
+  lease?: 'busy' | 'idle' | 'unsupported' | 'claiming' | 'closed'
   locked = false
   resumeTurn?: string
   issue?: import('./sessionStatus').SessionIssue
   modelWait: 'loading' | 'unavailable' | 'restart' | '' = ''
   transport = 0
+  nativeQueue: NonNullable<Packet['queue']> = []
+  search?: { id: string; accept: (hits: NonNullable<Packet['matches']>) => void }
+  nativeBusy = false
+  readRevision?: string
+  resuming = false
   retrying = ''
   thinking?: { id: string; part?: number; text: string }
   private failure = ''
@@ -155,6 +186,7 @@ export class Room {
   awayFromTail = false
   scroll = 0
   before = 0
+  diskBefore?: number
   more = false
   fetching = false
   attempt = 0
@@ -173,6 +205,14 @@ export class Room {
     folded?: { text: string; pastes: Paste[] }
     dispatched?: boolean
   }
+  outgoing = new Map<
+    string,
+    Pick<Entry, 'text' | 'origin' | 'refs' | 'quote' | 'source' | 'attachments'> & {
+      priorImages?: boolean
+      imageKeys?: (string | null)[]
+      keepNative?: boolean
+    }
+  >()
   preview?: Letter
   progress = ''
   startupError = false
@@ -209,12 +249,22 @@ export class Room {
     this.requested = true
   }
   everLoaded = false
+  continuing = false
+  acp = false
+  keepHistory = false
   previewOnly = false
   resumeOnly = false
   pageReady?: (success: boolean) => void
   failedTurn = false
   handoff = false
   control?: import('./controlStream').ActivityGroup
+  showDisk(log: TurnLog, before?: number) {
+    this.transcript = log
+    this.keepHistory = this.acp
+    this.previewOnly = true
+    this.diskBefore = before
+    this.refreshing = this.phase === 'opening'
+  }
   showRecent(log: TurnLog) {
     if (
       (this.loaded && !this.resumeOnly) ||
@@ -231,11 +281,22 @@ export class Room {
     this.refreshing = this.phase === 'opening'
     return true
   }
+  supplement(snapshot: TurnLog) {
+    if (!snapshot.size || this.busy) return
+    if (this.refreshing) this.replay = reconcileAcp(this.replay || new TurnLog(), snapshot)
+    else this.transcript = reconcileAcp(this.transcript, snapshot, this.diskBefore != null)
+  }
   private replaceHistory(page: TurnLog) {
-    if (this.previewOnly) {
-      this.transcript = restoreQuestions(this.transcript, page)
+    if (this.acp && this.keepHistory) {
+      this.transcript = reconcileAcp(this.transcript, page, this.diskBefore != null)
       this.previewOnly = false
-    } else this.transcript.refresh(restoreQuestions(this.transcript, page))
+      return
+    }
+    const restored = restoreDetails(this.transcript, restoreQuestions(this.transcript, page))
+    if (this.previewOnly) {
+      this.transcript = restored
+      this.previewOnly = false
+    } else this.transcript.refresh(restored)
   }
   get activityTitle() {
     return this.thinking?.text
@@ -274,8 +335,11 @@ export class Room {
     if (this.controls && (!this.previousControls || !this.modelWait))
       this.previousControls = { ...this.controls, saving: false }
     this.modelWait = ''
+    this.lease = undefined
     this.transport = 0
     this.resumeOnly = false
+    this.nativeBusy = this.resuming = false
+    this.readRevision = undefined
     this.retrying = this.failure = ''
     this.thinking = undefined
     this.needsSetup = false
@@ -295,7 +359,7 @@ export class Room {
     if (this.settings?.applying) this.settings = { ...this.settings, applying: false }
     this.fetching = false
     this.replay = undefined
-    this.refreshing = phase === 'opening' && !!this.transcript.size
+    this.refreshing = phase === 'opening' && (!!this.transcript.size || this.acp)
   }
   receive(p: Packet, log?: HTMLElement | null, view?: ChatView) {
     if (
@@ -328,8 +392,18 @@ export class Room {
         this.dismissPrediction()
         break
       }
+      case 'occurrences':
+        if (this.search && this.search.id === p.requestId && p.matches) this.search.accept(p.matches)
+        break
+      case 'nativeQueue':
+        this.nativeQueue = p.queue ?? []
+        for (const row of this.nativeQueue) this.delivery.reconcile(row.requestId)
+        break
+      case 'nativeState':
+        this.nativeBusy = p.state === 'active'
+        break
       case 'retrying':
-        if (this.busy) this.retrying = p.message || '正在重新连接…'
+        if (this.busy) this.retrying = p.state === 'clear' ? '' : p.message || '正在重新连接…'
         break
       case 'turnError':
         if (this.busy) this.failure = p.message || '本轮执行失败'
@@ -426,11 +500,13 @@ export class Room {
         this.resumeOnly = !!p.resumeOnly
         this.modelWait = ''
         this.issue = undefined
-        if (this.replay && !p.resumeOnly) this.replaceHistory(this.replay)
-        else if (this.previewOnly && !p.resumeOnly) this.replaceHistory(new TurnLog())
+        if (this.replay?.size && !p.resumeOnly) this.replaceHistory(this.replay)
+        else if (this.previewOnly && this.transcript.size) this.resumeOnly = true
         this.replay = undefined
+        if (this.acp && this.transcript.size && !this.previewOnly) this.keepHistory = true
         this.resumeTurn = undefined
         this.locked = !!p.locked
+        this.lease = undefined
         this.refreshing = false
         this.previousControls = undefined
         this.caps = p.capabilities || { images: p.imageInput }
@@ -455,6 +531,26 @@ export class Room {
       case 'output':
       case 'delta':
       case 'item':
+        if (!this.refreshing && !this.older && p.type === 'item' && p.kind === 'userMessage') {
+          const key =
+            p.requestId ||
+            this.preview?.id ||
+            (this.outgoing.size === 1 ? this.outgoing.keys().next().value : undefined)
+          const extras = key && this.outgoing.get(key)
+          if (key && extras) {
+            this.outgoing.delete(key)
+            const { priorImages, imageKeys, keepNative, ...original } = extras
+            const native = p.images ?? []
+            const offset = keepNative ? Math.max(0, native.length - (imageKeys?.length ?? 0)) : 0
+            const pictures = native.slice(0, offset)
+            for (const [i, key] of (imageKeys ?? []).entries()) {
+              const local = key && extras.attachments?.find((a) => a.key === key)
+              const image = local ? { id: local.key, name: local.name } : native[offset + i]
+              if (image) pictures.push(image)
+            }
+            p = { ...p, ...original, images: pictures.length || priorImages ? pictures : p.images }
+          }
+        }
         if (p.type === 'item' && p.kind === 'userMessage' && p.requestId)
           this.delivery.reconcile(p.requestId)
         if (!this.older && this.preview && p.kind === 'userMessage' && p.type === 'item') {
@@ -479,6 +575,10 @@ export class Room {
         this.collectApprovals()
         break
       case 'working':
+        this.resuming = false
+        this.nativeBusy = false
+        if (this.acp && this.caps.steer && p.requestId) this.delivery.submitted(p.requestId)
+        if (this.acp) this.keepHistory = true
         this.previewOnly = false
         this.resumeOnly = false
         this.planRequest = undefined
@@ -486,7 +586,7 @@ export class Room {
           // Explicit sends during startup can steer only the first live turn.
           if (this.caps.steer && p.turnId)
             for (const row of this.delivery.rows)
-              if (row.state === 'queued') row.expectedTurnId = p.turnId
+              if (row.state === 'queued' && !row.origin) row.expectedTurnId = p.turnId
           this.launch = undefined
         } else if (p.turnId !== this.turn) this.stopping = false
         this.failedTurn = false
@@ -501,6 +601,8 @@ export class Room {
         break
       case 'done':
         if (p.turnId && this.turn && p.turnId !== this.turn) break
+        this.nativeBusy = false
+        this.outgoing.clear()
         if (this.launch?.dispatched) this.launch = undefined
         this.stopping = false
         this.preview = undefined
@@ -538,6 +640,7 @@ export class Room {
         }
         if (p.op === 'configure') this.planRequest = undefined
         if (p.op === 'stop') this.stopping = false
+        if (p.op === 'continue') this.resuming = false
         if ((p.op === 'permission' || p.op === 'configure') && this.settings)
           this.settings = { ...this.settings, applying: false }
         if (p.op === 'configure' && this.controls) this.controls = { ...this.controls, saving: false }
@@ -635,6 +738,7 @@ export class Rooms {
     edits.checkpoint(room, kind, selection?.[0])
     room.pastes = adjust(room, text, selection?.[0])
     room.text = text
+    room.refs = retainedRefs(room.refs, text)
     if (room.startupError) {
       room.startupError = false
       room.notice = ''
@@ -643,9 +747,14 @@ export class Rooms {
     else edits.selection = edits.restore = [text.length, text.length]
     this.changed(room, !!text)
   }
-  replace(room: Room, value: { text: string; pastes: Paste[] }, selection: Selection) {
+  replace(
+    room: Room,
+    value: { text: string; pastes: Paste[]; refs?: ContextRef[] },
+    selection: Selection,
+  ) {
     room.edits.checkpoint(room)
     room.text = value.text
+    room.refs = value.refs ?? retainedRefs(room.refs, value.text)
     room.pastes = value.pastes
     room.edits.selection = room.edits.restore = selection
     this.changed(room)
@@ -667,6 +776,8 @@ export class Rooms {
     if (!row) return false
     room.preview = undefined
     room.notice = reason
+    room.requested = true
+    room.startupError = true
     room.files = row.files
     room.refs = row.refs || []
     room.quote = row.quote || ''
@@ -690,7 +801,7 @@ export class Rooms {
   beginLaunch(options: LaunchOptions, retry?: Letter) {
     const room = this.main
     if (room.launch) return
-    if (retry) room.delivery.resume(retry.id)
+    if (retry && retry.state !== 'queued') room.delivery.resume(retry.id)
     const folded = !retry && room.pastes.length ? { text: room.text, pastes: room.pastes } : undefined
     const letter = retry || this.enqueue(room, undefined, true)
     if (!letter || letter.state !== 'queued') return
@@ -725,7 +836,12 @@ export class Rooms {
     room.stopping = false
     room.notice = reason
     room.startupError = !!reason
+    if (reason) room.requested = true
     room.delivery.pause()
+    if (row.origin) {
+      room.delivery.remove(row.id)
+      return
+    }
     if (!room.text && !room.pastes.length && !room.files.length && !room.refs.length && !room.quote) {
       room.delivery.rows = room.delivery.rows.filter((m) => m !== row)
       room.text = launch.folded?.text ?? row.text

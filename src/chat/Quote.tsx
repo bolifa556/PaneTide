@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpLeft, Quote, X } from 'lucide-react'
+import { Quote, X } from 'lucide-react'
 import { CopyButton } from './CopyButton'
 
 type Log = RefObject<HTMLDivElement | null>
@@ -77,42 +77,12 @@ export function SelectionTools({ log, quote }: { log: Log; quote: (text: string,
     document.body,
   )
 }
-export function Quoted({
-  text,
-  source,
-  log,
-  clear,
-}: {
-  text: string
-  source: string
-  log: Log
-  clear: () => void
-}) {
+export function Quoted({ text, clear }: { text: string; clear: () => void }) {
   const [expanded, show] = useState(false)
-  const [missing, set] = useState(false)
-  function jump() {
-    const el = log.current?.querySelector<HTMLElement>('[data-message="' + CSS.escape(source) + '"]')
-    if (!el) {
-      set(true)
-      return
-    }
-    el.scrollIntoView({
-      block: 'center',
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-    })
-  }
   return (
     <div className="pt-quote">
       <button className="pt-quote-body" aria-expanded={expanded} onClick={() => show(!expanded)}>
         {text.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/\x60([^\x60\n]+)\x60/g, '$1')}
-      </button>
-      <button
-        className="icon"
-        aria-label="跳转到原消息"
-        title={missing ? '请先加载更早的消息' : '跳转到原消息'}
-        onClick={jump}
-      >
-        <ArrowUpLeft size={15} />
       </button>
       <button className="icon" aria-label="移除引用" onClick={clear}>
         <X size={14} />

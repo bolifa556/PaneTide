@@ -178,24 +178,30 @@ pub(crate) fn folders(req: &Value, peer: bool) -> Result<Value, String> {
     }
     let q = req["filter"].as_str().unwrap_or("").to_lowercase();
     let hidden = req["hidden"] == true;
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
+    let files = req["includeFiles"] == true;
+    let mut names = std::fs::read_dir(&dir)
         .map_err(|e| e.to_string())?
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
+            let ty = e.file_type().ok()?;
             if (!hidden && crate::platform::hidden_entry(&e, &name))
                 || !name.to_lowercase().contains(&q)
-                || !e.file_type().ok()?.is_dir()
+                || !(ty.is_dir() || (files && ty.is_file()))
+                || name.chars().any(char::is_control)
             {
-                None
-            } else {
-                Some(name)
+                return None;
             }
+            Some((ty.is_file(), name))
         })
-        .collect();
-    names.sort_by_cached_key(|n| n.to_lowercase());
+        .collect::<Vec<_>>();
+    names.sort_by_cached_key(|(file, n)| (*file, n.to_lowercase()));
     let start = (req["offset"].as_u64().unwrap_or_default() as usize).min(names.len());
-    let page = json!({"path":crate::platform::display(&dir),"home":crate::platform::display(&home),"folders":&names[start..names.len().min(start+160)],"count":names.len(),"writable":true});
+    let results = &names[start..names.len().min(start + 160)];
+    let page = json!({"path":crate::platform::display(&dir),"home":crate::platform::display(&home),
+        "folders":results.iter().map(|(_,name)|name).collect::<Vec<_>>(),
+        "files":results.iter().filter(|(f,_)|*f).map(|(_,name)|name).collect::<Vec<_>>(),
+        "count":names.len(),"writable":true});
     Ok(if peer {
         page
     } else {

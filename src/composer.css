@@ -35,7 +35,7 @@
      The card stays centered in a large desktop pane. */
   --gutter: clamp(7px, min(4cqw - 5px, 12cqh - 15px), 17px);
   --control: clamp(25px, min(6cqw + 10px, 6cqh + 16px), 31px);
-  width: min(824px, 100% - var(--gutter) * 2);
+  width: min(var(--chat-width), 100% - var(--gutter) * 2);
   margin: 0 auto min(15px, var(--gutter));
   z-index: 1;
   flex: none;
@@ -98,8 +98,9 @@
   padding: 1px 6px;
   resize: none;
   font: inherit;
-  font-size: 15px;
-  line-height: 1.48;
+  font-size: var(--chat-size);
+  line-height: 22px;
+  font-weight: var(--chat-weight);
   border-radius: 0;
   caret-color: var(--accent);
   background: transparent;

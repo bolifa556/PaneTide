@@ -4,6 +4,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import select
@@ -26,6 +27,19 @@ PT_AGENTS = globals().get("PT_AGENTS") or json.loads(
 ACP_ARGS = {
     k: tuple(spec["args"]) for k, spec in PT_AGENTS.items() if spec["protocol"] == "acp"
 }
+
+
+def acp_command(kind, exe, env, args=None, adapter=None):
+    if kind != "claude":
+        return [exe, *(ACP_ARGS[kind] if args is None else args)]
+    adapter = adapter or globals().get("PT_CLAUDE")
+    if not adapter:
+        raise ValueError("缺少 Claude 接口")
+    if adapter.get("provider") == "gateway":
+        return [exe, *ACP_ARGS[kind]]
+    env["CLAUDE_CODE_EXECUTABLE"] = str(exe)
+    env["CLAUDE_AGENT_ACP_PROTOCOL"] = "v1"
+    return [adapter["node"], adapter["path"]]
 
 
 def _session_id(value, kind):
@@ -125,7 +139,7 @@ def picture_mime(header):
 
 
 @contextlib.contextmanager
-def uploaded_image(path, root, budget):
+def uploaded_image(path, root, budget, document=False):
     # A peer can only name an uploaded part from this chat. Walk the leaf
     # directory by descriptor so swapping a link never expands that scope.
     if (
@@ -143,9 +157,9 @@ def uploaded_image(path, root, budget):
         check_private(path.parent)
         with open_checked(path) as handle:
             info = os.fstat(handle.fileno())
-            if not 8 <= info.st_size <= budget:
+            if not (0 if document else 8) <= info.st_size <= budget:
                 raise ValueError
-            mime = picture_mime(handle.read(12))
+            mime = document_mime(path) if document else picture_mime(handle.read(12))
             handle.seek(0)
             yield handle, mime, info.st_size
         return
@@ -167,10 +181,10 @@ def uploaded_image(path, root, budget):
             not stat.S_ISREG(info.st_mode)
             or info.st_nlink != 1
             or info.st_uid != os.getuid()
-            or not 8 <= info.st_size <= budget
+            or not (0 if document else 8) <= info.st_size <= budget
         ):
             raise ValueError
-        mime = picture_mime(handle.read(12))
+        mime = document_mime(path) if document else picture_mime(handle.read(12))
         handle.seek(0)
         yield handle, mime, info.st_size
 
@@ -188,7 +202,32 @@ def image_chunks(image):
         yield base64.b64encode(data), not remaining
 
 
-def image_prompt_parts(request_id, session, images, text):
+def document_mime(path):
+    import mimetypes
+
+    if path.suffix.lower() in {
+        ".ts",
+        ".tsx",
+        ".jsx",
+        ".rs",
+        ".swift",
+        ".go",
+        ".vue",
+        ".toml",
+        ".ini",
+        ".yaml",
+        ".yml",
+        ".jsonl",
+        ".log",
+    }:
+        return "text/plain"
+    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    if mime.startswith("image/"):
+        raise ValueError
+    return mime
+
+
+def image_prompt_parts(request_id, session, images, text, resources=None, audio=False):
     # One ACP JSON-RPC line. Only base64 is streamed inside quotes. All
     # variable JSON values, including session and user input, use the encoder.
     def encode(item):
@@ -200,10 +239,20 @@ def image_prompt_parts(request_id, session, images, text):
     for i, image in enumerate(images):
         if i:
             yield b","
-        yield b'{"type":"image","mimeType":' + encode(image[1]) + b',"data":"'
+        resource = (resources or {}).get(i)
+        # Use the standard audio block only when the negotiated ACP transport
+        # advertises it. Arbitrary documents never become images or audio.
+        if audio and resource and image[1].startswith("audio/"):
+            resource = None
+            yield b'{"type":"audio","mimeType":' + encode(image[1]) + b',"data":"'
+        elif resource:
+            yield b'{"type":"resource","resource":{"uri":' + encode(resource)
+            yield b',"mimeType":' + encode(image[1]) + b',"blob":"'
+        else:
+            yield b'{"type":"image","mimeType":' + encode(image[1]) + b',"data":"'
         for block, _ in image_chunks(image):
             yield block
-        yield b'"}'
+        yield b'"}}' if resource else b'"}'
     if text.strip():
         yield b"," + encode(dict(type="text", text=text))
     yield b"]}}\n"
@@ -238,11 +287,457 @@ def file_changes(content):
     return result
 
 
+# DSH 0.4 ACP exposes resume (without replay). The stock profile persists
+# session-format v4 JSONL, optionally zstd. Read only this session, never load
+# a provider plugin or parse the in-memory search index. A custom profile or
+# unknown generation falls back to PaneTide's own transcript.
+DSH_REPLAY = r"""
+const fs=require('node:fs'), path=require('node:path')
+const [cwd,id]=process.argv.slice(1)
+const directory=fs.realpathSync(cwd)
+const key=directory.replace(/[\\/\\:]+/g,'-')
+  .replace(/[^a-zA-Z0-9._-]/g,s=>'~'+s.charCodeAt(0).toString(16).padStart(4,'0').toUpperCase())
+  .replace(/^-+/,'').slice(0,251)||'root'
+const root=path.join(process.env.DSH_HOME||path.join(require('node:os').homedir(),'.dsh'),'sessions')
+const dir=path.join(root,'--'+key+'--',id)
+for(const folder of [root,path.dirname(dir),dir])if(fs.lstatSync(folder).isSymbolicLink())process.exit(1)
+const files=fs.readdirSync(dir).filter(x=>/^session\.v\d+\.jsonl(\.zstd)?$/.test(x))
+if(files.some(f=>Number(f.split('.')[1].slice(1))>4))process.exit(1)
+const names=files.filter(f=>f.startsWith('session.v4.'))
+if(names.length!==1)process.exit(1)
+const file=path.join(dir,names[0])
+if(!fs.lstatSync(file).isFile())process.exit(1)
+async function read(){
+  let stream=fs.createReadStream(file)
+  if(file.endsWith('.zstd'))stream=stream.pipe(require('node:zlib').createZstdDecompress())
+  let header=false,turn,last,seq=0,compact
+  const tools = new Map(), surface=[]
+  const send=(row,data)=>process.stdout.write(JSON.stringify({id:'dsh:'+id+':'+row.seq,
+    turnId:turn||last,nativeSeq:row.seq,...data})+'\n')
+  const content=(body)=>(body?.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('\n')
+  for await (const line of require('node:readline').createInterface({input:stream})){
+    if(!line)continue
+    const row=JSON.parse(line),d=row.data
+    if(!header){
+      if(row.type!=='session'||row.id!==id||row.version!==4||fs.realpathSync(row.cwd)!==directory)throw Error()
+      header=true
+      continue
+    }
+    if(row.seq!==seq++)throw Error()
+    if(row.type==='turn/start')last=turn=id+':'+row.seq
+    if(row.type==='compaction/start'){
+      compact={id:d.compactionId}
+      continue
+    }
+    if(row.type==='compaction/summary' && compact && d.compactionId===compact.id){
+      compact.summary=d.summary
+      compact.range=d.shadowedRange
+      continue
+    }
+    if(row.surfaceOp==='append')surface.push(row.seq)
+    else if(row.surfaceOp){
+      const {op,startSeq,endSeq}=row.surfaceOp
+      if(op!=='replace'||!compact||compact.range?.start!==startSeq||compact.range?.end!==endSeq)throw Error()
+      const start=surface.indexOf(startSeq), end=surface.indexOf(endSeq)
+      if(start<0||end<start)throw Error()
+      compact.replaced={row,start,end,seqs:surface.slice(start,end+1)}
+      continue
+    }
+    if(row.type==='compaction/end'){
+      if(!d.error && compact?.id===d.compactionId && compact?.replaced){
+        const {row:replacement,start,end,seqs}=compact.replaced
+        surface.splice(start,end-start+1,replacement.seq)
+        if(typeof compact.summary==='string' && compact.summary.trim())
+          send(replacement,{kind:'contextCompaction',status:'completed',text:'压缩上下文',output:compact.summary,
+            checkpoint:{kind:'dsh',seqs,complete:true}})
+      }
+      compact=undefined
+      continue
+    }
+    if(!turn)continue
+    if(row.type==='tool/call')tools.set(d.callId,d.name)
+    if(row.type==='tool/result'){
+      const key=d.message?.toolCallId||d.message?.callId
+      const name=tools.get(key)
+      tools.delete(key)
+      if(name)send(row,{kind:'mcpToolCall',text:name,output:content(d.message),status:d.message?.isError?'failed':'completed'})
+      continue
+    }
+    const user=row.type==='user/message'&&d.source?.kind==='user'
+    const reply=row.type==='assistant/message'&&d.message?.role==='assistant'
+    const end=row.type==='turn/end'
+    if(!user&&!reply&&!end)continue
+    const text=end?'':content(user?d:d.message)
+    const status=end?(d.reason?.kind==='completed'?'completed':'interrupted'):undefined
+    if(!end&&!text)continue
+    send(row,{kind:end?'turnEnd':user?'userMessage':'agentMessage',text,status,sentAt:user?row.time:undefined})
+    if(end)turn=null
+  }
+  if(!header||turn)throw Error()
+}
+read().catch(()=>process.exit(1))
+"""
+
+
+def read_dsh(cwd, session_id):
+    import shutil
+
+    node = shutil.which("node")
+    if not node:
+        return []
+    try:
+        sid = str(uuid.UUID(session_id))
+        result = subprocess.run(
+            [node, "-e", DSH_REPLAY, "--", str(cwd), sid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=10,
+        )
+        return [json.loads(line) for line in result.stdout.splitlines() if line]
+    except (TypeError, ValueError, subprocess.SubprocessError, OSError):
+        return []
+
+
+def grant_transfer(listener, busy, proof=None):
+    import socket
+
+    with listener.accept()[0] as client:
+        try:
+            client.settimeout(0.25)
+            if proof:
+                with client.makefile("rb", buffering=0) as auth:
+                    credential = bytearray()
+                    while len(credential) < len(proof):
+                        chunk = auth.read(len(proof) - len(credential))
+                        if not chunk or not proof.startswith(credential + chunk):
+                            return False
+                        credential.extend(chunk)
+            command = client.recv(1)
+            if busy:
+                client.sendall(b"b")
+            elif command == b"c":
+                client.sendall(b"y")
+                return True
+            elif command == b"s":
+                client.sendall(b"i")
+        except (OSError, socket.timeout):
+            pass
+    return False
+
+
+class ReopenModelService(Exception):
+    # An initialized ACP process can retain a failed model catalogue. Reopen
+    # only this lane, before the first prompt, with the same native ID.
+    pass
+
+
+def acp_form(params):
+    """Translate the supported subset into the existing approval questions."""
+    schema = params.get("requestedSchema") or {}
+    if params.get("mode") != "form" or schema.get("type") != "object":
+        raise ValueError
+    properties = schema.get("properties")
+    required = schema.get("required") or []
+    if (
+        not isinstance(properties, dict)
+        or not properties
+        or not isinstance(required, list)
+        or any(k not in properties for k in required)
+    ):
+        raise ValueError
+    questions = []
+    for name, spec in properties.items():
+        if (
+            not isinstance(name, str)
+            or not name
+            or name in ("__proto__", "constructor", "prototype")
+            or not isinstance(spec, dict)
+        ):
+            raise ValueError
+        kind = spec.get("type")
+        if kind not in ("string", "number", "integer", "boolean", "array") or spec.get(
+            "format"
+        ) not in (None, "password"):
+            raise ValueError
+        source = spec.get("items", {}) if kind == "array" else spec
+        if not isinstance(source, dict) or any(
+            key in source and not isinstance(source[key], list)
+            for key in ("oneOf", "anyOf", "enumNames", "enum")
+        ):
+            raise ValueError
+        variants = source.get("oneOf") or source.get("anyOf") or []
+        labels = source.get("enumNames") or []
+        options = [
+            dict(label=k, caption=labels[i] if i < len(labels) else k)
+            for i, k in enumerate(source.get("enum") or [])
+        ]
+        if variants:
+            if any(not isinstance(v, dict) or "const" not in v for v in variants):
+                raise ValueError
+            options = [
+                dict(label=o["const"], caption=o.get("title") or o["const"])
+                for o in variants
+            ]
+        if kind == "boolean":
+            options = [
+                dict(label="true", caption="是"),
+                dict(label="false", caption="否"),
+            ]
+        if (kind == "array" and not options) or any(
+            not isinstance(o["label"], str) or not isinstance(o["caption"], str)
+            for o in options
+        ):
+            raise ValueError
+        title = spec.get("title") or name
+        desc = spec.get("description")
+        if not isinstance(title, str) or (
+            desc is not None and not isinstance(desc, str)
+        ):
+            raise ValueError
+        q = dict(
+            id=name,
+            question=title,
+            description=desc,
+            optional=name not in required,
+            valueType=kind,
+            isSecret=spec.get("format") == "password",
+            options=options,
+        )
+        for key, suffix in (("min", "imum"), ("max", "imum")):
+            bound = spec.get(
+                key
+                + (
+                    "Items"
+                    if kind == "array"
+                    else "Length"
+                    if kind == "string"
+                    else suffix
+                )
+            )
+            if bound is not None:
+                if type(bound) not in (int, float) or not math.isfinite(bound):
+                    raise ValueError
+                q[key] = bound
+        questions.append(q)
+    return questions
+
+
+def acp_answers(questions, answers):
+    if not isinstance(answers, dict):
+        raise ValueError
+    content = {}
+    for q in questions:
+        key = q["id"]
+        val = answers.get(key)
+        if val is None or val == "" or val == []:
+            if q["optional"]:
+                continue
+            raise ValueError
+        kind = q["valueType"]
+        allowed = {o["label"] for o in q["options"]}
+        if kind == "array":
+            if (
+                not isinstance(val, list)
+                or any(not isinstance(s, str) or s not in allowed for s in val)
+                or len(set(val)) != len(val)
+            ):
+                raise ValueError
+            size = len(val)
+        else:
+            if (
+                not isinstance(val, str)
+                or not val.strip()
+                or (allowed and val not in allowed)
+            ):
+                raise ValueError
+            size = len(val)
+            if kind == "boolean":
+                val = val == "true"
+            if kind in ("number", "integer"):
+                val = float(val)
+                if not math.isfinite(val):
+                    raise ValueError
+                if kind == "integer":
+                    if not val.is_integer() or abs(val) > 2**53 - 1:
+                        raise ValueError
+                    val = int(val)
+                size = val
+        if size < q.get("min", size) or size > q.get("max", size):
+            raise ValueError
+        content[key] = val
+    return content
+
+
+def quota_windows(data):
+    # ACP quota windows are percentages already. Never infer a window from
+    # session tokens, money, or overage credits.
+    import datetime
+
+    meters = []
+    if not isinstance(data, dict) or not isinstance(data.get("pools"), list):
+        return meters
+    for pool in data["pools"]:
+        if (
+            not isinstance(pool, dict)
+            or pool.get("poolId") == "extra_usage"
+            or not isinstance(pool.get("meters"), list)
+        ):
+            continue
+        for meter in pool.get("meters") or []:
+            if not isinstance(meter, dict) or not isinstance(meter.get("window"), str):
+                continue
+            if meter.get("meterId") == "seven_day_overage_included":
+                continue
+            period = {"PT5H": "5h", "P7D": "week", "P1M": "month"}.get(
+                meter.get("window")
+            )
+            percent = meter.get("usedPercent")
+            if (
+                not period
+                or type(percent) not in (int, float)
+                or not 0 <= percent <= 100
+            ):
+                continue
+            m = dict(period=period, remaining=round(100 - percent))
+            if pool.get("poolId") != "plan":
+                label = pool.get("label")
+                if (
+                    not isinstance(label, str)
+                    or not label.strip()
+                    or not label.isprintable()
+                ):
+                    continue
+                m["group"] = label.strip()[:72]
+            if meter.get("resetsAt"):
+                try:
+                    dt = datetime.datetime.fromisoformat(
+                        str(meter["resetsAt"]).replace("Z", "+00:00")
+                    )
+                    if not dt.tzinfo or dt.timestamp() <= time.time():
+                        continue
+                    m["resetsAt"] = int(dt.timestamp())
+                except (ValueError, OverflowError, OSError):
+                    continue
+            meters.append(m)
+    return meters
+
+
+def acp_features(kind, init):
+    """Only pass verified protocol flags to the UI, never provider/auth metadata."""
+
+    def obj(value):
+        return value if isinstance(value, dict) else {}
+
+    caps = obj(init.get("agentCapabilities"))
+    session = obj(caps.get("sessionCapabilities"))
+    prompt = obj(caps.get("promptCapabilities"))
+    meta = obj(caps.get("_meta"))
+
+    def offers(name):
+        return isinstance(session.get(name), dict)
+
+    features = {
+        "images": prompt.get("image") is True,
+        "embeddedContext": prompt.get("embeddedContext") is True,
+        "files": prompt.get("embeddedContext") is True,
+        "audio": prompt.get("audio") is True,
+        "nativeLoad": caps.get("loadSession") is True or offers("load"),
+        "nativeResume": offers("resume"),
+        "nativeDelete": offers("delete"),
+        "nativeFork": offers("fork"),
+        "nativeTitle": offers("title"),
+        "nativeStatus": offers("status"),
+        "nativeQueue": any(
+            obj(meta.get(k)).get("promptQueueing") is True
+            for k in ("qoder", "claudeCode")
+        ),
+        "nativeQuota": isinstance(caps.get("quota"), dict),
+        "childUpdates": meta.get("opencode/child-session-updates") is True,
+    }
+    # Only this server documents a running prompt as steering. A queue is
+    # not a steer, and matching a launcher filename alone is insufficient.
+    if (
+        kind == "antigravity"
+        and obj(init.get("agentInfo")).get("name") == "Antigravity ACP Server"
+    ):
+        features["steer"] = True
+    if (
+        kind == "claude"
+        and obj(init.get("agentInfo")).get("name")
+        == "@agentclientprotocol/claude-agent-acp"
+    ):
+        features["prediction"] = True
+    return features
+
+
+def context_envelope(body):
+    # Length and digest identify the exact injected bytes on native replay.
+    tag = hashlib.sha256(body.encode()).hexdigest()
+    return f"<panetide-context>\npt-v1 {len(body)} {tag}\n{body}\n</panetide-context>\n"
+
+
+def strip_envelopes(text, intro="", streaming=False):
+    opening = "<panetide-context>\n"
+    closing = "\n</panetide-context>\n"
+    while text.startswith(opening):
+        content = text[len(opening) :]
+        if content.startswith("pt-v1 "):
+            header, nl, rest = content.partition("\n")
+            if not nl and streaming and len(header) < 96:
+                return None
+            match = re.fullmatch(r"pt-v1 (\d{1,8}) ([a-f0-9]{64})", header)
+            if not match:
+                break
+            n = int(match[1])
+            if len(rest) < n + len(closing):
+                if streaming:
+                    return None
+                break
+            if (
+                not rest.startswith(closing, n)
+                or hashlib.sha256(rest[:n].encode()).hexdigest() != match[2]
+            ):
+                break
+            text = rest[n + len(closing) :]
+        else:
+            # Only recognize a legacy envelope at the start of the original
+            # user input, with a known app introduction or import record.
+            prefixes = [
+                "pt-v1 ",
+                "来自同一对话的已发生问答（只作历史记录）\n[",
+                "PaneTide：pt list ",
+            ]
+            if intro:
+                prefixes.append(intro)
+            if streaming and any(p.startswith(content) for p in prefixes):
+                return None
+            if not any(content.startswith(p) for p in prefixes[1:]):
+                break
+            _, end, tail = content.partition(closing)
+            if not end:
+                if streaming:
+                    return None
+                break
+            text = tail
+    if streaming and opening.startswith(text):
+        return None
+    return text
+
+
 class AcpConversation:
     def __init__(self, child, cwd, record, kind="opencode"):
         self.kind = kind
         self.model = None
         self.tools = {}
+        self.compactions = {}
+        self.executable = ""
+        self.pending_context = None
+        # A single Antigravity turn may own multiple outstanding RPCs.
+        self.prompts = {}
+        self.primary_result = None
+        self.interruption = False
         self.images = {}
         self.image_store = None
         self.offsets = {}
@@ -256,6 +751,12 @@ class AcpConversation:
         self.child, self.cwd, self.record = child, cwd, record
         self.session = None
         self.approvals = {}
+        self.forms = {}
+        self.workers = {}
+        self.last_turn = self.suggestion = None
+        self.fork = self.fork_cursor = None
+        self.transfer = None
+        self.proof = None
         self.seq = 0
         self.pending = {}
         self.turn = self.receipt = self.started_at = None
@@ -271,12 +772,18 @@ class AcpConversation:
         self.list_cwd = cwd
         self.pending_title = False
         self.waiting_model = None
+        self.resume_boot = None
+        self.catalog_restarts = 0
+        self.catalog_until = time.monotonic() + 55
+        self.pipes = None
         self.model_request = None
         self.can_resume = False
         self.can_load = False
-        self.can_delete = False
+        self.features = {}
         self.first_user = ""
+        self.replayed_messages = False
         self.replay_preview = ""
+        self.replay_prefix = ""
 
     def title(self, value):
         title = clean_acp_title(value)
@@ -322,6 +829,15 @@ class AcpConversation:
 
     def prompt(self, msg):
         op = msg.get("op")
+        if op == "nativeHistory":
+            if (
+                self.loaded
+                and not self.turn
+                and (self.kind != "opencode" or self.compactions)
+            ):
+                self.native_history(supplement=True)
+            self.emit("nativeEnd", requestId=msg.get("requestId"))
+            return
         if op == "image":
             request = msg.get("request")
             if not isinstance(request, str) or len(request) > 64:
@@ -351,10 +867,37 @@ class AcpConversation:
             except (ValueError, OSError):
                 self.emit("image", request=request, failed=True)
         elif op == "retryModels" and self.waiting_model:
+            if self.resume_boot and self.can_resume and self.model_request is None:
+                self.catalog_restarts = 0
+                self.catalog_until = time.monotonic() + 55
+                raise ReopenModelService()
             self.refresh_models()
         elif op == "configure":
             self.change(msg)
+        elif op in ("predict", "cancelPrediction"):
+            if op == "cancelPrediction" and self.last_turn == msg.get("turnId"):
+                self.last_turn = None
         elif op == "decide":
+            if msg.get("id") in self.forms:
+                key = msg["id"]
+                yes = msg.get("allow") is True
+                try:
+                    content = (
+                        acp_answers(self.forms[key], msg.get("answers") or {})
+                        if yes
+                        else None
+                    )
+                except (TypeError, ValueError, AttributeError):
+                    self.emit("notice", op="decide", message="请检查填写的内容")
+                    return
+                self.write(
+                    id=key,
+                    result=dict(action="accept" if yes else "decline", content=content),
+                )
+                self.forms.pop(key)
+                self.approvals.pop(key, None)
+                self.emit("resolved", id=key)
+                return
             if self.client and self.client.decide(msg):
                 return
             key = msg.get("id")
@@ -391,7 +934,21 @@ class AcpConversation:
         elif (
             op == "send"
             and self.loaded
-            and not self.turn
+            and (
+                (
+                    not self.turn
+                    and not msg.get("steer")
+                    and not msg.get("expectedTurnId")
+                )
+                or (
+                    self.turn
+                    and self.features.get("steer")
+                    and msg.get("steer") is True
+                    and msg.get("expectedTurnId") == self.turn
+                    and not self.approvals
+                    and not msg.get("continuation")
+                )
+            )
             and not self.changing
             and isinstance(msg.get("text"), str)
             and (msg["text"].strip() or msg.get("files"))
@@ -402,42 +959,80 @@ class AcpConversation:
             # wire. Closing a truncated frame ends this channel, never retries.
             with contextlib.ExitStack() as handles:
                 images = []
+                resources = {}
                 try:
-                    if not isinstance(files, list) or (files and not self.can_image):
+                    if not isinstance(files, list):
                         raise ValueError
-                    for f in files:
+                    for index, f in enumerate(files):
                         if (
                             not isinstance(f, dict)
-                            or f.get("image") is not True
+                            or type(f.get("image")) is not bool
+                            or not (
+                                self.can_image
+                                if f["image"]
+                                else self.features.get("files")
+                            )
                             or not isinstance(f.get("path"), str)
                         ):
                             raise ValueError
                         path = Path(f["path"])
+                        if not f["image"]:
+                            resources[index] = path.as_uri()
                         image = handles.enter_context(
-                            uploaded_image(path, self.upload_root, IMAGE_LIMIT)
+                            uploaded_image(
+                                path, self.upload_root, IMAGE_LIMIT, not f["image"]
+                            )
                         )
                         images.append(image)
                         refs.append((str(uuid.uuid4()), path))
-                except (ValueError, OSError):
+                    if self.kind == "antigravity" and (
+                        any(image[2] > 20 * 1024**2 for image in images)
+                        or sum(image[2] for image in images) > 30 * 1024**2
+                    ):
+                        raise OverflowError
+                except (ValueError, OSError, OverflowError) as error:
+                    if msg.get("continuation"):
+                        self.emit(
+                            "contextReceipt",
+                            token=msg["continuation"]["token"],
+                            received=False,
+                        )
                     self.emit(
                         "notice",
                         op="send",
                         requestId=msg.get("requestId"),
-                        message="无法读取当前对话的图片，附件已保留",
+                        message="Antigravity 单个附件最多 20 MB，合计最多 30 MB"
+                        if isinstance(error, OverflowError)
+                        else "无法读取当前对话的附件，附件已保留",
                     )
                     return
                 self.message = None
-                self.turn = str(uuid.uuid4())
-                self.receipt = msg.get("requestId")
-                self.started_at = time.monotonic()
+                primary = self.turn is None
+                receipt = msg.get("requestId")
+                if primary:
+                    self.turn = str(uuid.uuid4())
+                    self.receipt = receipt
+                    self.primary_result = None
+                    self.last_turn = self.suggestion = self.fork_cursor = None
+                    self.started_at = time.monotonic()
                 text = msg["text"]
+                continuation = msg.get("continuation")
+                if continuation:
+                    # ACP v1 only accepts prompt content. Keep the transferred
+                    # dialogue separate from the actual question and local UI.
+                    payload = json.dumps(
+                        continuation["items"], ensure_ascii=False, separators=(",", ":")
+                    ).replace("<", "\\u003c")
+                    previous = "来自同一对话的已发生问答（只作历史记录）\n" + payload
+                    if continuation.get("reference"):
+                        previous += (
+                            "\n更早的记录可用 pt chat "
+                            + str(uuid.UUID(continuation["reference"]))
+                            + " --last 20 查看"
+                        )
+                    text = context_envelope(previous) + text
                 if self.initial:
-                    text = (
-                        "<panetide-context>\n"
-                        + self.initial
-                        + "\n</panetide-context>\n"
-                        + text
-                    )
+                    text = context_envelope(self.initial) + text
                     self.initial = ""
                 if images and getattr(self.child, "shared_images", False):
                     # The local router validates and streams the same uploaded
@@ -448,12 +1043,19 @@ class AcpConversation:
                         params=dict(
                             sessionId=self.session,
                             files=[str(path) for _, path in refs],
+                            documents=list(resources),
+                            audio=bool(self.features.get("audio")),
                             text=text,
                         ),
                     )
                 elif images:
                     for part in image_prompt_parts(
-                        self.next_id("session/prompt"), self.session, images, text
+                        self.next_id("session/prompt"),
+                        self.session,
+                        images,
+                        text,
+                        resources,
+                        self.features.get("audio"),
                     ):
                         self.child.stdin.write(part)
                     self.child.stdin.flush()
@@ -463,8 +1065,18 @@ class AcpConversation:
                         sessionId=self.session,
                         prompt=[dict(type="text", text=text)],
                     )
+            self.prompts[self.seq] = (receipt, primary)
+            # stdin.flush is transport delivery only. An unsuccessful or
+            # disconnected request remains uncertain until a native reply.
+            if msg.get("continuation"):
+                self.pending_context = msg["continuation"]["token"]
             self.pending_title = not self.native_title
             self.suggest_title(msg["text"], bool(refs))
+            refs = [
+                ref
+                for ref, file in zip(refs, files)
+                if file["image"] and not file.get("historical")
+            ]
             for key, path in refs:
                 self.uploads[key] = path
             self.emit(
@@ -472,12 +1084,19 @@ class AcpConversation:
                 id=str(uuid.uuid4()),
                 kind="userMessage",
                 sentAt=int(time.time() * 1000),
-                requestId=self.receipt,
+                requestId=receipt,
                 text=msg["text"],
+                nativeInput=hashlib.sha256(
+                    msg["text"].strip().replace("\r\n", "\n").encode()
+                ).hexdigest(),
                 images=[dict(id=key, name=p.name) for key, p in refs] or None,
             )
-            self.emit("working")
+            self.emit("working", requestId=receipt)
         else:
+            if op == "send" and msg.get("continuation"):
+                self.emit(
+                    "contextReceipt", token=msg["continuation"]["token"], received=False
+                )
             self.emit(
                 "notice",
                 op=op,
@@ -610,13 +1229,15 @@ class AcpConversation:
             )
         ):
             field = "permission"
-        combined = (
-            field == "mode"
-            and self.kind == "antigravity"
-            and any(
-                v.lower().replace("-", "_") in ("accept_edits", "acceptedits", "auto")
-                for v in choices
+        combined = field == "mode" and any(
+            v.lower().replace("-", "_")
+            in (
+                "accept_edits",
+                "acceptedits",
+                "bypasspermissions",
+                "bypass_permissions",
             )
+            for v in choices
         )
         label = (
             "模式与权限"
@@ -811,7 +1432,12 @@ class AcpConversation:
             title="执行命令"
             if tool["execute"]
             else ("修改文件" if changes else "请求确认"),
-            text=title or "工具请求",
+            text=(
+                self.workers[p["sessionId"]].name + " · "
+                if p.get("sessionId") in self.workers
+                else ""
+            )
+            + (title or "工具请求"),
             diff="\n".join(changes)[:32768] or None,
             reason=" · ".join(filter(None, (tool["permission"], tool["reason"])))
             or None,
@@ -832,19 +1458,7 @@ class AcpConversation:
                 field,
                 n if type(n) is int and n >= (0 if k == "used" else 1) else None,
             )
-        size = self.window
-        # The Neon default working budget differs from the model maximum.
-        if (
-            self.kind == "antigravity"
-            and size == 1048576
-            and not os.environ.get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
-            and re.fullmatch(
-                r"gemini-4-neon(?:[-:/](?:low|medium|high|max|minimal))?",
-                str(self.model or ""),
-            )
-        ):
-            size = 512000
-        self.emit("usage", used=self.used, size=size)
+        self.emit("usage", used=self.used, size=self.window)
 
     def close_images(self):
         if self.image_store is not None:
@@ -925,17 +1539,271 @@ class AcpConversation:
         )
         return True
 
+    def compact(self, u):
+        # ACP v1 patches an ID in place. A complete summary replaces any
+        # streamed prefix. A null patch clears it. No raw thoughts or _meta.
+        key = u.get("compactionId")
+        if not isinstance(key, str) or not 0 < len(key) <= 1024:
+            return
+        if key not in self.compactions:
+            self.message = None
+            self.compactions[key] = dict(
+                id="compact:" + hashlib.sha256(key.encode()).hexdigest(),
+                turnId=self.turn,
+                status="inProgress",
+                text="压缩上下文",
+            )
+        row = self.compactions[key]
+        status = u.get("status")
+        if isinstance(status, str):
+            row["status"] = {
+                "in_progress": "inProgress",
+                "cancelled": "interrupted",
+            }.get(status, status)
+        append = u.get("sessionUpdate") == "compaction_summary_chunk"
+        if "summary" in u or append:
+            blocks = [u.get("content")] if append else u.get("summary")
+            previous = row.get("output", "") if append else ""
+            parts = (
+                [
+                    b.get("text")
+                    for b in blocks
+                    if isinstance(b, dict)
+                    and b.get("type") == "text"
+                    and isinstance(b.get("text"), str)
+                ]
+                if isinstance(blocks, list)
+                else []
+            )
+            value = previous + "".join(parts)
+            # Reject partial checkpoints that would exceed the wire limit.
+            row["truncated"] = (append and row.get("truncated", False)) or len(
+                json.dumps(value, ensure_ascii=False).encode()
+            ) > 800000
+            row["output"] = "" if row["truncated"] else value
+        if row["status"] == "failed" and isinstance(u.get("error"), str):
+            row["text"] = u["error"][:512]
+        self.emit("item", kind="contextCompaction", **row)
+
+    def child_update(self, parent, sid, update, info=None):
+        # Children belong to their announcing session and cannot inherit the
+        # parent's prompt/write controls. Reuse the ACP content decoder only.
+        if not isinstance(sid, str) or not 0 < len(sid) <= 160 or sid == self.session:
+            return
+        worker = self.workers.get(sid)
+        if worker is None:
+            if not info or parent == sid:
+                return
+            worker = AcpConversation(None, self.cwd, None, self.kind)
+            worker.session = sid
+            worker.parent = parent
+            worker.turn = "child:" + sid
+            worker.name = "子代理"
+            worker.state = "running"
+            worker.loaded = self.loaded
+            worker.emit = lambda event, **fields: self.worker_event(
+                worker, event, fields
+            )
+            self.workers[sid] = worker
+            created = True
+        else:
+            if worker.parent != parent:
+                return
+            created = False
+        if info:
+            name = info.get("title") or info.get("name") or info.get("description")
+            if isinstance(name, str) and name.strip():
+                worker.name = " ".join(name.split())[:128]
+            state = info.get("state")
+            state = state.get("state") if isinstance(state, dict) else state
+            if isinstance(state, str):
+                worker.state = state
+            if created or state or name:
+                action = (
+                    "started"
+                    if created
+                    and state not in ("idle", "completed", "cancelled", "failed")
+                    else {
+                        "idle": "completed",
+                        "completed": "completed",
+                        "cancelled": "interrupted",
+                        "failed": "errored",
+                    }.get(state)
+                )
+                if action:
+                    self.emit(
+                        "item",
+                        kind="subAgentActivity",
+                        id="child:"
+                        + sid
+                        + ":"
+                        + (self.turn or "history")
+                        + ":"
+                        + action,
+                        children=[sid],
+                        text=action,
+                        status="completed",
+                        output=worker.name,
+                    )
+                self.worker_event(worker, "info", {})
+        if update:
+            worker.loaded = self.loaded
+            if update.get("sessionUpdate") == "session_message":
+                message = "\n".join(
+                    b.get("text", "")
+                    for b in update.get("content") or []
+                    if isinstance(b, dict) and b.get("type") == "text"
+                )
+                if message:
+                    worker.emit(
+                        "item",
+                        kind="userMessage",
+                        id=update.get("messageId") or str(uuid.uuid4()),
+                        text=message,
+                    )
+            else:
+                worker.update(update)
+
+    def worker_event(self, worker, event, fields):
+        if event == "title":
+            worker.name = fields["name"]
+        meta = dict(
+            id=worker.session,
+            name=worker.name,
+            busy=worker.state in ("running", "active", "pending"),
+            parent=worker.parent,
+            model=worker.model,
+            effort=next(
+                (
+                    f["value"]
+                    for f in worker.controls.values()
+                    if f["field"] == "effort"
+                ),
+                None,
+            ),
+        )
+        if event in ("item", "delta", "output"):
+            self.emit(
+                "workerItem",
+                worker=meta,
+                entry={"type": event, "turnId": worker.turn, **fields},
+            )
+        elif event in ("info", "title", "controls"):
+            self.emit("workerItem", worker=meta)
+
+    def flush_prefix(self):
+        if self.replay_prefix and self.message and self.message[0] == "userMessage":
+            text = strip_envelopes(self.replay_prefix, self.intro)
+            self.replay_prefix = None
+            if text:
+                self.emit(
+                    "delta",
+                    id=self.message[1],
+                    kind="userMessage",
+                    text=text,
+                    replayed=True,
+                )
+
     def update(self, u):
+        if u.get("sessionUpdate") != "user_message_chunk":
+            self.flush_prefix()
         k = u.get("sessionUpdate")
+        if k in ("compaction_update", "compaction_summary_chunk"):
+            self.compact(u)
+            return
+        if k == "cursor_update" and self.turn and self.features.get("nativeFork"):
+            cursor = u.get("cursorId")
+            anchor = u.get("anchor") or {}
+            if (
+                isinstance(cursor, str)
+                and re.fullmatch(r"[A-Za-z0-9_.:-]{1,124}", cursor)
+                and isinstance((u.get("capabilities") or {}).get("fork"), dict)
+                and not cursor.startswith("before:")
+                and (cursor.startswith("after:") or anchor.get("position") == "after")
+            ):
+                self.fork_cursor = cursor
+            return
+        if k == "prompt_suggestions_update" and self.kind == "claude":
+            values = u.get("suggestions") or []
+            blocks = (
+                values[0].get("prompt")
+                if values and isinstance(values[0], dict)
+                else []
+            )
+            text = "".join(
+                b.get("text", "")
+                for b in blocks or []
+                if isinstance(b, dict)
+                and b.get("type") == "text"
+                and isinstance(b.get("text"), str)
+            ).strip()[:512]
+            if self.turn:
+                self.suggestion = text
+            elif self.last_turn:
+                self.emit("prediction", turnId=self.last_turn, text=text)
+            return
+        if k == "session_message":
+            content = "\n".join(
+                row["text"]
+                for row in u.get("content") or []
+                if isinstance(row, dict)
+                and row.get("type") == "text"
+                and isinstance(row.get("text"), str)
+            )
+            if content:
+                sender = u.get("senderSessionId")
+                self.emit(
+                    "item",
+                    kind="subAgentActivity",
+                    text="received",
+                    delegated=True,
+                    output=content,
+                    children=[sender]
+                    if isinstance(sender, str) and sender in self.workers
+                    else [],
+                    id=u.get("messageId") or str(uuid.uuid4()),
+                )
+            return
+        if k == "plan":
+            steps = []
+            for row in u.get("entries") or []:
+                if not isinstance(row, dict) or not isinstance(row.get("content"), str):
+                    continue
+                box = {"completed": "[x]", "in_progress": "◉"}.get(
+                    row.get("status"), "[ ]"
+                )
+                steps.append("- " + box + " " + " ".join(row["content"].split()))
+            if steps:
+                self.emit(
+                    "item",
+                    id="plan:" + (self.turn or str(uuid.uuid4())),
+                    kind="plan",
+                    text="\n".join(steps),
+                )
+            return
         if k == "session_info_update":
             self.title(u.get("title"))
+            meta = u.get("_meta") or {}
+            if self.kind == "opencode" and self.turn and "opencode/retry" in meta:
+                retry = meta["opencode/retry"]
+                self.emit(
+                    "retrying",
+                    turnId=self.turn,
+                    message="正在重试" if retry else "",
+                    state="retry" if retry else "clear",
+                )
             return
         # Consume only an explicitly labelled summary, never raw thought chunks.
         if k == "agent_thought_chunk" and self.turn:
             meta = u.get("_meta")
             summary = meta.get("summary") if isinstance(meta, dict) else None
             if isinstance(summary, str) and summary.strip():
-                self.emit("thinking", id=str(uuid.uuid4()), turnId=self.turn, text=summary[:240])
+                self.emit(
+                    "thinking",
+                    id=str(uuid.uuid4()),
+                    turnId=self.turn,
+                    text=summary[:240],
+                )
             return
         if k == "usage_update":
             self.usage(u)
@@ -960,17 +1828,42 @@ class AcpConversation:
         if k in ("agent_message_chunk", "user_message_chunk"):
             block = u.get("content", {})
             role = "userMessage" if k.startswith("user") else "agentMessage"
+            if not self.loaded:
+                self.replayed_messages = True
             if self.picture(
                 block, role if role == "userMessage" else "imageGeneration"
             ):
                 return
             if not self.message or self.message[0] != role:
                 self.message = (role, str(uuid.uuid4()))
+                self.replay_prefix = ""
             value = block.get("text") or "[附件]"
-            if role == "userMessage" and self.intro:
-                value = value.removeprefix(
-                    "<panetide-context>\n" + self.intro + "\n</panetide-context>\n"
-                )
+            # Only accept the provider's standalone status block, never
+            # rewrite a quote/code sample or part of a streamed answer.
+            if (
+                self.kind == "qoder"
+                and role == "agentMessage"
+                and value.strip()
+                == "Model response interrupted. Completed output is preserved; automatic continuation stopped."
+                and self.turn
+            ):
+                self.interruption = True
+                return
+            # session/load may echo both the initial instructions and an import,
+            # even split across multiple notifications. Only strip leading
+            # PaneTide envelopes and never rewrite an assistant response.
+            if (
+                role == "userMessage"
+                and not self.loaded
+                and self.replay_prefix is not None
+            ):
+                value = self.replay_prefix + value
+                result = strip_envelopes(value, self.intro, streaming=True)
+                if result is None:
+                    self.replay_prefix = value
+                    return
+                value = result
+                self.replay_prefix = None
             if (
                 role == "agentMessage"
                 and not self.loaded
@@ -986,7 +1879,15 @@ class AcpConversation:
                 if self.message[1] == self.first_user and len(self.replayed_text) < 512:
                     self.replayed_text += value[:512]
             if value:
-                self.emit("delta", id=self.message[1], kind=role, text=value)
+                # Some providers expose stable message ids but create new
+                # ACP chunk ids at each load. Keep only a comparison digest.
+                key = u.get("messageId")
+                extra = {}
+                if isinstance(key, str) and 0 < len(key) <= 512:
+                    extra["nativeMessage"] = hashlib.sha256(key.encode()).hexdigest()
+                if not self.loaded:
+                    extra["replayed"] = True
+                self.emit("delta", id=self.message[1], kind=role, text=value, **extra)
         elif k in ("tool_call", "tool_call_update"):
             self.message = None
             key = u["toolCallId"]
@@ -1000,7 +1901,9 @@ class AcpConversation:
                 "status", "inProgress"
             )
             tool["status"] = status
-            tool["kind"] = u.get("kind") or previous.get("kind")
+            tool["kind"] = (
+                "execute" if tool["execute"] else u.get("kind") or previous.get("kind")
+            )
             detail = ""
             for block in u.get("content") or []:
                 content = block.get("content") or {}
@@ -1056,7 +1959,35 @@ class AcpConversation:
         method = msg.get("method")
         if method:
             p = msg.get("params", {})
-            matching = self.session and p.get("sessionId") == self.session
+            if not isinstance(p, dict):
+                return
+            sid = p.get("sessionId")
+            if sid is not None and not isinstance(sid, str):
+                return
+            matching = self.session and sid == self.session
+            worker = self.workers.get(sid) if isinstance(sid, str) else None
+            if method == "session/update" and (matching or worker):
+                update = p.get("update") or {}
+                if not isinstance(update, dict):
+                    return
+                if update.get("sessionUpdate") == "subagent_update":
+                    self.child_update(sid, update.get("sessionId"), None, update)
+                    return
+                meta = (
+                    update["_meta"].get("opencode/child-session")
+                    if isinstance(update.get("_meta"), dict)
+                    else None
+                )
+                if self.kind == "opencode" and isinstance(meta, dict):
+                    parent = meta.get("parentID")
+                    if isinstance(parent, str) and (
+                        parent == self.session or parent in self.workers
+                    ):
+                        self.child_update(parent, meta.get("id"), update, meta)
+                    return
+                if worker:
+                    self.child_update(worker.parent, sid, update)
+                    return
             if (
                 self.shared
                 and method == "panetide/workspace"
@@ -1073,9 +2004,48 @@ class AcpConversation:
                 and "id" in msg
             ):
                 self.client.handle(method, msg["id"], p)
+            elif method == "quota/status_update" and self.features.get("nativeQuota"):
+                if meters := quota_windows(p):
+                    self.emit("quota", meters=meters)
+            elif (
+                (matching or worker) and method == "elicitation/create" and "id" in msg
+            ):
+                key = msg["id"]
+                try:
+                    if (
+                        not self.turn
+                        or key in self.approvals
+                        or (self.client and key in self.client.pending)
+                    ):
+                        raise ValueError
+                    questions = acp_form(p)
+                except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                    self.write(id=key, result={"action": "cancel", "content": None})
+                    self.emit(
+                        "notice",
+                        op="question",
+                        message="当前问题格式暂不支持，已取消请求",
+                    )
+                    return
+                self.approvals[key] = None
+                self.forms[key] = questions
+                self.emit(
+                    "approval",
+                    id=key,
+                    title="需要回答",
+                    text=((worker.name + " · ") if worker else "")
+                    + str(p.get("message") or "")[:1024],
+                    questions=questions,
+                    toolId=p.get("toolCallId"),
+                    blocking=True,
+                )
             elif matching and method == "session/update":
                 self.update(p["update"])
-            elif matching and method == "session/request_permission" and "id" in msg:
+            elif (
+                (matching or worker)
+                and method == "session/request_permission"
+                and "id" in msg
+            ):
                 self.permission(msg["id"], p)
             elif "id" in msg:
                 self.write(
@@ -1087,6 +2057,10 @@ class AcpConversation:
         if not op:
             return
         r = msg.get("result")
+        if op == "quota/status":
+            if isinstance(r, dict) and (meters := quota_windows(r)):
+                self.emit("quota", meters=meters)
+            return
         if op == "refresh_models":
             self.model_request = None
             if not self.waiting_model:
@@ -1096,6 +2070,13 @@ class AcpConversation:
                 if self.model:
                     self.ready(self.waiting_model)
                     return
+                if (
+                    self.kind == "antigravity"
+                    and self.child
+                    and self.can_resume
+                    and not self.resume_boot
+                ):
+                    raise ReopenModelService()
             self.pause_models()
             return
         if op in ("session/set_config_option", "session/set_mode", "session/set_model"):
@@ -1110,38 +2091,70 @@ class AcpConversation:
                         break
             return
         if op == "session/prompt":
+            receipt, primary = self.prompts.pop(msg.get("id"), (self.receipt, True))
+            if primary:
+                self.primary_result = r
+                if self.pending_context and r is not None:
+                    self.emit(
+                        "contextReceipt", token=self.pending_context, received=True
+                    )
+                self.pending_context = None
+            if r is None:
+                self.emit(
+                    "notice",
+                    op="send",
+                    requestId=receipt,
+                    uncertain=True,
+                    message="请求未确认，请检查 Agent 登录和模型设置",
+                )
+            else:
+                self.emit("accepted", requestId=receipt)
+                if r.get("stopReason") == "cancelled":
+                    self.interruption = True
+            if self.prompts:
+                return
+            r, self.primary_result = self.primary_result, None
             if self.client:
                 self.client.clear()
             for key in self.approvals:
                 self.emit("resolved", id=key)
             self.approvals.clear()
+            self.forms.clear()
             self.tools.clear()
-            if r is None:
-                self.emit(
-                    "notice",
-                    op="send",
-                    requestId=self.receipt,
-                    uncertain=True,
-                    message="请求未确认，请检查 Agent 登录和模型设置",
-                )
-            else:
-                self.emit("accepted", requestId=self.receipt)
             reason = (r or {}).get("stopReason", "unconfirmed")
             status = {"end_turn": "completed", "cancelled": "interrupted"}.get(
                 reason, "failed" if r is None else "interrupted"
             )
+            interrupted = self.interruption or reason in (
+                "max_tokens",
+                "max_turn_requests",
+                "interrupted",
+            )
+            if interrupted:
+                status = "interrupted"
+            self.interruption = False
             self.emit(
                 "item",
                 id="end:" + str(self.turn),
                 kind="turnEnd",
-                text="",
+                text="回复已中断" if interrupted else "",
+                forkCursor=self.fork_cursor if status == "completed" else None,
                 status=status,
                 completedAt=int(time.time()),
                 durationMs=int(1000 * (time.monotonic() - self.started_at))
                 if self.started_at
                 else None,
             )
+            if self.kind == "opencode":
+                for worker in self.workers.values():
+                    if worker.state == "running":
+                        worker.state = "idle"
+                        self.worker_event(worker, "info", {})
             self.emit("done", status=status, reason=reason)
+            if status == "completed" and self.kind == "claude":
+                self.last_turn = self.turn
+                if self.suggestion:
+                    self.emit("prediction", turnId=self.turn, text=self.suggestion)
             if self.pending_title and status == "completed":
                 self.lookup_title()
             self.pending_title = False
@@ -1161,12 +2174,12 @@ class AcpConversation:
             raise SystemExit(reason)
         if op == "initialize":
             caps = r.get("agentCapabilities") or {}
-            self.can_image = (caps.get("promptCapabilities") or {}).get("image") is True
+            self.features = acp_features(self.kind, r)
+            self.can_image = self.features["images"]
             supported = caps.get("sessionCapabilities") or {}
             self.list_titles = "list" in supported
-            self.can_load = bool(caps.get("loadSession")) or "load" in supported
-            self.can_resume = isinstance(supported.get("resume"), dict)
-            self.can_delete = isinstance(supported.get("delete"), dict)
+            self.can_load = self.features["nativeLoad"]
+            self.can_resume = self.features["nativeResume"]
             if r.get("protocolVersion") != 1:
                 raise ValueError()
             # Session creation may contact a provider and fetch model data.
@@ -1176,16 +2189,22 @@ class AcpConversation:
             if self.record is not None and not self.session:
                 self.session = read_session(self.record, self.kind)
             if self.session:
-                if self.can_load:
+                if self.can_load and not self.resume_boot:
                     self.request("session/load", sessionId=self.session, **params)
-                elif "resume" in supported:
+                elif self.can_resume:
                     self.request("session/resume", sessionId=self.session, **params)
                 else:
                     raise SystemExit(83)
+            elif self.fork:
+                if not self.features.get("nativeFork"):
+                    raise SystemExit(83)
+                self.request("session/fork", **self.fork, **params)
             else:
                 self.request("session/new", **params)
         else:
-            if op == "session/new":
+            if op in ("session/new", "session/fork"):
+                if self.fork and r.get("sessionId") == self.fork["sessionId"]:
+                    raise SystemExit(77)
                 self.initial = self.intro
                 session = _session_id(r["sessionId"], self.kind)
                 if self.record is None:
@@ -1214,11 +2233,25 @@ class AcpConversation:
                 and self.model is None
                 and {c["field"] for c in self.controls.values()} == {"mode"}
             ):
-                self.waiting_model = op
+                self.waiting_model = self.resume_boot or op
+                # Let a late config notification win. A cold catalog can
+                # time out independently of authentication or session load.
+                if self.resume_boot and not self.can_retry_catalog():
+                    self.pause_models()
+                    return
                 self.deadline = time.monotonic() + 2
                 self.emit("modelsPending", state="loading")
                 return
-            self.ready(op)
+            self.ready(self.resume_boot or op)
+
+    def can_retry_catalog(self):
+        return (
+            self.kind == "antigravity"
+            and self.child
+            and self.can_resume
+            and self.catalog_restarts < 2
+            and time.monotonic() < self.catalog_until
+        )
 
     def pause_models(self):
         # A late update still completes this session. Until then keep the
@@ -1237,6 +2270,11 @@ class AcpConversation:
         if not self.can_resume:
             self.pause_models()
             return
+        if self.resume_boot:
+            if self.can_retry_catalog():
+                raise ReopenModelService()
+            self.pause_models()
+            return
         self.model_request = self.next_id("refresh_models")
         self.deadline = time.monotonic() + 24
         self.emit("modelsPending", state="loading")
@@ -1246,24 +2284,58 @@ class AcpConversation:
             params=dict(sessionId=self.session, cwd=self.cwd, mcpServers=[]),
         )
 
+    def native_history(self, supplement=False):
+        if self.shared or not self.session:
+            return False
+        if self.kind == "dsh":
+            entries = read_dsh(self.cwd, self.session)
+        elif "acp_native_history" in globals():
+            entries = globals()["acp_native_history"](
+                self.kind, self.session, self.cwd, self.executable
+            )
+        else:
+            return False
+        for entry in entries:
+            if entry["kind"] == "userMessage":
+                entry["text"] = strip_envelopes(entry["text"], self.intro)
+            self.emit("nativeItem" if supplement else "item", **entry)
+        return bool(entries)
+
     def ready(self, op):
+        self.flush_prefix()
         self.waiting_model = None
         if self.model_request is not None:
             self.pending.pop(self.model_request, None)
             self.model_request = None
+        restored = False
+        if op in ("session/resume", "session/load") and not self.shared:
+            # Only a scoped fallback. A complete ACP load carries richer
+            # attachments, tools and message IDs than a file projection.
+            if not self.replayed_messages:
+                restored = self.native_history()
+            elif (
+                self.kind == "qoder"
+                or (self.kind in ("claude", "opencode") and self.compactions)
+                or (self.kind == "antigravity" and not self.first_user)
+            ):
+                self.native_history(supplement=True)
         self.loaded = True
+        if self.features.get("nativeQuota"):
+            self.request("quota/status")
         if self.first_user:
             self.suggest_title(self.replayed_text)
             self.replayed_text = ""
         self.message = None
         self.emit(
             "loaded",
-            resumeOnly=op == "session/resume",
+            resumeOnly=op in ("session/resume", "session/fork") and not restored,
             imageInput=self.can_image,
             capabilities=dict(
-                images=self.can_image,
+                **self.features,
                 recoverable=self.can_load and bool(self.session),
-                nativeDelete=self.can_delete or self.kind == "antigravity",
+                nativeRead=not self.shared
+                and self.kind in ("qoder", "claude", "dsh", "opencode")
+                and ("acp_native_history" in globals() or self.kind == "dsh"),
             ),
         )
 
@@ -1282,7 +2354,14 @@ class AcpConversation:
             "initialize",
             protocolVersion=1,
             clientCapabilities={
-                "session": {"configOptions": {"boolean": {}}},
+                "elicitation": {"form": {}},
+                "subagents": {},
+                "session": {
+                    **({"promptSuggestions": {}} if self.kind == "claude" else {}),
+                    "configOptions": {"boolean": {}},
+                    "compaction": {},
+                    "cursors": {},
+                },
                 **(
                     {
                         "fs": {"readTextFile": True, "writeTextFile": True},
@@ -1292,21 +2371,46 @@ class AcpConversation:
                     else {}
                 ),
             },
-            clientInfo=dict(name="panetide", version="0.37.0"),
+            clientInfo=dict(
+                name="panetide", version=globals().get("PT_APP_VERSION", "0.0.0")
+            ),
         )
         agent = self.child.stdout.fileno()
-        parts = {agent: bytearray(), 0: bytearray()}
         if os.name == "nt":
             from pt_windows import PipeReader
 
-            pipes = PipeReader(agent, 0)
+            if self.pipes is None:
+                self.pipes = PipeReader(0)
+            pipes = self.pipes
+            # Keep one stdin reader across a worker restart. Tag old EOFs so
+            # a reused native descriptor cannot close the new worker.
+            pipes.watch(agent, -self.seq)
+            agent = -self.seq
+            if self.transfer and not hasattr(self, "wake_consumed"):
+                import threading
+
+                def wake():
+                    while True:
+                        try:
+                            if select.select([self.transfer], [], [], None)[0]:
+                                pipes.ready.put((self.transfer.fileno(), b""))
+                                release.wait()
+                                release.clear()
+                        except (ValueError, OSError):
+                            return
+
+                self.wake_consumed = release = threading.Event()
+                threading.Thread(target=wake, daemon=True).start()
+        parts = {agent: bytearray(), 0: bytearray()}
         while True:
             timeout = (
                 None
                 if (self.loaded and not self.changing) or self.deadline == float("inf")
                 else max(0, self.deadline - time.monotonic())
             )
-            fds = self.client.watch() if self.client else []
+            fds = list(self.client.watch()) if self.client else []
+            if self.transfer:
+                fds.append(self.transfer.fileno())
             if self.client and self.client.running():
                 timeout = min(timeout, 0.25) if timeout is not None else 0.25
             ready = (
@@ -1346,8 +2450,26 @@ class AcpConversation:
                         op="configure",
                         message="设置确认超时，已保留原选项，请重试",
                     )
+            # Handle already buffered user input before the prospective owner.
             for fd in ready:
+                if self.transfer and fd == self.transfer.fileno():
+                    busy = (
+                        not self.loaded
+                        or self.turn
+                        or self.approvals
+                        or self.changing
+                        or (self.client and self.client.running())
+                        or parts[0]
+                    )
+                    if grant_transfer(self.transfer, busy, self.proof):
+                        self.emit("transferred")
+                        return
+                    if os.name == "nt":
+                        self.wake_consumed.set()
+                    continue
                 if fd not in parts:
+                    if os.name == "nt":
+                        pipes.read(fd)
                     continue
                 data = pipes.read(fd) if os.name == "nt" else os.read(fd, 65536)
                 if not data:
@@ -1378,6 +2500,10 @@ class AcpConversation:
                     if line and not line.isspace():
                         (self.prompt if fd == 0 else self.receive)(json.loads(line))
                     del line
+
+
+class AcpLoginRequired(PermissionError):
+    """Distinguish provider authentication from local path permissions."""
 
 
 def control_call(session, pending, deadline, method, **params):
@@ -1436,7 +2562,7 @@ def control_call(session, pending, deadline, method, **params):
             continue
         if "error" in msg:
             if startup_exit(method, msg["error"]) == 76:
-                raise PermissionError
+                raise AcpLoginRequired
             raise ValueError
         if "result" not in msg or (
             msg["result"] is not None and not isinstance(msg["result"], dict)
@@ -1502,7 +2628,7 @@ def erase_acp(params, session_id, local=False):
                 raise ValueError
         return
     with subprocess.Popen(
-        [exe, *ACP_ARGS[kind]],
+        acp_command(kind, exe, env, adapter=params.get("adapter")),
         env=env,
         cwd=cwd,
         stdin=subprocess.PIPE,
@@ -1597,7 +2723,58 @@ def serve_acp(params, local=False):
             env["PANETIDE_ACP_SESSION"] = existing
     session = AcpConversation(None, params["cwd"], record, kind)
     session.session = existing
-    return run_acp_process(session, params, env, local)
+    branch = params.get("branch")
+    if not existing and not params.get("thread") and branch:
+        if kind not in ("claude", "antigravity") or not re.fullmatch(
+            r"acp:[A-Za-z0-9_.:-]{1,124}", branch.get("turn") or ""
+        ):
+            raise SystemExit(77)
+        if local:
+            source = _session_id(branch["native"], kind)
+        else:
+            key = _agent_key(branch["source"], kind)  # noqa: F821 - SSH runtime bundle
+            source = read_session(key, kind)
+        if not source:
+            raise SystemExit(77)
+        session.fork = dict(sessionId=source, cursorId=branch["turn"][4:])
+    session.executable = params["executable"]
+    with contextlib.ExitStack() as stack:
+        if params.get("transferPath"):
+            import socket
+
+            if os.name == "nt":
+                listener = stack.enter_context(socket.socket(socket.AF_INET))
+                listener.bind(("127.0.0.1", 0))
+                session.proof = uuid.uuid4().hex.encode()
+                with open(params["transferPath"], "xb") as info:
+                    info.write(
+                        str(listener.getsockname()[1]).encode() + b"\n" + session.proof
+                    )
+            else:
+                listener = stack.enter_context(socket.socket(socket.AF_UNIX))
+                listener.bind(params["transferPath"])
+            listener.listen(4)
+            session.transfer = listener
+        stack.callback(session.close_images)
+        while True:
+            try:
+                return run_acp_process(session, params, env, local)
+            except ReopenModelService:
+                if (
+                    session.loaded
+                    or session.turn
+                    or not session.session
+                    or not session.can_resume
+                ):
+                    raise ValueError from None
+                session.resume_boot = session.waiting_model
+                session.catalog_restarts += 1
+                session.pending.clear()
+                session.waiting_model = session.model_request = None
+                session.deadline = time.monotonic() + 25
+                session.emit("modelsPending", state="loading")
+                if session.shared:
+                    env["PANETIDE_ACP_SESSION"] = session.session
 
 
 def run_acp_process(session, params, env, local):
@@ -1606,13 +2783,18 @@ def run_acp_process(session, params, env, local):
     variable = PT_AGENTS[kind].get("sessionEnv")
     pool = (
         acp_connection(params, env, args, variable, local)  # noqa: F821
-        if "acp_connection" in globals() and variable
+        if "acp_connection" in globals()
+        and variable
+        and not session.resume_boot
+        and not session.fork
         else contextlib.nullcontext((None, args))
     )
     with pool as (stream, args), contextlib.ExitStack() as stack:
         child = stream or stack.enter_context(
             subprocess.Popen(
-                [params["executable"], *args],
+                acp_command(
+                    kind, params["executable"], env, args, params.get("adapter")
+                ),
                 cwd=params["cwd"],
                 env=env,
                 stdin=subprocess.PIPE,
@@ -1641,7 +2823,6 @@ def run_acp_process(session, params, env, local):
             finally:
                 if session.client:
                     session.client.clear(False)
-                session.close_images()
         finally:
             if not stream:
                 with contextlib.suppress(OSError):

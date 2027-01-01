@@ -1,3 +1,4 @@
+import { dockRight } from './dockRight'
 import { readFileSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
 import { mockIpc, startChat } from './ipc'
@@ -44,11 +45,8 @@ test('disconnecting the first server preserves the second and its board on resta
   await account(page, true)
   await page.locator('[data-chat=chat0]').first().click()
   await account(page, false)
-  await page.getByLabel('返回工作区').click()
   const row = page.locator('[data-chat$="_chat0"]').first()
-  await row.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '在分屏中打开' }).hover()
-  await page.getByRole('menuitem', { name: '移到右侧' }).click()
+  await dockRight(page, row)
   await expect(page.locator('.pane')).toHaveCount(2)
   await page.getByRole('button', { name: '设备管理', exact: true }).click()
   await page.getByRole('button', { name: 'devbox', exact: true }).click()
@@ -101,11 +99,12 @@ test('server detail rescans without another login and auto-connect is independen
 test('different connection settings and approvals use their own routes', async ({ page }) => {
   await account(page, true)
   await account(page, false)
+  await page.getByRole('button', { name: '设备管理', exact: true }).click()
   await page.locator('.server-name').last().click()
   await page.locator('.profile-nav >button').first().click()
   await expect(page.locator('.personal')).toHaveCount(1)
   const slot = await page.evaluate(
-    () => (window as any).routed.find((x: any) => x.cmd === 'open_agent')?.slot,
+    () => (window as any).routed.find((x: any) => x.cmd === 'login')?.slot,
   )
   expect(slot).toBeTruthy()
   await page.getByText('插件管理').click()
@@ -757,7 +756,7 @@ test('a paired structured chat keeps an image draft after a failed transfer, ret
   expect(JSON.parse(summary.messages[0]).files[0].path).toMatch(/read\.png$/)
 })
 
-test('a paired terminal stays mounted during a link outage and never resubmits commands', async ({
+test('a paired Claude ACP chat retains its input through a link outage and never resubmits the message', async ({
   page,
 }) => {
   await expect(page.locator('.settings-title h1')).toHaveText('设备管理')
@@ -768,8 +767,27 @@ test('a paired terminal stays mounted during a link outage and never resubmits c
   await page.locator('.station-row').last().click()
   await page.getByLabel('选择 Agent 新建对话').click()
   await page.locator('.agent-options [role=group]').getByText('Claude Code', { exact: true }).click()
-  await startChat(page, false)
-  await expect(page.locator('.xterm-rows')).toContainText('OpenAI Codex')
+  await page.evaluate(() => {
+    const w = window as any
+    w.liveFields = [
+      {
+        field: 'mode',
+        key: 'mode',
+        value: 'default',
+        choices: [
+          { value: 'default', label: 'Default' },
+          { value: 'plan', label: 'Plan' },
+        ],
+      },
+    ]
+  })
+  await startChat(page)
+  const input = page.locator('.thread-main textarea').last()
+  await expect(input).toBeEditable()
+  const original = await input.elementHandle()
+  await expect(page.locator('.xterm-rows')).toHaveCount(0)
+  await expect(page.locator('.mode-button')).toHaveText('Default')
+  await input.fill('未发出的草稿')
   const change = async (online: boolean) =>
     page.evaluate((v) => {
       const w = window as any
@@ -777,14 +795,23 @@ test('a paired terminal stays mounted during a link outage and never resubmits c
       w.emitPane('station-change', {})
     }, online)
   await change(false)
-  await expect(page.getByText('正在恢复设备连接，输入已暂停')).toBeVisible()
-  await page.keyboard.type('discard-me')
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitPane('panetide-transport', { channels: [w.lastChatChannel], attempt: 1 })
+  })
+  await expect(input).toHaveValue('未发出的草稿')
+  await expect(page.locator('.thread-main .pt-notice')).toHaveCount(0)
   await change(true)
-  await expect(page.getByText('正在恢复设备连接，输入已暂停')).toHaveCount(0)
-  await expect(page.locator('.termhost')).toBeVisible()
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitPane('panetide-transport', { channels: [w.lastChatChannel], attempt: 0 })
+  })
+  await expect(input).toHaveValue('未发出的草稿')
+  expect(await original!.evaluate((node) => node.isConnected)).toBeTruthy()
   const stats = await page.evaluate(() => (window as any).stats)
   expect(stats.attach).toBe(1)
-  expect(stats.writes.join('')).not.toContain('discard-me')
+  expect(stats.writes.filter((v: string) => v.includes('"op":"send"'))).toHaveLength(1)
+  expect(stats.writes.join('')).not.toContain('未发出的草稿')
 })
 
 test('cross-server execution shows the target and literal command, Escape refuses', async ({ page }) => {
@@ -822,6 +849,7 @@ test('new chat groups agents under named hosts and routes identical labels by sl
   await expect(page.locator('.agent-options [role=menuitemcheckbox]')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await account(page, false)
+  await page.getByRole('button', { name: '设备管理', exact: true }).click()
   await page.locator('.server-name').first().click()
   await page.getByLabel('重命名服务器').click()
   await page.getByLabel('服务器名称').fill('192.0.2.26')

@@ -906,6 +906,10 @@ pub(crate) fn delete_owned_chat(
     }
     let mut body = json!({"agent":c.agent,"owner":owner,"id":id,"stop":true,"takeover":false,"delete":true,"native":native,"codex":c.target.codex,"thread":chat.thread});
     if native && c.agent != Agent::Codex {
+        if c.agent == Agent::Claude {
+            body["adapter"] =
+                crate::claude::adapter(Some(&c.target), None, c.is_published(c.instance))?;
+        }
         body["structured"] = json!(true);
         body["executable"] = json!(c.target.codex);
         body["cwd"] = json!(chat.cwd);

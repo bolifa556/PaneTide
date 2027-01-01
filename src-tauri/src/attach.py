@@ -86,6 +86,9 @@ if "live_binding" in globals():
             ):
                 time.sleep(0.06)
                 continue
+            if structured and params.get("canClaim") and binding.get("transfer"):
+                await_transfer(params, binding, lock, int(target[1:9], 16))  # noqa: F821
+                break
             sys.exit(72)
         if binding.get("owner") != params.get("owner"):
             sys.exit("此对话正在其他设备或窗口中使用，请先在那里关闭对话。")

@@ -258,16 +258,16 @@ test('cached choices stay local and a slow first send never takes another pane',
   await expect(page.locator('#pane-chat0')).toHaveClass(/active/)
   await expect(page.locator('.retained-terminal .thread-approval')).toHaveCount(1)
 })
-test('a fresh native program cannot consume a draft while asking for trust', async ({ page }) => {
+test('an unrecognized CLI cannot consume a draft on trust or an arbitrary prompt', async ({ page }) => {
   await page.addInitScript(() => {
     ;(window as any).localPrograms = [
-      { kind: 'claude', key: 'cc', path: '/bin/claude', name: 'Claude Code', version: '1', problem: '' },
+      { kind: 'custom', key: 'cli', path: '/bin/example', name: '其他 CLI', version: '1', problem: '' },
     ]
   })
   await mockIpc(page)
   await page.goto('/')
   await page.getByLabel('选择 Agent 新建对话').click()
-  await page.getByRole('menuitem', { name: 'Claude Code' }).click()
+  await page.getByRole('menuitem', { name: '其他 CLI' }).click()
   await field(page).fill('不要发到授权提示里')
   expect(await calls(page)).toEqual([])
   await field(page).press('Enter')
@@ -284,6 +284,9 @@ test('a fresh native program cannot consume a draft while asking for trust', asy
       '\x1b[2J\x1b[H──────────\r\n❯ \r\n──────────\r\n? for shortcuts\x1b[2;3H',
     ),
   )
+  await page.waitForTimeout(200)
+  expect(await wrote()).toHaveLength(0)
+  await page.getByRole('button', { name: '发送到终端' }).click()
   await expect.poll(wrote).toHaveLength(1)
   await expect(page.locator('.pt-first-pty')).toHaveCount(0)
 })
@@ -355,6 +358,8 @@ for (const local of [false, true]) {
         await connect(page)
         await open(page)
       }
+      await expect(page.locator('[role=menu][data-state=open]')).toHaveCount(0)
+      await field(page).click()
       await field(page).fill('第一份输入')
       await page.keyboard.press('Meta+Alt+ArrowRight')
       await expect(page.locator('.new-chat')).toHaveCount(2)
@@ -598,14 +603,23 @@ test('Codex draft opens policy, mode and workspace actions before the first turn
   await expect(mode).toHaveText('Plan')
   await draft.getByLabel('添加附件').click()
   const menu = page.locator('.pt-add-menu')
-  for (const name of ['文件和文件夹', '绘图', '目标', 'Documents', 'PDF', '审查'])
+  for (const name of ['引用文件', '绘图', '目标', 'Documents', 'PDF', '审查'])
     await expect(menu.getByText(name, { exact: true })).toBeVisible()
   const popup = (await menu.boundingBox())!,
     editor = (await draft.locator('.thread-editor').boundingBox())!
   expect(Math.abs(popup.width - editor.width)).toBeLessThan(1)
   expect(editor.y - popup.height - popup.y).toBeCloseTo(5, 0)
-  await expect(draft.locator('.draft-greeting')).toBeHidden()
+  // The old upload action used to overlap the greeting. Only hide it
+  // when the remaining actions actually cover the heading.
+  const heading = draft.locator('.draft-greeting h2')
+  const bounds = await heading.boundingBox()
+  expect(bounds!.y + bounds!.height + 6).toBeLessThan(popup.y)
+  await expect(heading).toBeVisible()
   await shot(page, 'draft-menu')
+  await page.setViewportSize({ width: 1040, height: 620 })
+  await expect(draft.locator('.draft-greeting')).toBeHidden()
+  await page.setViewportSize({ width: 1280, height: 824 })
+  await expect(heading).toBeVisible()
   await menu.getByText('目标', { exact: true }).click()
   await menu.locator('textarea').fill('复查项目中的所有图标')
   await menu.getByRole('button', { name: '保存' }).click()
@@ -684,7 +698,7 @@ test('draft skills stay in the selected workspace and lookup is reused without a
 
 for (const [kind, model] of [
   ['Codex', 'GPT-6.3 Astra'],
-  ['Qoder', 'Auto'],
+  ['Qoder CN', 'Auto'],
   ['Antigravity', 'Helium'],
 ]) {
   test(
@@ -695,7 +709,7 @@ for (const [kind, model] of [
       else {
         await page.evaluate((name) => {
           const c = JSON.parse(sessionStorage.mockConnection)
-          c.profile.instances = { [name + ':/tools/engine']: 'q' }
+          c.profile.instances = { [name.replace(' CN', '') + ':/tools/engine']: 'q' }
           sessionStorage.mockConnection = JSON.stringify(c)
         }, kind)
         await page.addInitScript(
@@ -708,7 +722,7 @@ for (const [kind, model] of [
               choices: values.map((value) => ({ value, label: value })),
             })
             w.liveFields = [
-              field(name === 'Qoder' ? 'permission' : 'mode', 'default', 'plan'),
+              field(name === 'Qoder CN' ? 'permission' : 'mode', 'default', 'plan'),
               field('model', label, 'Large'),
             ]
             w.menus = {
@@ -948,4 +962,37 @@ test('text submitted while starting steers exactly the first supported turn', as
   expect(
     await page.evaluate(() => (window as any).inputs.filter((i: any) => i.op === 'send')),
   ).toMatchObject([{ text: '原消息' }, { text: '追加引导', steer: true, expectedTurnId: 'turn-a' }])
+})
+
+test('a paired personal host rechecks the owner before transfer and never retries the draft on its own', async ({
+  page,
+}) => {
+  await personal(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.refuseLaunch = 72
+    w.lease = (input: any) => {
+      if (!input.generation) return { state: 'idle', generation: 'first' }
+      w.claimed = input.generation
+      if (!w.wasBusy) {
+        w.wasBusy = true
+        return { state: 'busy', generation: 'first' }
+      }
+      w.refuseLaunch = undefined
+      return { state: 'released', generation: 'first' }
+    }
+  })
+  await field(page).fill('先保留本机的草稿')
+  await field(page).press('Enter')
+  const claim = page.getByRole('button', { name: '接管' })
+  await expect(claim).toBeEnabled()
+  await claim.click()
+  await expect(claim).toBeDisabled()
+  expect(await page.evaluate(() => (window as any).claimed)).toBe('first')
+  await expect(claim).toBeEnabled({ timeout: 6800 })
+  await claim.click()
+  await expect(claim).toHaveCount(0)
+  await expect(field(page)).toHaveValue('先保留本机的草稿')
+  await expect.poll(() => page.evaluate(() => (window as any).stats.attach)).toBe(2)
+  expect(await page.evaluate(() => (window as any).inputs.some((m: any) => m.op === 'send'))).toBeFalsy()
 })

@@ -18,6 +18,7 @@ export type Request = {
   path: string
   project?: string
   create?: string
+  includeFiles?: boolean
   hidden?: boolean
   filter?: string
   offset?: number
@@ -59,7 +60,7 @@ export function directorySession(
             ? localInvoke<Page>('device_folders', { device, request })
             : invoke<Page>('browse_directory', { route, picker, request })
     if (request.offset || request.filter || request.create || request.project) return run()
-    const key = JSON.stringify([request.path, !!request.hidden])
+    const key = JSON.stringify([request.path, !!request.hidden, !!request.includeFiles])
     const cached = pages.get(key)
     if (!refresh && cached && cached.until > performance.now()) return cached.result
     const result = run()

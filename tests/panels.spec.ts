@@ -115,8 +115,16 @@ test('only a multi-pane workspace has a fixed remove target, independent of side
   let splitPosition: number[] | undefined
   const stable = async () => {
     await expect(pane.locator('.pane-bar')).toHaveCSS('border-bottom-width', '0px')
-    if (splitPosition) expect(await right()).toEqual(splitPosition)
-    else await expect(close).toHaveCount(0)
+    if (splitPosition) {
+      expect(await right()).toEqual(splitPosition)
+      await expect(close).toBeVisible()
+      expect(
+        await close.evaluate((el) => {
+          const b = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2))
+        }),
+      ).toBeTruthy()
+    } else await expect(close).toHaveCount(0)
     const buttons = await pane
       .locator('.pane-actions button')
       .evaluateAll((els) => els.map((b) => b.getBoundingClientRect()))
@@ -146,6 +154,21 @@ test('only a multi-pane workspace has a fixed remove target, independent of side
   await page.getByRole('button', { name: '新建侧边聊天' }).click()
   await expect(pane.locator('.pt-tabs')).toBeVisible()
   await stable()
+  const minimize = pane.getByLabel('收起侧聊', { exact: true })
+  const expand = pane.getByLabel('放大面板', { exact: true })
+  const inner = (await minimize.boundingBox())!,
+    outer = (await expand.boundingBox())!
+  expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x)
+  for (const button of [minimize, expand]) {
+    expect(
+      await button.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        return el.contains(
+          document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+        )
+      }),
+    ).toBeTruthy()
+  }
   await page.mouse.move(450, 500)
   await shot(page, 'header-split')
   await close.click()
@@ -480,7 +503,7 @@ test('left stack with two agents keeps horizontal hover thin and workspace actio
   const lower = visible(page).nth(1)
   const upper = visible(page).first()
   await lower.locator('.agent-stamp').click()
-  await page.locator('.agent-options [role=group]').getByText('Qoder').first().click()
+  await page.locator('.agent-options [role=group]').getByText('Qoder CN').first().click()
   await expect(lower.locator('.model-trigger')).toContainText('Auto')
   // Closing the agent dropdown must not focus its old trigger over a new
   // popover, even if it is opened during the previous exit animation.

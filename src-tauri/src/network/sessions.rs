@@ -616,7 +616,15 @@ impl Sessions {
                 {
                     link.send(&Message::End {
                         channel,
-                        code: 255,
+                        code: if structured
+                            && matches!(
+                                reason.as_str(),
+                                "对话正在另一台设备上使用" | "该对话已经打开"
+                            ) {
+                            72
+                        } else {
+                            255
+                        },
                         reason,
                     })?
                 }

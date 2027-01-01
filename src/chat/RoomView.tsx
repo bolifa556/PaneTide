@@ -1,3 +1,8 @@
+import { draftControls } from './defaults'
+import { transferOf, runtimeId } from './continuation'
+import { Tooltip } from 'radix-ui'
+import { historyPage } from './library'
+import { TurnLog } from './turnLog'
 import { createPortal } from 'react-dom'
 import { AgentSlot } from '../PaneFrame'
 import { ControlContext } from './ControlCard'
@@ -14,15 +19,17 @@ import { ChatAgent, WorkspaceOffline, executionLocation } from '../ChatAgent'
 import { InlineError } from '../Feedback'
 import { ChatView, Folds } from './viewState'
 import { useReading } from './reading'
-import { useMemo, useContext, useEffect, useReducer, useLayoutEffect, useRef } from 'react'
+import { useState, useMemo, useContext, useEffect, useReducer, useLayoutEffect, useRef } from 'react'
 import { LockKeyhole } from 'lucide-react'
 import { Editor } from './Editor'
-import { DraftGoal } from './AddMenu'
-import { folderSource } from './context'
-import { AwaitingApproval, Timeline } from './Timeline'
+import { DraftGoal, Folders } from './AddMenu'
+import { folderSource, attachRef, type FolderSource } from './context'
+import { LinkSource } from './MessageLink'
+import { childPath, windowsPath } from '../devicePath'
+import { AwaitingApproval, Timeline, ProviderChange } from './Timeline'
 import { Attachments, addFiles, PendingMessage } from './PendingMessage'
-import { type PendingFile } from '../drafts'
-import { slotOf, local } from '../routes'
+import { type PendingFile, originalInput } from '../drafts'
+import { slotOf, local, raw, wireSlot } from '../routes'
 import type { Chat } from '../types'
 import type { Model } from '../useWorkspace'
 import { ApprovalDeck } from './Approval'
@@ -103,45 +110,142 @@ export function RoomView({
 }: ViewProps) {
   const slotNode = useContext(AgentSlot)
   const side = r !== rooms.main
+  const slot = slotOf(runtimeId(chat))
+  const linkSource = useContext(LinkSource)
+  const [browse, openFolder] = useState<FolderSource>()
+  const links = useMemo(
+    () => ({
+      ...linkSource,
+      browse: (path: string) => {
+        const ws = chat.workspace
+        if (ws && !model.workspaceOnline(ws)) return
+        const device =
+          ws?.kind === 'device' ? ws.id : ws ? undefined : model.servers.get(slot)?.c.station?.device
+        const host = ws?.kind === 'server' ? (ws.id === wireSlot('') ? '' : ws.id) : slot
+        const cwd = ws?.path || chat.cwd
+        const initial =
+          path.startsWith('/') || windowsPath(path) || path.startsWith('~/')
+            ? path
+            : cwd
+              ? childPath(cwd, path)
+              : undefined
+        if (initial) openFolder({ slot: host, device, initial, workspace: !!ws })
+      },
+    }),
+    [linkSource, chat.workspace, chat.cwd, slot, model.servers.list, model.stations.list],
+  )
   const execution =
     r.approvals.size || r.issue || r.modelWait || rooms.main.transport === 4
       ? executionLocation(model, chat)
       : undefined
   const tools = temporary(r.key) ? rooms.main : r
+  const source = transferOf(chat)?.source
   const origin =
-    !side && chat.branch
-      ? model.profile.chats.find((h) => h.id === local(slotOf(id), chat.branch!.source) && !h.archived)
-      : undefined
+    source && !side
+      ? model.profile.chats.find((h) => raw(h.id) === source && !h.archived)
+      : !side && chat.branch
+        ? model.profile.chats.find((h) => h.id === local(slotOf(id), chat.branch!.source) && !h.archived)
+        : undefined
   const log = useRef<HTMLDivElement>(null)
-  const find = useThreadFind(log, r.transcript.blocks, foreground && model.active === id, side, r.key)
-  const target = model.searchState.current.target
-  const paging = useRef({ key: '', count: 0 })
+  const search = model.searchState.current.target
+  const target = search?.chat === id && (search.room || '') === r.key ? search : undefined
+  const pagedDisk =
+    (!r.loaded || r.resumeOnly || r.previewOnly || r.continuing || r.keepHistory) && r.diskBefore != null
+  const find = useThreadFind(
+    log,
+    r.transcript.blocks,
+    foreground && model.active === id,
+    side,
+    r.key,
+    chat,
+    !!(pagedDisk || r.more),
+    (message, snippet, query, occurrence, turn) => {
+      const request = { chat: id, room: r.key, message, snippet, query, occurrence, turn }
+      model.searchState.current.target = request
+      rooms.redraw()
+      return () => {
+        if (model.searchState.current.target === request) model.searchState.current.target = undefined
+      }
+    },
+    r.caps.occurrences && r.loaded && !r.locked
+      ? (query, accept) => {
+          const requestId = crypto.randomUUID()
+          r.search = { id: requestId, accept }
+          write({ op: 'find', query, requestId })
+          return () => {
+            if (r.search?.id === requestId) {
+              r.search = undefined
+              if (r.loaded) write({ op: 'find' })
+            }
+          }
+        }
+      : undefined,
+  )
+  const older = () => {
+    if (r.fetching) return
+    r.fetching = true
+    rooms.redraw()
+    if (!pagedDisk) {
+      // Use an already-complete journal when the same Codex turn exists
+      // there. An incomplete, stale or unavailable page falls back to native.
+      const anchor = r.transcript.blocks[0]?.id
+      if (!anchor || r.acp) return write({ op: 'older' })
+      void historyPage(id, r.key, undefined, 30, anchor)
+        .catch(() => undefined)
+        .then((p) => {
+          if (!r.fetching || !r.loaded || r.transcript.blocks[0]?.id !== anchor) return
+          if (!p?.complete || !p.turns.length) return write({ op: 'older' })
+          if (log.current) r.before = log.current.scrollHeight - log.current.scrollTop
+          r.transcript.prepend(new TurnLog(p.turns.flatMap((b) => b.items)))
+          r.more = p.before != null
+          r.fetching = false
+          rooms.redraw()
+        })
+      return
+    }
+    void historyPage(id, r.key, r.diskBefore)
+      .then((p) => {
+        if (r.loaded && !r.resumeOnly && !r.previewOnly && !r.continuing && !r.keepHistory) return
+        if (log.current) r.before = log.current.scrollHeight - log.current.scrollTop
+        r.transcript.prepend(new TurnLog(p.turns.flatMap((b) => b.items)))
+        r.diskBefore = p.before ?? undefined
+      })
+      .catch(() => {
+        r.diskBefore = undefined
+        model.setToast('无法读取本机记录')
+      })
+      .finally(() => {
+        r.fetching = false
+        rooms.redraw()
+      })
+  }
+  const paging = useRef('')
   useEffect(() => {
-    if (
-      !side &&
-      target &&
-      target.chat === id &&
-      foreground &&
-      model.active === id &&
-      find.locate(target)
-    ) {
+    if (target && target.chat === id && foreground && model.active === id && find.locate(target)) {
       model.searchState.current.target = undefined
       r.follow = false
     } else if (
-      !side &&
       target?.chat === id &&
       foreground &&
       model.active === id &&
-      r.loaded &&
+      (r.loaded || pagedDisk || r.previewOnly) &&
       !r.busy &&
       !r.fetching
     ) {
-      const key = target.message + target.snippet
-      if (paging.current.key !== key) paging.current = { key, count: 0 }
-      if (r.more && paging.current.count++ < 4) {
-        r.fetching = true
-        write({ op: 'older' })
+      // Page while the cursor advances. Stop on a stalled read, not page four.
+      const key = JSON.stringify([
+        target.turn,
+        target.message,
+        target.snippet,
+        r.diskBefore,
+        r.transcript.blocks[0]?.id,
+        r.transcript.size,
+      ])
+      if ((pagedDisk || (r.loaded && r.more)) && paging.current !== key) {
+        paging.current = key
+        older()
       } else {
+        paging.current = ''
         model.searchState.current.target = undefined
         model.setToast('当前记录中未找到这条消息')
       }
@@ -165,10 +269,8 @@ export function RoomView({
   const transport = rooms.main.transport
   const locked = r.locked || rooms.main.locked || !!external?.includes('正在使用')
   const ready = rooms.restored && !external && !locked
-  const forkTurn =
-    locked && !side && r.caps.fork
-      ? [...entries].reverse().find((b) => b.completed)?.completed
-      : undefined
+  const lease = rooms.main.lease
+  const canClaim = !side && (lease === 'idle' || lease === 'busy' || lease === 'claiming')
   const available =
     ready &&
     !launching &&
@@ -177,6 +279,9 @@ export function RoomView({
     !r.settings?.applying &&
     !r.controls?.saving
   const last = entries.at(-1)
+  const previous = last?.items[0]
+  const pendingLaunch = launch && !r.sending && (!entries.length || (!launch.dispatched && r.continuing))
+  const changing = r.continuing && previous && (previous.runtime || raw(id)) !== raw(runtimeId(chat))
   // Only a completed plan item in an active Plan turn is actionable.
   // Progress checklists, historical replays and other agents never opt in.
   const planTurn =
@@ -203,6 +308,7 @@ export function RoomView({
     (available || canWake || (launching && ready && !blocked)) &&
     !r.wakeLetter &&
     !r.editing &&
+    !r.resuming &&
     !r.stopping &&
     !r.retrying &&
     !r.waiting &&
@@ -274,7 +380,7 @@ export function RoomView({
       write({ op: 'retryModels' })
     } else if (
       transport ||
-      (r.phase !== 'opening' && !model.servers.loading.includes(slotOf(id))) ||
+      (r.phase !== 'opening' && !model.servers.loading.includes(slot)) ||
       r.modelWait === 'restart'
     )
       retry()
@@ -282,7 +388,7 @@ export function RoomView({
   }
   function submit() {
     if (canWake && canSend) {
-      if (chat.workspace && !model.workspaceOnline(chat.workspace) && model.servers.get(slotOf(id)))
+      if (chat.workspace && !model.workspaceOnline(chat.workspace) && model.servers.get(slot))
         return note('请先连接工作区设备')
       if (r.files.some((f) => (f.image ? !imageInput : !caps.files)))
         return note('请确认当前模型支持所选附件')
@@ -336,14 +442,16 @@ export function RoomView({
       images: imageInput,
       files: !!r.caps.files,
       draft: r.editing,
-      begin(item) {
+      async begin(item) {
         const head = r.transcript.blocks.at(-1)?.id
         if (!head || !canRevise || !item.turnId || r.editing) return
+        const input = await originalInput(id, item)
+        if (r.editing || r.busy || r.transcript.blocks.at(-1)?.id !== head) return
         r.editing = {
+          ...input,
+          original: input,
           item: item.id,
-          text: item.text,
           head,
-          files: [],
           follow: r.follow,
           later: head !== item.turnId || r.transcript.questions.at(-1) !== item.id,
         }
@@ -366,7 +474,12 @@ export function RoomView({
           rooms.redraw()
           return
         }
-        const row = r.delivery.beginRevision(draft.text, draft.files)
+        if (draft.files.some((f) => f.missing)) return
+        const row = r.delivery.beginRevision(draft.text, draft.files, {
+          refs: draft.refs,
+          quote: draft.quote,
+          source: draft.source,
+        })
         if (!row) return
         r.editing = { ...draft, request: row.id, error: undefined }
         rooms.redraw()
@@ -412,9 +525,97 @@ export function RoomView({
     rooms.redraw()
     write({ op: 'stop', expectedTurnId: r.turn })
   }
+  const stoppedTurn = last?.items.find((e) => e.kind === 'turnEnd' && e.status === 'interrupted')?.turnId
+  const resume =
+    stoppedTurn &&
+    r.caps.resumeInterrupted &&
+    available &&
+    !r.nativeBusy &&
+    !r.busy &&
+    !r.waiting &&
+    !r.resuming &&
+    !r.editing &&
+    !r.delivery.rows.length &&
+    !r.nativeQueue.length
+      ? () => {
+          if (r.resuming || r.busy || r.turn || r.transcript.blocks.at(-1)?.id !== stoppedTurn) return
+          r.resuming = true
+          rooms.redraw()
+          write({ op: 'continue', expectedTurnId: stoppedTurn })
+        }
+      : undefined
+  const read = r.readRevision
+  const [armed, arm] = useState<{ turn?: string; top: number; right: number }>()
+  const focusedPane = foreground && visible && model.active === id
+  useEffect(() => {
+    if (!read || !focusedPane || !r.loaded || r.locked) return
+    const mark = () => {
+      if (!document.hasFocus() || r.readRevision !== read) return
+      r.readRevision = undefined
+      write({ op: 'markRead', token: read })
+    }
+    mark()
+    if (r.readRevision) {
+      window.addEventListener('focus', mark)
+      return () => window.removeEventListener('focus', mark)
+    }
+  }, [read, focusedPane, r.loaded, r.locked])
+  useEffect(() => {
+    if (!r.busy || !focusedPane || r.waiting || r.stopping || transport) return
+    let lastEsc = 0
+    let timer = 0
+    const clear = () => {
+      clearTimeout(timer)
+      arm(undefined)
+      lastEsc = 0
+    }
+    const key = (e: KeyboardEvent) => {
+      if (
+        e.repeat ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.key !== 'Escape' ||
+        e.defaultPrevented ||
+        e.altKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.ctrlKey ||
+        document.querySelector(
+          '[role=dialog],[role=menu],.pt-mention,[data-radix-popper-content-wrapper]',
+        )
+      )
+        return clear()
+      const focused = document.activeElement?.closest('.thread-main,.thread-companion')
+      if (
+        focused
+          ? !root.current?.closest('.thread-main,.thread-companion')?.isSameNode(focused)
+          : side || document.activeElement !== document.body
+      )
+        return clear()
+      const now = performance.now()
+      if (lastEsc && now - lastEsc < 2000) {
+        e.preventDefault()
+        clear()
+        stop()
+      } else {
+        lastEsc = now
+        const rect = root.current?.getBoundingClientRect()
+        if (rect) arm({ turn: r.turn, top: rect.top - 6, right: innerWidth - rect.right + 5 })
+        timer = window.setTimeout(clear, 2000)
+      }
+    }
+    window.addEventListener('keydown', key)
+    window.addEventListener('focusin', clear)
+    window.addEventListener('blur', clear)
+    return () => {
+      window.removeEventListener('keydown', key)
+      clear()
+      window.removeEventListener('focusin', clear)
+      window.removeEventListener('blur', clear)
+    }
+  }, [r.busy, r.turn, focusedPane, r.waiting, r.stopping, transport])
   const inlineError = r.startupError && !!r.notice
   const empty = !inlineError && !page && !entries.length && r.phase === 'closed'
-  const slot = slotOf(id)
   const offline = !side && !page && !model.servers.get(slot) && !model.saved.disconnected.includes(id)
   const opening = offline && model.servers.loading.includes(slot)
   const issue = offline && model.servers.errors[slot]
@@ -430,11 +631,13 @@ export function RoomView({
     (!r.modelWait || r.modelWait === 'loading')
   const silent = r.quietIdle && !model.saved.disconnected.includes(id)
   const reason =
-    resuming || (silent && (issue || r.issue || r.notice === '设备连接已断开'))
-      ? ''
-      : auth
-        ? '需要验证身份'
-        : issue || r.notice
+    !side && chat.missingRuntime
+      ? '当前 Agent 不可用，请连接所在设备或切换 Agent'
+      : resuming || (silent && (issue || r.issue || r.notice === '设备连接已断开'))
+        ? ''
+        : auth
+          ? '需要验证身份'
+          : issue || r.notice
   const inTranscript = inlineError || (!empty && r.phase === 'closed' && !!r.issue)
   const notice = reason && !locked && (
     <InlineError
@@ -456,9 +659,9 @@ export function RoomView({
       {r.needsSetup && (
         <button
           onClick={() => {
-            const station = model.servers.get(slotOf(id))?.c.station
+            const station = model.servers.get(slot)?.c.station
             model.showDevice(
-              station ? { kind: 'device', id: station.device } : { kind: 'server', id: slotOf(id) },
+              station ? { kind: 'device', id: station.device } : { kind: 'server', id: slot },
             )
           }}
         >
@@ -508,15 +711,11 @@ export function RoomView({
                       分支自「{origin.name}」
                     </button>
                   )}
-                  {r.more && (
+                  {(r.more || pagedDisk) && (
                     <button
                       className="thread-state"
-                      disabled={r.fetching || !r.loaded}
-                      onClick={() => {
-                        r.fetching = true
-                        rooms.redraw()
-                        write({ op: 'older' })
-                      }}
+                      disabled={r.fetching || (!r.loaded && !pagedDisk)}
+                      onClick={older}
                     >
                       查看更早的消息
                     </button>
@@ -533,29 +732,34 @@ export function RoomView({
                               title: r.activityTitle,
                             }}
                           >
-                            <Timeline
-                              quote={quote}
-                              more={r.more}
-                              fork={
-                                !side && r.caps.fork && !blocked && r.loaded
-                                  ? (turn, text) => void model.fork(id, turn, text)
-                                  : undefined
-                              }
-                              entries={r.transcript.blocks}
-                              inspect={(id) => write({ op: 'inspect', id })}
-                              append={(v) => update([r.text, v].filter(Boolean).join('\n'))}
-                            />
+                            <LinkSource.Provider value={links}>
+                              <Timeline
+                                resume={resume}
+                                more={r.more || pagedDisk}
+                                fork={
+                                  !side && chat.structured && !r.busy
+                                    ? (turn, text) => void model.fork(id, turn, text)
+                                    : undefined
+                                }
+                                entries={r.transcript.blocks}
+                                inspect={(id) => write({ op: 'inspect', id })}
+                                append={(v) => update([r.text, v].filter(Boolean).join('\n'))}
+                              />
+                            </LinkSource.Provider>
                           </ControlContext.Provider>
                         </AwaitingApproval.Provider>
                       </RevisionContext.Provider>
                     </AgentDirectory.Provider>
                   </Folds.Provider>
                   {inTranscript && notice}
+                  {changing && (r.wakeLetter || pendingLaunch || r.sending) && (
+                    <ProviderChange agent={agent} />
+                  )}
                   {r.wakeLetter ? (
                     <PendingMessage item={r.wakeLetter} />
                   ) : waitingTerminal ? (
                     <PendingMessage item={r} />
-                  ) : launch && !r.sending && !entries.length ? (
+                  ) : pendingLaunch ? (
                     <PendingMessage item={launch.letter} />
                   ) : (
                     r.sending && (
@@ -590,6 +794,24 @@ export function RoomView({
         {!inlineError && compose?.greeting}
         {empty && notice}
       </div>
+      {armed &&
+        armed.turn === r.turn &&
+        r.busy &&
+        !r.stopping &&
+        createPortal(
+          <span role="status" className="pt-stop-hint" style={{ top: armed.top, right: armed.right }}>
+            再次按 Esc 停止
+          </span>,
+          document.body,
+        )}
+      {browse && (
+        <Folders
+          model={model}
+          workspace={browse}
+          select={(...items) => rooms.reference(r, items.reduce(attachRef, r.refs))}
+          close={() => openFolder(undefined)}
+        />
+      )}
       <SelectionTools log={log} quote={quote} />
       {r.approvals.size > 0 && (
         <ApprovalDeck
@@ -663,21 +885,67 @@ export function RoomView({
             </div>
           )}
           {!empty && !inTranscript && notice}
-          {locked && r.phase !== 'opening' ? (
+          {side && (rooms.main.locked || (!rooms.main.loaded && rooms.main.phase === 'closed')) ? (
+            <div className="thread-state pt-side-readonly" role="status">
+              <LockKeyhole size={13} />
+              当前侧聊只读
+            </div>
+          ) : locked && r.phase !== 'opening' ? (
             <section className="pt-lock" role="status">
               <LockKeyhole size={17} />
               <div>
-                <strong>已在另一个应用中打开</strong>
-                <p>请先在另一个应用中关闭此对话。</p>
+                <strong>{lease ? '已在另一台设备上打开' : '已在另一个应用中打开'}</strong>
+                <p>
+                  {canClaim
+                    ? '当前为只读。'
+                    : lease
+                      ? '在此设备继续前，请先重试。'
+                      : '请先在另一个应用中关闭此对话。'}
+                </p>
               </div>
               <footer>
-                <button onClick={retry}>重试</button>
-                {forkTurn && <button onClick={() => void model.fork(id, forkTurn)}>创建聊天分支</button>}
+                <button onClick={retry} disabled={lease === 'claiming'}>
+                  重试
+                </button>
+                {canClaim && (
+                  <Tooltip.Provider delayDuration={220} disableHoverableContent>
+                    <Tooltip.Root>
+                      <Tooltip.Trigger asChild>
+                        <span className="pt-claim" tabIndex={lease === 'busy' ? 0 : undefined}>
+                          <button
+                            disabled={lease !== 'idle'}
+                            onClick={() => {
+                              rooms.main.lease = 'claiming'
+                              rooms.redraw()
+                              write({ op: 'claim' })
+                            }}
+                          >
+                            {lease === 'claiming' ? '正在接管' : '接管'}
+                          </button>
+                        </span>
+                      </Tooltip.Trigger>
+                      {lease === 'busy' && (
+                        <Tooltip.Portal>
+                          <Tooltip.Content
+                            className="pt-claim-tip"
+                            side="top"
+                            align="end"
+                            sideOffset={8}
+                            collisionPadding={10}
+                          >
+                            对话正在运行中，请结束后再接管。
+                          </Tooltip.Content>
+                        </Tooltip.Portal>
+                      )}
+                    </Tooltip.Root>
+                  </Tooltip.Provider>
+                )}
               </footer>
             </section>
           ) : (
             <>
               <Queue
+                native={r.nativeQueue}
                 delivery={r.delivery}
                 moveSide={!side && r.caps.sideChat && available ? startSide : undefined}
                 steerTurn={canSteer && !launching && !r.stopping && !r.retrying ? r.turn : undefined}
@@ -717,7 +985,9 @@ export function RoomView({
                     value={waitingTerminal ? '' : r.text}
                     update={update}
                     ready={ready}
-                    disconnected={!!transport || (!launching && (!r.loaded || !rooms.main.loaded))}
+                    disconnected={
+                      !!transport || (!r.standby && !launching && (!r.loaded || !rooms.main.loaded))
+                    }
                     steer={canSteer}
                     busy={launching || r.busy}
                     canSend={canSend}
@@ -730,12 +1000,24 @@ export function RoomView({
                       r.previousControls
                     }
                     chooseControl={(field, value) => {
+                      if (r.standby) {
+                        r.standby.controls = draftControls(r.standby.controls, undefined, {
+                          [field]: value,
+                        }).controls
+                        rooms.redraw()
+                        return
+                      }
                       if (r.controls) r.controls = { ...r.controls, saving: true }
                       note('')
                       write({ op: 'configure', field, value })
                     }}
                     usage={r.usage}
                     configure={(s) => {
+                      if (r.standby) {
+                        r.standby.settings = { ...s, changed: true }
+                        rooms.redraw()
+                        return
+                      }
                       if (s.model !== r.settings?.model) r.usage = undefined
                       if ((s.policy || s.selectedMode) && !temporary(r.key)) {
                         if (r.settings) r.settings = { ...r.settings, applying: true }
@@ -754,12 +1036,12 @@ export function RoomView({
                     picturesOnly={!caps.files}
                     useImages={imageInput}
                     workspace={
-                      caps.files
+                      chat.structured
                         ? folderSource(
                             model,
                             chat.projectId,
-                            slotOf(id),
-                            model.servers.get(slotOf(id))?.c.station?.device,
+                            slot,
+                            model.servers.get(slot)?.c.station?.device,
                             chat.instance,
                           )
                         : undefined
@@ -782,15 +1064,7 @@ export function RoomView({
                     }}
                     {...compose?.editor}
                   >
-                    {r.quote && (
-                      <Quoted
-                        key={r.source}
-                        text={r.quote}
-                        source={r.source}
-                        log={log}
-                        clear={() => rooms.quote(r)}
-                      />
-                    )}
+                    {r.quote && <Quoted key={r.source} text={r.quote} clear={() => rooms.quote(r)} />}
                     <Attachments files={waitingTerminal ? [] : r.files} save={save} />
                   </Editor>
                 </CatalogContext.Provider>

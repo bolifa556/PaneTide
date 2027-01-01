@@ -648,3 +648,269 @@ assert titles == ["项目概览"]
 old.title("真实标题")
 assert titles[-1] == "真实标题"
 print("PASS placeholder recovery on assistant-only history")
+
+# Discovery and live negotiation must agree without caching account secrets
+# or treating a provider's queued prompts as live steering.
+features = Acp.__init__.__globals__["acp_features"]
+for kind, meta in (("claude", "claudeCode"), ("qoder", "qoder")):
+    init = dict(
+        protocolVersion=1,
+        agentCapabilities=dict(
+            loadSession=True,
+            sessionCapabilities=dict(
+                delete={}, resume={}, fork={}, title={}, status={}
+            ),
+            promptCapabilities=dict(image=True, embeddedContext=True),
+            _meta={
+                meta: {"promptQueueing": True},
+                "authStatus": {"secret": "not for the UI"},
+            },
+        ),
+    )
+    caps = features(kind, init)
+    assert caps["nativeQueue"] and caps["nativeFork"] and caps["nativeLoad"]
+    assert caps["nativeResume"] and caps["nativeTitle"] and caps["embeddedContext"]
+    assert "steer" not in caps and "secret" not in json.dumps(caps)
+    assert not features(
+        kind, {"agentCapabilities": {"sessionCapabilities": {"fork": False}}}
+    )["nativeFork"]
+assert features("antigravity", {"agentInfo": {"name": "Antigravity ACP Server"}}).get(
+    "steer"
+)
+assert not features("antigravity", {"agentInfo": {"name": "another launcher"}}).get(
+    "steer"
+)
+assert not features("qoder", {"agentInfo": {"name": "Antigravity ACP Server"}}).get(
+    "steer"
+)
+print("PASS negotiated program features, no over-granted steering")
+
+for order in ((1, 2), (2, 1)):
+    client = Acp(None, "/", None, "antigravity")
+    client.loaded = True
+    client.session = "s"
+    client.features = {"steer": True}
+    out, rpc = [], []
+    client.emit = lambda event, **fields: out.append((event, fields))
+    client.write = lambda **fields: rpc.append(fields)
+    client.prompt(dict(op="send", requestId="a", text="one"))
+    turn = client.turn
+    client.prompt(
+        dict(
+            op="send",
+            requestId="stale",
+            text="ignore",
+            steer=True,
+            expectedTurnId="old",
+        )
+    )
+    assert len(rpc) == 1 and out[-1][0] == "notice"
+    client.prompt(
+        dict(op="send", requestId="b", text="two", steer=True, expectedTurnId=turn)
+    )
+    assert len(rpc) == 2 and client.turn == turn
+    client.receive(dict(id=order[0], result=dict(stopReason="end_turn")))
+    assert client.turn == turn and not any(k == "done" for k, _ in out)
+    client.receive(dict(id=order[1], result=dict(stopReason="end_turn")))
+    assert not client.turn and [k for k, v in out].count("done") == 1
+    assert [v["requestId"] for k, v in out if k == "accepted"] == [
+        ("a", "b")[i - 1] for i in order
+    ]
+print("PASS prompt steering, stale turn rejection and out-of-order receipts")
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    folder = root / ("a" * 32)
+    folder.mkdir()
+    path = folder / "资料.pdf"
+    path.write_bytes(b"%PDF-testdata")
+    proc = SimpleNamespace(stdin=io.BytesIO())
+    client = Acp(proc, "/", None, "antigravity")
+    client.session = "example"
+    client.loaded = True
+    client.upload_root = root
+    client.features = {"files": True}
+    client.emit = lambda *a, **kw: None
+    client.prompt(
+        dict(op="send", text="read", files=[dict(path=str(path), image=False)])
+    )
+    payload = json.loads(proc.stdin.getvalue())["params"]["prompt"]
+    assert payload[0]["resource"]["uri"] == path.as_uri()
+    assert base64.b64decode(payload[0]["resource"]["blob"]) == path.read_bytes()
+    assert payload[1] == dict(type="text", text="read")
+print("PASS streamed ACP document resource inside the current chat upload root")
+client = Acp(None, "/", None, "claude")
+client.session = "s"
+client.loaded = True
+client.features = {"nativeQuota": True}
+client.emit = lambda event, **fields: out.append((event, fields))
+client.write = lambda **fields: rpc.append(fields)
+client.prompt(dict(op="send", text="one", requestId="first"))
+client.receive(
+    dict(
+        method="elicitation/create",
+        id=22,
+        params=dict(
+            sessionId="s",
+            mode="form",
+            requestedSchema=dict(
+                type="object",
+                required=["n"],
+                properties={
+                    "n": {"type": "integer", "minimum": 1},
+                    "choice": {"type": "array", "items": {"enum": ["a", "b"]}},
+                },
+            ),
+        ),
+    )
+)
+assert out[-1][0] == "approval"
+client.prompt(dict(op="decide", allow=True, id=22, answers={"n": "0"}))
+assert 22 in client.forms
+client.prompt(dict(op="decide", allow=True, id=22, answers={"n": "2", "choice": ["b"]}))
+assert rpc[-1]["result"]["content"] == {"n": 2, "choice": ["b"]}
+client.receive(
+    dict(
+        method="quota/status_update",
+        params={
+            "pools": [
+                {"poolId": "plan", "meters": [{"usedPercent": 12, "window": "P7D"}]},
+                {
+                    "poolId": "extra_usage",
+                    "meters": [{"usedPercent": 52, "window": "P1M"}],
+                },
+            ]
+        },
+    )
+)
+assert out[-1][1]["meters"] == [{"period": "week", "remaining": 88}]
+client.update(
+    dict(
+        sessionUpdate="prompt_suggestions_update",
+        suggestions=[{"prompt": [{"type": "text", "text": "next"}]}],
+    )
+)
+client.receive(dict(id=1, result=dict(stopReason="end_turn")))
+assert out[-1][0] == "prediction" and out[-1][1]["text"] == "next"
+print("PASS form answers, validation, account windows only, streamed prediction")
+
+for vendor in ("claude", "opencode"):
+    app = Acp(None, "/", None, vendor)
+    app.loaded = True
+    app.turn = "live"
+    app.session = "root"
+    rows = []
+    app.emit = lambda event, **fields: rows.append((event, fields))
+
+    def update_session(sid, u):
+        app.receive(dict(method="session/update", params=dict(sessionId=sid, update=u)))
+
+    update_session(
+        "stranger", dict(sessionUpdate="agent_message_chunk", content={"text": "wrong"})
+    )
+    assert not rows
+    chunk = dict(
+        sessionUpdate="agent_message_chunk",
+        content=dict(type="text", text="child answer"),
+    )
+    if vendor == "claude":
+        update_session(
+            "root",
+            dict(
+                sessionUpdate="subagent_update",
+                sessionId="child",
+                title="查阅源码",
+                state={"state": "running"},
+            ),
+        )
+        update_session("child", chunk)
+    else:
+        update_session(
+            "root",
+            dict(
+                chunk,
+                _meta={
+                    "opencode/child-session": {
+                        "id": "child",
+                        "parentID": "root",
+                        "title": "查阅源码",
+                    }
+                },
+            ),
+        )
+    assert (
+        rows[-1][0] == "workerItem" and rows[-1][1]["entry"]["text"] == "child answer"
+    )
+    assert rows[-1][1]["worker"]["name"] == "查阅源码" and app.message is None
+    app.receive(
+        dict(
+            id=201,
+            method="session/request_permission",
+            params=dict(
+                sessionId="child",
+                toolCall={"title": "child tool"},
+                options=[dict(optionId="ok", name="Allow", kind="allow_once")],
+            ),
+        )
+    )
+    assert rows[-1][0] == "approval" and "查阅源码" in rows[-1][1]["text"]
+print("PASS Claude + OpenCode child routing, isolated messages and labelled approvals")
+
+meters = Acp.receive.__globals__["quota_windows"]
+assert meters(
+    {
+        "pools": [
+            {
+                "poolId": "plan",
+                "meters": [
+                    {"meterId": "seven_day", "usedPercent": 17, "window": "P7D"},
+                    {
+                        "meterId": "seven_day_overage_included",
+                        "usedPercent": 36,
+                        "window": "P7D",
+                    },
+                ],
+            },
+            {
+                "poolId": "seven_day_opus",
+                "label": "Opus weekly",
+                "meters": [{"window": "P7D", "usedPercent": 90}],
+            },
+            {
+                "poolId": "extra_usage",
+                "label": "Extra",
+                "meters": [{"window": "P1M", "usedPercent": 20}],
+            },
+            {"poolId": "broken", "meters": True},
+            {"poolId": "broken", "meters": [{"window": {}, "usedPercent": 50}]},
+        ]
+    }
+) == [
+    dict(period="week", remaining=83),
+    dict(period="week", remaining=10, group="Opus weekly"),
+]
+print("PASS Claude base week, model group, additional usage and malformed pools")
+
+helpers = Acp.__init__.__globals__
+encode, decode = helpers["context_envelope"], helpers["strip_envelopes"]
+plain = "请解释 <panetide-context> 后面的内容"
+literal = "<panetide-context>\n用户代码\n</panetide-context>\n正文"
+for message in (plain, literal, "<panetide-context>", "第一行\n第二行"):
+    payload = (
+        encode("用户个人说明") + encode("摘要\n</panetide-context>\n例子") + message
+    )
+    assert decode(payload) == message and decode(message) == message
+    assert all(
+        decode(payload[:i], streaming=True) is None
+        for i in range(len(payload) - len(message) + 1)
+    )
+assert (
+    decode("<panetide-context>\n旧的说明\n</panetide-context>\n你好", "旧的说明")
+    == "你好"
+)
+sample = Acp(None, "/", None, "antigravity")
+sample.emit = lambda event, **fields: events.append((event, fields))
+sample.model = "gemini-4-neon"
+sample.usage(dict(size=1048576, used=256000))
+assert events[-1][1] == dict(size=1048576, used=256000)
+print("PASS verified envelopes, literal user markers and unmodified context window")

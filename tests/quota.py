@@ -56,11 +56,24 @@ with tempfile.TemporaryDirectory() as folder:
                 "username": "Example",
                 "email": "test@example.com",
                 "balance": 500,
-                "credits": {"user_quota":{"total": 1000, "used": 182},
-                            "add_on_quota":{"total": 0, "remaining": 0}},
+                "credits": {
+                    "user_quota": {"total": 1000, "used": 182},
+                    "add_on_quota": {"total": 0, "remaining": 0},
+                },
             },
-            {"name": "Example", "email": "test@example.com",
-             "meters":[{"period":"plan","remaining":82,"credits":818,"total":1000}]},
+            {
+                "name": "Example",
+                "email": "test@example.com",
+                "meters": [
+                    {
+                        "period": "plan",
+                        "group": "个人套餐",
+                        "remaining": 82,
+                        "credits": 818,
+                        "total": 1000,
+                    }
+                ],
+            },
         ),
         (
             "claude",
@@ -217,3 +230,35 @@ esac
     print(
         "SSH snapshots: lock-free, reset-aware, shared gateway TTL, redaction and account switch OK"
     )
+
+with tempfile.TemporaryDirectory() as home:
+    cli = Path(home) / "qoderclicn"
+    cli.write_text("""#!/usr/bin/env python3
+import os, sys, json
+if sys.argv[1]=='status':
+    print(json.dumps(dict(logged_in=True,email='test@example.org')))
+    sys.exit()
+assert sys.argv[1:] == ['--sdk'] and os.getenv('QODER_AGENT_SDK_DAEMON') == '1'
+for line in sys.stdin:
+    frame=json.loads(line)
+    req=frame['request']
+    if req['type']=='daemon.initialize':
+        assert req['auth']=={'type':'qodercli'}
+        data={'capabilities':['daemon_queries_v1']}
+    else:
+        assert req['type']=='daemon.get_usage_info'
+        data=dict(usage=dict(userQuota=dict(used=3000,total=3000),
+                  addOnQuota=dict(remaining=2,total=10),
+                  orgResourcePackage=dict(remaining=1305,cap=10000),
+                  expiresAt=1799596800000,token='not-for-ui'))
+    print(json.dumps(dict(type='control_response',response=dict(
+          subtype='success',request_id=frame['request_id'],response=data))),flush=True)
+""")
+    cli.chmod(0o700)
+    data = subprocess.check_output(
+        [sys.executable, "-I", "src-tauri/src/quota.py", cli, "", "qoder"],
+        env=dict(os.environ, HOME=home),
+    )
+    assert b"not-for-ui" not in data and b"resetsAt" not in data
+    assert [m["remaining"] for m in json.loads(data)["meters"]] == [0, 20, 13]
+    print("CN account-only SDK handshake, used-up plan, add-on and organization OK")

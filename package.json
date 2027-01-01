@@ -1,7 +1,7 @@
 {
   "name": "panetide",
   "private": true,
-  "version": "0.39.2",
+  "version": "0.41.1",
   "type": "module",
   "scripts": {
     "release": "python3 scripts/release.py",
@@ -30,6 +30,7 @@
     "remark-math": "6.0.0"
   },
   "devDependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.120.1",
     "@playwright/test": "^1.57.0",
     "@tauri-apps/cli": "^2.9.4",
     "@types/node": "^24.10.0",

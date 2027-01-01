@@ -21,20 +21,20 @@
   },
   "qoder": {
     "capabilities": ["account", "quota"],
-    "name": "Qoder",
+    "name": "Qoder CN",
     "status": ["status", "--output", "json"],
     "protocol": "acp",
-    "official": "https://www.npmjs.com/package/@qoder-ai/qodercli",
+    "official": "https://www.npmjs.com/package/@qodercn-ai/qoderclicn",
     "args": ["--acp"],
     "runtime": "node",
-    "aliases": ["qodercli", "qodercn", "qodercli-cn"]
+    "aliases": ["qoderclicn", "qodercn"]
   },
   "dsh": {
     "name": "DeepSeek Harness",
     "protocol": "acp",
     "official": "https://www.npmjs.com/package/@deepseek-ai/dsh",
     "args": ["acp"],
-    "sessionEnv":"DSH_SESSION_ID",
+    "sessionEnv": "DSH_SESSION_ID",
     "runtime": "node",
     "keyEnv": "DEEPSEEK_API_KEY"
   },
@@ -47,11 +47,12 @@
     "args": ["acp"]
   },
   "claude": {
-    "capabilities": ["account"],
+    "capabilities": ["account", "quota"],
     "name": "Claude Code",
     "status": ["auth", "status"],
     "logout": ["auth", "logout"],
-    "protocol": "terminal",
+    "protocol": "acp",
+    "args": ["claude-agent-acp"],
     "official": "https://code.claude.com/docs/en/setup"
   }
 }

@@ -459,3 +459,30 @@
   font-size: 12px;
   font-style: normal;
 }
+
+.folder-entry .ref-toggle {
+  margin-left: auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.folder-entry .ref-toggle:has(svg) {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: transparent;
+}
+.folder-entry .ref-toggle svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+.folder-entry .ref-toggle + svg:last-child {
+  margin-left: 1px;
+}
+.folder-entry .ref-toggle:last-child {
+  margin-right: 26px;
+}

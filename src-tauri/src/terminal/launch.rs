@@ -47,7 +47,7 @@ fn serialize(
         return Err("聊天接入类型不匹配，请使用创建时的入口".into());
     }
     let mut data = json!({
-        "structured":structured,"restoreOnly":restore_only,"owner": owner, "id": chat.id, "takeover": takeover, "stop": stop,
+        "structured":structured,"canClaim":structured && !stop,"restoreOnly":restore_only,"owner": owner, "id": chat.id, "takeover": takeover, "stop": stop,
     });
     if let Some(req) = request.filter(|_| !structured) {
         data["channel"] = json!(req.channel_id);
@@ -65,6 +65,13 @@ fn serialize(
         data["agent"] = json!(c.agent);
         data["fresh"] = fresh.into();
         if structured && !stop {
+            if c.agent == Agent::Claude {
+                data["adapter"] = crate::claude::adapter(Some(&c.target), None, published)?;
+            }
+            if let Some(b) = &chat.branch {
+                b.validate()?;
+                data["branch"] = json!(b);
+            }
             data["published"] = json!(published);
             data["remoteWorkspace"] = json!(bound || isolated);
             if published {

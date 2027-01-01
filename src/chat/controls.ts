@@ -2,7 +2,10 @@ import type { Speed } from '../nativeComposer'
 
 export type ContextRef =
   | { kind: 'skill'; name: string; label: string; pluginId?: string }
-  | { kind: 'folder'; name: string; label: string; workspace?: boolean }
+  | { kind: 'folder' | 'file'; name: string; label: string; workspace?: boolean; target?: RefTarget }
+  | { kind: 'device'; name: string; label: string; target: RefTarget; token: string }
+  | { kind: 'chat'; name: string; label: string; token: string }
+export type RefTarget = { type: 'server' | 'device'; id: string; label: string; identity?: string }
 export type Skill = {
   pluginId?: string
   pluginDescription?: string
@@ -81,7 +84,11 @@ export function localizedField(f: AgentField): AgentField {
       const key = c.value.toLowerCase().replace(/[-_ ]/g, '')
       const entry = policyNames[key]
       if (!Array.isArray(entry)) return c
-      return { ...c, label: entry[0], description: entry[1] }
+      return {
+        ...c,
+        label: c.label && c.label.toLowerCase().replace(/[-_ ]/g, '') !== key ? c.label : entry[0],
+        description: c.description?.trim() || entry[1],
+      }
     }),
   }
 }

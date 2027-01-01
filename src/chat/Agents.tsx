@@ -1,5 +1,14 @@
 import { createContext, useContext } from 'react'
-export type AgentRow = { id: string; name: string; preview?: string; busy?: boolean; updatedAt?: number }
+export type AgentRow = {
+  model?: string
+  effort?: string
+  parent?: string
+  id: string
+  name: string
+  preview?: string
+  busy?: boolean
+  updatedAt?: number
+}
 export const AgentDirectory = createContext<ReadonlyMap<string, AgentRow>>(new Map())
 export function Mark({ id, size = 16 }: { id: string; size?: number }) {
   let hash = 0
@@ -39,7 +48,8 @@ const verbs: Record<string, string> = {
   closeAgent: '已停止',
   interrupted: '已中断',
   interruptAgent: '已中断',
-  interacted: '已更新',
+  interacted: '已交互',
+  errored: '执行失败',
 }
 export function AgentEvent({
   ids,
@@ -47,6 +57,7 @@ export function AgentEvent({
   inspect,
   failed,
   running,
+  interrupted,
   detail,
 }: {
   ids: string[]
@@ -54,6 +65,7 @@ export function AgentEvent({
   inspect: (id: string) => void
   failed: boolean
   running: boolean
+  interrupted?: boolean
   detail?: string
 }) {
   const rows = useContext(AgentDirectory)
@@ -62,15 +74,17 @@ export function AgentEvent({
     <div className="pt-agent-event">
       {ids.map((id) => {
         const name = rows.get(id)?.name || '智能体'
-        const prefix = message
-          ? failed
-            ? '未能向 '
-            : running
-              ? '正在向 '
-              : '已向 '
-          : action === 'wait'
-            ? '等待 '
-            : ''
+        const prefix = interrupted
+          ? ''
+          : message
+            ? failed
+              ? '未能向 '
+              : running
+                ? '正在向 '
+                : '已向 '
+            : action === 'wait'
+              ? '等待 '
+              : ''
         return (
           <button key={id} title={detail || '打开子智能体 ' + name} onClick={() => inspect(id)}>
             {prefix}
@@ -78,7 +92,15 @@ export function AgentEvent({
               <Mark id={id} />
               {name}
             </span>
-            {message ? ' 发送消息' : failed ? ' 未成功' : verbs[action] ? ' ' + verbs[action] : ''}
+            {interrupted
+              ? ' 已中断'
+              : message
+                ? ' 发送消息'
+                : failed
+                  ? ' 未成功'
+                  : verbs[action]
+                    ? ' ' + verbs[action]
+                    : ''}
           </button>
         )
       })}
@@ -117,7 +139,10 @@ export function AgentList({ agents, inspect }: { agents: AgentRow[]; inspect: (i
                   <Mark id={r.id} size={21} />
                   <span>{r.name}</span>
                   <time>{age(r.updatedAt)}</time>
-                  <small>{r.preview || (active ? '处理中' : '已结束')}</small>
+                  <small>
+                    {[r.model, r.effort, r.preview].filter(Boolean).join(' · ') ||
+                      (active ? '处理中' : '已结束')}
+                  </small>
                 </button>
               ))}
             </section>

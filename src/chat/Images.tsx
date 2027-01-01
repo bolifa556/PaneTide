@@ -46,6 +46,7 @@ function watchNode(el: Element, callback: Watch) {
 type Source = ReturnType<typeof imageStream>
 type Selection = { pictures: Picture[]; index: number }
 const ImageSource = createContext<{
+  chat?: string
   evict: Source['evict']
   watch: Source['watch']
   promote: Source['promote']
@@ -68,6 +69,7 @@ export function ConversationImages({ source, children }: { source: Source; child
   }, [source])
   const context = useMemo(
     () => ({
+      chat: source.chat,
       read: source.read,
       thumbnail: source.thumbnail,
       evict: source.evict,
@@ -263,6 +265,9 @@ function Thumbnail({ pic, open }: { pic: Picture; open: () => void }) {
   )
 }
 
+export function useImageChat() {
+  return useContext(ImageSource)?.chat
+}
 export function Gallery({ pictures }: { pictures: Picture[] }) {
   const source = useContext(ImageSource)
   if (!source || !pictures.length) return null

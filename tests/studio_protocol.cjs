@@ -8,8 +8,27 @@ async function exercise() {
     stdin = new EventEmitter(),
     writes = []
   let valid = true
-  const samples = []
+  const samples = [],
+    nativePredictions = [],
+    reads = []
+  let queue = [],
+    direct = false
   const rpc = async (method, params, signal) => {
+    if (method === 'thread/prediction/request') {
+      nativePredictions.push(params)
+      if (direct) return {}
+      throw Object.assign(Error('unavailable'), { code: -32601 })
+    }
+    if (method === 'thread/queue/list') return { data: queue }
+    if (method === 'thread/readState/update') {
+      reads.push(params)
+      return { readState: { revision: 'marked', firstUnread: null } }
+    }
+    if (method === 'thread/searchOccurrences') {
+      return params.cursor
+        ? { data: [{ itemId: 'second', snippet: '第二个' }] }
+        : { data: [{ itemId: 'first', snippet: '第一个' }], nextCursor: 'next' }
+    }
     if (method === 'thread/sample')
       return new Promise((resolve, reject) => samples.push({ params, signal, resolve, reject }))
     if (method === 'thread/read')
@@ -34,7 +53,8 @@ async function exercise() {
     return true
   }
   try {
-    const chat = conversation({}, rpc, stdin, 'root', {})
+    const env = {}
+    const chat = conversation({}, rpc, stdin, 'root', env)
     await chat.open()
     const event = (method, data = {}) =>
       chat.event({ method, params: { threadId: 'root', turnId: 'first', ...data } })
@@ -42,6 +62,47 @@ async function exercise() {
       stdin.emit('line', JSON.stringify(msg))
       await new Promise(setImmediate)
     }
+    event('thread/readState/changed', {
+      readState: { revision: 'read', firstUnread: { type: 'turn', turnId: 'x' } },
+    })
+    await send({ op: 'markRead', token: 'stale' })
+    assert.equal(reads.length, 0)
+    await send({ op: 'markRead', token: 'read' })
+    assert.deepEqual(reads, [
+      { expectedRevision: 'read', operation: { type: 'read' }, threadId: 'root' },
+    ])
+    assert.equal(out.at(-1).unread, false)
+    await send({ op: 'find', requestId: 'search', query: '个' })
+    assert.deepEqual(
+      out.filter((row) => row.type === 'occurrences').flatMap((row) => row.matches.map((x) => x.id)),
+      ['first', 'second'],
+    )
+    queue = [
+      { id: 'external', clientUserMessageId: 'receipt', input: [{ type: 'text', text: 'check' }] },
+    ]
+    event('thread/queue/changed')
+    await new Promise(setImmediate)
+    assert.deepEqual(out.at(-1).queue, [{ id: 'external', requestId: 'receipt', text: 'check' }])
+    event('thread/status/changed', { status: { type: 'active' } })
+    assert.equal(out.at(-1).state, 'active')
+    event('thread/name/updated', { threadName: '新标题' })
+    assert(out.at(-1).external && out.at(-1).name === '新标题')
+    event('turn/started', { turn: { id: 'net' } })
+    event('model/rerouted', { turnId: 'net', toModel: 'backup' })
+    assert.equal(out.at(-1).text, 'backup')
+    const diff = 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old\n+new\n'
+    event('turn/diff/updated', { turnId: 'net', diff: diff.replace('new', 'NEVER_LOG') })
+    event('turn/diff/updated', { turnId: 'net', diff })
+    event('turn/completed', { turn: { id: 'net', status: 'completed' } })
+    assert.deepEqual(
+      out.filter((m) => m.kind === 'turnDiff').map((m) => m.changes[0].path),
+      ['app.ts'],
+    )
+    event('turn/started', { turn: { id: 'undo' } })
+    event('turn/diff/updated', { turnId: 'undo', diff })
+    event('turn/diff/updated', { turnId: 'undo', diff: '' })
+    event('turn/completed', { turn: { id: 'undo', status: 'completed' } })
+    assert.deepEqual(out.filter((m) => m.kind === 'turnDiff').at(-1).changes, [])
     event('turn/started', { turn: { id: 'first', startedAt: Math.floor(Date.now() / 1000) - 2811 } })
     assert(out.at(-1).elapsedMs >= 2811000 && out.at(-1).elapsedMs < 2813000)
     event('item/reasoning/textDelta', { itemId: 'r1', delta: 'NEVER_LOG' })
@@ -70,7 +131,21 @@ async function exercise() {
     event('item/started', {
       item: { type: 'subAgentActivity', kind: 'started', agentThreadId: 'helper', id: 'child' },
     })
-    await send({ op: 'inspect', id: 'helper' })
+    await send({ op: 'inspect', id: 'helper', requestId: 'refresh' })
+    assert.equal(out.find((m) => m.type === 'summary').requestId, 'refresh')
+    const approval = (threadId) =>
+      chat.event({
+        id: 71,
+        method: 'item/commandExecution/requestApproval',
+        params: { threadId, turnId: 'act', command: 'echo ok' },
+      })
+    assert.equal(approval('outside'), false)
+    assert.equal(approval('helper'), true)
+    assert.match(out.at(-1).title, /子代理.*执行命令/)
+    event('serverRequest/resolved', { requestId: 71 })
+    assert.equal(out.at(-1).type, 'approval')
+    event('serverRequest/resolved', { threadId: 'helper', requestId: 71 })
+    assert.equal(out.at(-1).type, 'resolved')
     assert.equal(out.find((m) => m.type === 'summary').guide, 'act')
     const msg = {
       op: 'guideWorker',
@@ -148,6 +223,24 @@ async function exercise() {
     assert.equal(out.at(-1).capabilities.prediction, false)
     start('t7')
     await predict('t7')
+    assert.equal(nativePredictions.length, 1)
+    env.noSamples = env.noPredictionRequest = false
+    direct = true
+    start('native')
+    await predict('native')
+    assert.equal(nativePredictions.at(-1).sourceTurnId, 'native')
+    event('thread/prediction/updated', {
+      sourceTurnId: 'native',
+      result: { type: 'completed', text: '查看原生建议' },
+    })
+    assert.equal(out.at(-1).text, '查看原生建议')
+    start('cancel')
+    await predict('cancel')
+    await send({ op: 'cancelPrediction', turnId: 'cancel' })
+    event('thread/prediction/updated', {
+      sourceTurnId: 'cancel',
+      result: { type: 'completed', text: 'NEVER_LOG' },
+    })
     assert.equal(samples.length, 6)
     assert(!JSON.stringify(out).includes('NEVER_LOG'))
   } finally {

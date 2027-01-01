@@ -40,7 +40,7 @@ export function changesFor(items: Entry[]) {
     remove = 0,
     complete = true
   for (const entry of items) {
-    if (entry.kind !== 'fileChange' || entry.status !== 'completed') continue
+    if (!['fileChange', 'turnDiff'].includes(entry.kind) || entry.status !== 'completed') continue
     for (const change of entry.changes ?? []) {
       const { path } = change
       if (!path) continue

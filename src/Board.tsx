@@ -86,8 +86,9 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
   const reconnectChat = (id: string) => {
     if (m.liveChats.current.get(id)?.resumeTransport()) return
     m.resumeChat(id)
-    if (!m.servers.get(slotOf(id))) {
-      void m.servers.connect(slotOf(id)).catch((e) => m.setToast(String(e)))
+    const slot = slotOf(m.profile.chats.find((c) => c.id === id)?.runtimeId ?? id)
+    if (!m.servers.get(slot)) {
+      void m.servers.connect(slot).catch((e) => m.setToast(String(e)))
       return
     }
     setCycles((c) => ({ ...c, [id]: (c[id] || 0) + 1 }))
@@ -347,11 +348,21 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
             )
           }
           const chat = chats.get(id)
-          const slotId = slotOf(id),
+          const slotId = slotOf(chat?.runtimeId ?? id),
             live = m.servers.get(slotId),
             saved = m.servers.saved.find((s) => s.id === slotId)
-          if (live) {
-            const key = draftKey(live.c, id)
+          // The execution device may change, but the draft and journal
+          // belong to the original chat. Never key them to a fallback agent.
+          const rootSlot = slotOf(id)
+          const origin = m.servers.get(rootSlot)?.c
+          const rootScope = m.servers.saved.find((s) => s.id === rootSlot)?.scope
+          const stableKey = origin
+            ? draftKey(origin, id)
+            : rootScope
+              ? m.servers.offlineKey(id, rootScope)
+              : undefined
+          if (live && stableKey) {
+            const key = stableKey
             const prior = surfaces.current.get(id)
             surfaces.current.set(id, {
               pane: m.firstPosts.current.get(id)?.pane ?? (prior?.key === key ? prior.pane : undefined),
@@ -374,7 +385,7 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
             saved?.scope &&
             !surfaces.current.has(id)
           ) {
-            const key = m.servers.offlineKey(id, saved.scope)
+            const key = stableKey
             if (key)
               surfaces.current.set(id, {
                 key,
@@ -386,7 +397,7 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
           }
           if (!surfaces.current.has(id)) {
             if (idx >= all.length) return null
-            const slot = slotOf(id),
+            const slot = slotId,
               opening = m.servers.loading.includes(slot)
             const issue = m.servers.errors[slot]?.replace(/^Error: /, '')
             const auth = issue?.includes('需要验证')
@@ -463,7 +474,7 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
           const device = source.station
           const recovering = device
             ? m.stations.list.some((d) => d.id === device && !d.online)
-            : m.servers.loading.includes(slotOf(id))
+            : m.servers.loading.includes(slotId)
           const retained = idx >= all.length
           const active = !retained && m.active === id,
             visible = !retained && (!m.zoom || m.zoom === id)
@@ -528,13 +539,23 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
                   <Suspense fallback={null}>
                     <Conversation
                       visible={visible}
-                      key={source.pane ? undefined : key}
+                      key={
+                        chat.transfer
+                          ? key +
+                            ':' +
+                            chat.runtimeId +
+                            ':' +
+                            ('revision' in chat.transfer ? chat.transfer.revision : 0)
+                          : source.pane
+                            ? undefined
+                            : key
+                      }
                       route={source.route}
                       generation={cycles[id] || 0}
                       chat={chat}
                       draft={draft}
                       model={m}
-                      connected={!!live}
+                      connected={!!live && !chat.missingRuntime}
                     />
                   </Suspense>
                 ) : (

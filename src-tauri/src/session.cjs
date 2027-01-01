@@ -85,7 +85,11 @@ async function prepare(request) {
       })
     })
   await call('initialize', {
-    clientInfo: { name: 'panetide_terminal', title: 'PaneTide', version: '0.37.0' },
+    clientInfo: {
+      name: 'panetide_terminal',
+      title: 'PaneTide',
+      version: require('../../package.json').version,
+    },
     capabilities: { experimentalApi: true },
   })
   reply(JSON.stringify({ method: 'initialized' }))
@@ -193,6 +197,7 @@ async function prepare(request) {
   // current pane still remembers that exact turn. Never take another writer.
   let readOnly = false,
     announced = false,
+    readState,
     recovering
   const announce = (thread, access) => {
     if (announced) return
@@ -200,7 +205,9 @@ async function prepare(request) {
     process.stdout.write(JSON.stringify({ type: 'ready', thread, access }) + '\n')
   }
   if (request.structured && thread) {
-    const { thread: current } = await call('thread/read', { threadId: thread, includeTurns: false })
+    const metadata = await call('thread/read', { threadId: thread, includeTurns: false })
+    const current = metadata.thread
+    readState = metadata.readState
     if (current.id !== thread) throw Error('Wrong thread')
     if (current.status?.type === 'active') {
       readOnly = true
@@ -310,7 +317,9 @@ async function prepare(request) {
           cwd,
           config: overrides.config,
           threadId: fork.threadId,
-          lastTurnId: fork.lastTurnId,
+          ...(fork.lastTurnId?.startsWith('before:')
+            ? { beforeTurnId: fork.lastTurnId.slice(7) }
+            : { lastTurnId: fork.lastTurnId }),
           excludeTurns: true,
           attachToSource: false,
         })
@@ -333,18 +342,24 @@ async function prepare(request) {
   }
   if (thread && id !== thread) throw Error('Wrong thread')
   // A new thread has no rollout until materialized. Only the brand-new, empty thread is read.
-  if (!thread && !fork) await call('thread/read', { threadId: id, includeTurns: true })
+  if (!thread && !fork)
+    readState = (await call('thread/read', { threadId: id, includeTurns: true })).readState
+  if (readState && !result.readState) result.readState = readState
   announce(id, accessLabel(result))
   if (request.structured) {
     clearTimeout(hardStop)
     ws.once('close', () => process.exit(0))
-    process.stdin.once('end', async () => {
+    let leaving = false
+    async function release() {
+      if (leaving) return
+      leaving = true
       session?.cancelPrediction()
       // Relinquish our subscriptions on clean detach. A running turn is never interrupted.
       const threads = readOnly ? [] : [id, ...companions]
       await Promise.allSettled(threads.map((threadId) => call('thread/unsubscribe', { threadId })))
       ws.close()
-    })
+    }
+    process.stdin.once('end', release)
     // Only attached companions and verified, live children may use this lease.
     const workers = new Map()
     const companions = new Set()
@@ -392,6 +407,44 @@ async function prepare(request) {
     )
     if (initialUsage) session.event(initialUsage)
     await session.open(result, !thread && !fork)
+    // Only this event loop can atomically check the native turn, its side
+    // conversations and outstanding approvals before releasing the lease.
+    if (!readOnly && request.transferPath && !leaving) {
+      const proof =
+        process.platform === 'win32' ? require('node:crypto').randomUUID().replaceAll('-', '') : ''
+      const server = require('node:net').createServer((socket) => {
+        socket.setTimeout(650, () => socket.destroy())
+        socket.on('error', () => {})
+        let packet = ''
+        socket.on('data', (data) => {
+          packet += data.toString()
+          if (packet.length <= proof.length) return
+          socket.pause()
+          if (packet.length !== proof.length + 1 || !packet.startsWith(proof)) return socket.destroy()
+          if (leaving || session.busy() || workers.size) return socket.end('b')
+          if (packet.at(-1) !== 'c') return socket.end('i')
+          input.close()
+          server.close()
+          socket.end('y')
+          process.stdout.write(JSON.stringify({ type: 'transferred' }) + '\n')
+          void release()
+        })
+      })
+      server.on('error', () => {}) // An unavailable handoff never stops a chat.
+      if (proof)
+        server.listen(0, '127.0.0.1', () => {
+          try {
+            require('node:fs').writeFileSync(
+              request.transferPath,
+              server.address().port + '\n' + proof,
+              { flag: 'wx', mode: 0o600 },
+            )
+          } catch {
+            server.close()
+          }
+        })
+      else server.listen(request.transferPath)
+    }
     return
   }
   // Keep this subscription until codex resume owns the conversation. Releasing earlier

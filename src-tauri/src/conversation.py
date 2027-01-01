@@ -37,9 +37,80 @@ def live_binding(chat):
         except BlockingIOError:
             data = json.load(source)
             if path.stat().st_ino != info.st_ino:
-                raise ValueError("会话已切换")
+                raise ValueError("会话已切换") from None
             return data
         return None
+
+
+def transfer_socket(chat, generation):
+    token = uuid.UUID(generation).hex
+    return conversation_file(chat).with_name("handoff-" + token)
+
+
+def transfer_status(chat, binding, claim=False):
+    import socket
+
+    if not binding.get("transfer"):
+        return "unsupported"
+    path = transfer_socket(chat, binding["generation"])
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(0.65)
+            client.connect(str(path))
+            client.sendall(b"c" if claim else b"s")
+            return {b"b": "busy", b"i": "idle", b"y": "released"}.get(
+                client.recv(1), "unsupported"
+            )
+    except OSError:
+        return "unsupported"
+
+
+def await_transfer(params, binding, lock, position):
+    """Wait on this read-only SSH channel. Never hold startup while waiting.
+    A claim is bound to the observed generation and checked again in the
+    writer's own event loop before it releases the original subscription.
+    """
+    import select
+    import time
+
+    def state(status):
+        print(json.dumps(dict(type="lease", state=status)), flush=True)
+
+    chat = params["id"]
+    previous = None
+    fcntl.lockf(lock, fcntl.LOCK_UN, 1, position)
+    while True:
+        if live_binding(chat) != binding:
+            state("closed")
+            sys.exit(72)
+        current = transfer_status(chat, binding)
+        if current != previous:
+            state(current)
+            previous = current
+        if not select.select([0], [], [], 3 if current == "busy" else 8)[0]:
+            continue
+        line = sys.stdin.buffer.readline(8192)
+        if not line:
+            sys.exit(0)
+        if not line.endswith(b"\n"):
+            sys.exit(72)
+        if json.loads(line).get("op") != "claim":
+            continue
+        fcntl.lockf(lock, fcntl.LOCK_EX, 1, position)
+        if live_binding(chat) != binding:
+            state("closed")
+            sys.exit(72)
+        if transfer_status(chat, binding, True) == "released":
+            deadline = time.monotonic() + 4
+            while live_binding(chat):
+                if time.monotonic() >= deadline:
+                    sys.exit(72)
+                time.sleep(0.05)
+            params["restoreOnly"] = True
+            print(json.dumps(dict(type="acquired")), flush=True)
+            return
+        fcntl.lockf(lock, fcntl.LOCK_UN, 1, position)
+        previous = None
 
 
 def serve_conversation(params, lease_path, lock, session):
@@ -49,6 +120,10 @@ def serve_conversation(params, lease_path, lock, session):
     params["generation"] = uuid.uuid4().hex
     companion_path = lease_path.with_name("side-" + params["generation"])
     params["companionPath"] = str(companion_path)
+    endpoint = transfer_socket(params["id"], params["generation"])
+    allow = params.get("canClaim") and len(os.fsencode(endpoint)) < 104
+    if allow:
+        params["transferPath"] = str(endpoint)
     with tempfile.NamedTemporaryFile(
         mode="w", dir=lease_path.parent, delete=False
     ) as lease:
@@ -58,6 +133,7 @@ def serve_conversation(params, lease_path, lock, session):
                 {
                     "owner": str(uuid.UUID(params["owner"])),
                     "generation": params["generation"],
+                    "transfer": bool(allow),
                 },
                 lease,
             )
@@ -105,6 +181,8 @@ def serve_conversation(params, lease_path, lock, session):
                             sys.stdout.buffer.write(data)
                             sys.stdout.buffer.flush()
         finally:
+            if allow:
+                endpoint.unlink(missing_ok=True)
             companion_path.unlink(missing_ok=True)
             if "expire_captures" in globals():
                 expire_captures(params["id"])  # noqa: F821

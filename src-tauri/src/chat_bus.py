@@ -105,7 +105,12 @@ class Chat:
                 self.bus.loader,
                 self.bus.digest,
                 payload,
-                env=dict(os.environ, PANETIDE_ACP_GROUP=self.bus.group),
+                env=dict(
+                    os.environ,
+                    PANETIDE_ACP_GROUP=self.bus.group,
+                    PANETIDE_ACP_LIFETIME=str(self.bus.lifetime),
+                ),
+                pass_fds=(self.bus.lifetime,),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
@@ -284,6 +289,16 @@ class Bus:
             writer.close()
 
     async def serve(self, sock):
+        # A private pipe signals the end of this broker even after a crash.
+        # Only the read end is passed to adapters, never the writing end.
+        self.lifetime, hold = os.pipe()
+        try:
+            await self.run(sock)
+        finally:
+            os.close(hold)
+            os.close(self.lifetime)
+
+    async def run(self, sock):
         self.quit = asyncio.Event()
         self.timer = asyncio.get_running_loop().call_later(15, self.quit.set)
         async with await asyncio.start_unix_server(self.connect, sock=sock):

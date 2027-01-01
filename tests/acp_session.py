@@ -107,6 +107,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as f:
                 "prepare",
                 "agent_session",
                 "conversation",
+                "acp_history",
                 "acp",
                 "attach",
             ]

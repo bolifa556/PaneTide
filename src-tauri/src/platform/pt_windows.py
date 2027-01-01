@@ -9,7 +9,6 @@ from pathlib import Path
 import queue
 import subprocess
 import threading
-import time
 
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
@@ -56,15 +55,18 @@ class PipeReader:
         self.data = {}
         for stream in handles:
             fd = stream if isinstance(stream, int) else stream.fileno()
-            threading.Thread(target=self.pump, args=(fd,), daemon=True).start()
+            self.watch(fd, fd)
 
-    def pump(self, fd):
+    def watch(self, fd, key):
+        threading.Thread(target=self.pump, args=(fd, key), daemon=True).start()
+
+    def pump(self, fd, key):
         while True:
             try:
                 block = os.read(fd, 65536)
             except OSError:
                 block = b""
-            self.ready.put((fd, block))
+            self.ready.put((key, block))
             if not block:
                 break
 

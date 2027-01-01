@@ -1,3 +1,4 @@
+import { retainedRefs } from './mentions'
 import type { ContextRef } from './controls'
 import type { PendingFile } from '../drafts'
 
@@ -14,6 +15,10 @@ export type Letter = {
   quote?: string
   source?: string
   revision?: string
+  origin?: { id: string; title: string; source: string }
+}
+export function deliveredText(text: string, origin?: Letter['origin']) {
+  return origin ? '来自「' + origin.title.replace(/[\r\n]/g, ' ') + '」的消息\n\n' + text : text
 }
 export type SendContext = {
   ready: boolean
@@ -28,19 +33,21 @@ export class Delivery {
   private waitingForStart = false
   constructor(private readonly changed: () => void) {}
   restore(rows: Letter[]) {
-    this.rows = rows.map((m) => ({
-      ...m,
-      expectedTurnId: undefined,
-      ...(m.files.some((f) => f.missing) && { problem: '附件缺失，请移除或重新添加' }),
-      state:
-        m.state === 'sending'
-          ? 'uncertain'
-          : m.files.some((f) => f.missing)
-            ? 'failed'
-            : m.state === 'queued'
-              ? 'paused'
-              : m.state,
-    }))
+    this.rows = rows
+      .filter((m) => !m.origin)
+      .map((m) => ({
+        ...m,
+        expectedTurnId: undefined,
+        ...(m.files.some((f) => f.missing) && { problem: '附件缺失，请移除或重新添加' }),
+        state:
+          m.state === 'sending'
+            ? 'uncertain'
+            : m.files.some((f) => f.missing)
+              ? 'failed'
+              : m.state === 'queued'
+                ? 'paused'
+                : m.state,
+      }))
   }
   add(
     text: string,
@@ -49,10 +56,12 @@ export class Delivery {
     quote?: string,
     source?: string,
     refs?: ContextRef[],
+    origin?: Letter['origin'],
   ) {
     if (!text.trim() && !files.length && !refs?.length) return
     const row: Letter = {
-      id: crypto.randomUUID(),
+      id: origin?.id ?? crypto.randomUUID(),
+      origin,
       text,
       files,
       refs,
@@ -70,9 +79,13 @@ export class Delivery {
   }
   // Record an explicit edit before the native rollback. On disconnect
   // restore only a paused copy. Never replay a destructive edit automatically.
-  beginRevision(text: string, files: PendingFile[]) {
+  beginRevision(
+    text: string,
+    files: PendingFile[],
+    context?: Pick<Letter, 'refs' | 'quote' | 'source'>,
+  ) {
     if (this.rows.length || this.pending || this.waitingForStart) return
-    const m: Letter = { id: crypto.randomUUID(), text, files, state: 'sending' }
+    const m: Letter = { id: crypto.randomUUID(), text, files, ...context, state: 'sending' }
     this.pending = m
     this.rows.push(m)
     this.changed()
@@ -82,19 +95,25 @@ export class Delivery {
   // queue or switching a tab must never send the text under revision.
   edit(id: string, value?: string) {
     const row = this.rows.find((m) => m.id === id)
-    if (!row || row.state === 'sending') return
+    if (!row || row.origin || row.state === 'sending') return
     row.revision = value
     this.changed()
   }
   update(id: string, text: string) {
     const row = this.rows.find((m) => m.id === id)
-    if (!row || row.state === 'sending' || (!row.files.length && !row.refs?.length && !text.trim()))
+    if (
+      !row ||
+      row.origin ||
+      row.state === 'sending' ||
+      (!row.files.length && !row.refs?.length && !text.trim())
+    )
       return
     if (row.state === 'uncertain' && row.text !== text) {
       row.state = 'paused'
       row.id = crypto.randomUUID()
       row.problem = '内容已修改，原消息发送结果待确认'
     }
+    row.refs = row.refs && retainedRefs(row.refs, text)
     row.text = text
     row.revision = undefined
     this.changed()
@@ -127,6 +146,7 @@ export class Delivery {
     const row = this.rows.find((m) => m.id === id)
     if (
       !turn ||
+      row?.origin ||
       this.pending ||
       !row ||
       row.state !== 'queued' ||
@@ -144,6 +164,7 @@ export class Delivery {
     const row = this.rows.find((m) => m.id === id)
     if (
       !row ||
+      row.origin ||
       row.state === 'sending' ||
       row.revision !== undefined ||
       row.files.some((f) => f.missing) ||
@@ -179,10 +200,15 @@ export class Delivery {
       }
     if (any) this.changed()
   }
+  // A steering-capable ACP acknowledges prompts only at completion. Release
+  // the writer but keep the input in the existing draft journal until then.
+  submitted(id: string) {
+    if (this.pending?.id === id) this.pending = undefined
+  }
   detach() {
     this.started()
-    if (this.pending) this.fail(this.pending.id, '请先核对对话记录', true)
-    else this.pause()
+    for (const m of this.rows) if (m.state === 'sending') this.fail(m.id, '请先核对对话记录', true)
+    this.pause()
   }
   // A replayed native item can confirm a previous attempt even if its RPC
   // response was lost. Never consume a revision or release the next letter.
@@ -198,12 +224,12 @@ export class Delivery {
     this.changed()
   }
   accepted(id: string | undefined, awaitStart = false) {
-    const m = this.pending
-    if (!m || id !== m.id) {
+    const m = this.rows.find((row) => row.id === id && row.state === 'sending')
+    if (!m) {
       this.reconcile(id)
       return false
     }
-    this.pending = undefined
+    if (m === this.pending) this.pending = undefined
     this.waitingForStart = awaitStart && !m.expectedTurnId
     this.rows = this.rows.filter((row) => row !== m)
     this.changed()
@@ -224,16 +250,16 @@ export class Delivery {
     return row
   }
   fail(id: string | undefined, problem: string, unknown = false) {
-    const m = this.pending
-    if (!m || id !== m.id) return
+    const m = this.rows.find((row) => row.id === id && row.state === 'sending')
+    if (!m) return
     m.state = unknown ? 'uncertain' : 'failed'
     m.problem = problem
-    this.pending = undefined
+    if (m === this.pending) this.pending = undefined
     this.pause()
     this.changed()
   }
   take(ctx: SendContext) {
-    const m = this.rows[0]
+    const m = ctx.busy && ctx.steer ? this.rows.find((row) => row.state !== 'sending') : this.rows[0]
     if (
       !m ||
       m.revision !== undefined ||

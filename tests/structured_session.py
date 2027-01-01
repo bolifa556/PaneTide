@@ -21,6 +21,7 @@ def make_runtime(root, temp):
         "agent_session",
         "conversation",
         "acp_workspace",
+        "acp_history",
         "acp",
         "cleanup",
         "attach",

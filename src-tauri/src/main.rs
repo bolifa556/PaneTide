@@ -3,7 +3,11 @@
 // runtime hash, so targets never need a registry file on their PATH.
 macro_rules! agent_script {
     ($($source:literal),+)=> {
-        concat!("PT_AGENTS = ", include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/src/agent-registry.json")),"\n",$(include_str!($source),"\n",)+)
+        concat!(
+            "PT_APP_VERSION = '", env!("CARGO_PKG_VERSION"), "'\nPT_AGENTS = ",
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent-registry.json")),
+            "\n", $(include_str!($source), "\n",)+
+        )
     };
 }
 mod accounts;
@@ -11,12 +15,14 @@ mod agent_setup;
 mod background;
 mod bridge;
 mod choices;
+mod claude;
 mod desktop_store;
 mod direct;
 mod endpoint;
 mod environment;
 mod folder_reader;
 mod ipc;
+mod library;
 mod local_tools;
 #[cfg(unix)]
 mod multiplex;
@@ -67,6 +73,7 @@ static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 #[derive(Clone, Default)]
 struct Desktop {
     store: desktop_store::Store,
+    library: library::Library,
     servers: servers::Slots,
     network: network::Registry,
     station: Option<station::Binding>,
@@ -662,6 +669,9 @@ fn main() {
                 quota::server_quota,
                 quota::device_quota,
                 storage::usage_local,
+                library::library_query,
+                library::replica::sync_history,
+                library::library_file,
                 storage::usage_remote,
                 storage::check_local_cleanup,
                 storage::uninstall_desktop,

@@ -136,7 +136,7 @@ function ChatLine({
         >
           {chat.pinned && <Pin className="tiny" />}
           <span>{chat.name}</span>
-          {m.servers.get(slotOf(chat.id)) && (
+          {m.servers.get(slotOf(chat.runtimeId ?? chat.id)) && (
             <ChatStatus phase={m.activity.values[chat.id]} unread={m.unread.includes(chat.id)} />
           )}
           {shortcut && (

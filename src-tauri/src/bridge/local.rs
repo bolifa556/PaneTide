@@ -77,6 +77,13 @@ impl Session {
         }
         let node = self.node()?;
         let app = node.application().ok();
+        if crate::library::is_chat_tool(&call.tool) {
+            if let Some(src) = &self.source {
+                return node.request(self.owner, src, call);
+            }
+            let app = app.as_ref().ok_or("设备未就绪")?;
+            return crate::library::read_reference(app, &call, "").map(Output::from);
+        }
         if call.tool == "device_directory" {
             let caps = app
                 .as_ref()
@@ -95,7 +102,7 @@ impl Session {
             let n = call.args["name"].as_str().ok_or("目标无效")?;
             if let Some(src) = &self.source {
                 let d = node.lookup(src).ok_or("发起设备不可用")?;
-                if n != src && n != d.name {
+                if n.strip_prefix("device:").unwrap_or(n) != src && n != d.name {
                     return Err("共享 Agent 只能回连发起设备".into());
                 }
                 return Ok(json!({"kind":"device","id":src}).to_string().into());

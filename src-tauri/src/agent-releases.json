@@ -141,10 +141,10 @@
   "qoder": {
     "targets": {
       "any": [
-        "https://registry.npmjs.org/@qoder-ai/qodercli/-/qodercli-1.2.6.tgz",
-        "3c064949c9c70455abfacb0cdc6809a2cf7a405ef8983ab85b2a3cd5f8cd563f4e2d888d56329d28f892b4c80f37d120867d958abfcaba5535d55893c73bc9ec"
+        "https://registry.npmjs.org/@qodercn-ai/qoderclicn/-/qoderclicn-1.2.9.tgz",
+        "98e11171f82d13a9fcee36cb8b4e0b33cbc7a90a7ae20a0e50078bd80da6475e51e32f19b5a5918d8aadd51ce89a7eecb02d955d5cda792730ba63d5311adc6d"
       ]
     },
-    "version": "1.2.6"
+    "version": "1.2.9"
   }
 }

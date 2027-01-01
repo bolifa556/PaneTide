@@ -121,3 +121,30 @@ test('send now targets only the selected queue row and the same active turn', ()
   expect(d.take({ ...working, turn: 'B' })).toBeUndefined()
   expect(d.rows[0].state).toBe('paused')
 })
+
+test('a steering ACP keeps all unconfirmed letters through disconnect without resubmission', () => {
+  const d = queue()
+  const first = d.add('original', [])!
+  d.take(ready)
+  d.submitted(first.id)
+  const extra = d.add('second', [], 'A')!
+  expect(d.take(working)).toBe(extra)
+  d.submitted(extra.id)
+  const last = d.add('third', [], 'A')!
+  expect(d.take(working)).toBe(last)
+  d.accepted(extra.id)
+  expect(d.pending).toBe(last)
+  d.detach()
+  expect(d.rows.map((row) => row.state)).toEqual(['uncertain', 'uncertain'])
+  expect(d.take(ready)).toBeUndefined()
+})
+test('renaming an inline reference or removing its shorter twin revokes the old binding', () => {
+  const d = queue()
+  const refs = [
+    { kind: 'chat' as const, name: 'one', token: '@项目', label: '项目' },
+    { kind: 'chat' as const, name: 'two', token: '@项目（2）', label: '项目' },
+  ]
+  const row = d.add('@项目 @项目（2）', [], undefined, undefined, undefined, refs)!
+  d.update(row.id, '@项目集 @项目（2）')
+  expect(row.refs).toEqual([refs[1]])
+})

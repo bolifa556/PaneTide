@@ -121,7 +121,7 @@ pub(super) fn help(caps: &Capabilities, call: &Call) -> Result<String, String> {
             return Err("目标设备未提供此插件".into());
         }
         if p == Plugin::Terminal {
-            return Ok("pt list [--json]\npt [@NAME] [COMMAND]\npt cp [-r] [@NAME:]SOURCE [@NAME:]DEST\n@workspace: selects the project's directory. Existing files are never overwritten.".into());
+            return Ok("pt list [--json]\npt chat ID [KEYWORD] [--tools] [--last N] [--before N | --turn N | --cursor CURSOR]\npt chat ID --meta\npt chat ID --send MESSAGE [--request UUID]\npt chat ID --wait [--request UUID [--after CURSOR]] [--also ID] [--timeout 0..120]\npt [@NAME] [COMMAND]\npt cp [-r] [@NAME:]SOURCE [@NAME:]DEST\n@workspace: selects the project's directory. Existing files are never overwritten.".into());
         }
         return Ok(p.manifest().trim().to_owned());
     }
@@ -136,7 +136,7 @@ pub(super) fn help(caps: &Capabilities, call: &Call) -> Result<String, String> {
         .collect::<Vec<_>>()
         .join(", ");
     Ok(format!(
-        "pt list [--json] | pt cp [-r] [@NAME:]SOURCE [@NAME:]DEST | pt {shell}pt [@NAME] <plugin> help. Available: {}.",
+        "pt list [--json] | pt chat ID [KEYWORD] [--tools] | pt chat ID --meta | pt chat ID --send MESSAGE | pt chat ID --wait [--timeout 0..120] | pt cp [-r] [@NAME:]SOURCE [@NAME:]DEST | pt {shell}pt [@NAME] <plugin> help. Available: {}.",
         if names.is_empty() { "none" } else { &names }
     ))
 }

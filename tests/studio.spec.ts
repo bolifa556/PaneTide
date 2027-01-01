@@ -63,7 +63,7 @@ test('native conflict replaces only composer, retry keeps history and draft', as
   await field.fill('尚未发送的草稿')
   await emit(page, ...prior, { type: 'loaded', locked: true, capabilities: { fork: true } })
   await expect(page.getByText('已在另一个应用中打开')).toBeVisible()
-  await expect(page.locator('.pt-lock button')).toHaveCount(2)
+  await expect(page.locator('.pt-lock button')).toHaveCount(1)
   await expect(field).toHaveCount(0)
   await expect(page.locator('.thread-question')).toHaveText(prior[0].text!)
   await shot(page, 'writer')
@@ -347,6 +347,17 @@ test('reference typography, DOI, on-demand remote links and no implicit image re
   expect(await page.evaluate(() => (window as any).openedWebLink)).toBe(
     'https://doi.org/10.1080/00295450.2025.2503681',
   )
+  await emit(page, {
+    type: 'item',
+    kind: 'agentMessage',
+    id: 'folder-test',
+    turnId: 'read',
+    text: '[远程文件夹](/home/dev/Documents/)',
+  })
+  await page.getByText('远程文件夹', { exact: true }).click()
+  await expect(page.locator('.folder-picker')).toBeVisible()
+  expect(await page.evaluate(() => (window as any).copied)).toBeUndefined()
+  await page.keyboard.press('Escape')
   const doc = a.getByText('查看算例设计及文献阅读工作单')
   await doc.hover()
   await expect(page.locator('.pt-file-hint')).toContainText('/home/dev/工作 单.md')
@@ -379,7 +390,7 @@ test('reference typography, DOI, on-demand remote links and no implicit image re
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.locator('.pt-path').last().click()
-  await expect(page.locator('.document-preview')).toContainText('下载到本机后查看')
+  await expect(page.locator('.document-preview')).toContainText('请下载到本机查看')
   expect(await page.evaluate(() => (window as any).documentCalls.map((x: any) => x.action))).toEqual([
     'read',
     'image',
@@ -460,6 +471,21 @@ test('worker replies require a verified target and cannot clear the parent draft
   await expect(field).toHaveValue('')
   await expect(input).toHaveValue('主聊天草稿')
   await expect(page.locator('.thread-companion .thread-question').last()).toHaveText('请检查浅色主题')
+  await emit(page, {
+    type: 'workerItem',
+    worker: { id: 'worker01', name: 'Orion', busy: true },
+    entry: {
+      type: 'item',
+      id: 'echo',
+      requestId: id,
+      turnId: 'actual',
+      kind: 'userMessage',
+      text: '请检查浅色主题',
+    },
+  })
+  await expect(
+    page.locator('.thread-companion .thread-question').filter({ hasText: '请检查浅色主题' }),
+  ).toHaveCount(1)
 })
 test('ACP progress, approval pause and automatic queue with no unsupported controls', async ({
   page,
@@ -553,8 +579,19 @@ test('five appearances, split width, reduced motion and wallpaper preserve both 
     await expect(main).toHaveValue('继续核对')
     await expect(page.locator('.thread-companion .pt-paste')).toBeVisible()
     await expect(page.locator('.pt-shine')).toHaveCount(1)
-    await expect(page.locator('.pt-shine')).toHaveCSS('animation-duration', '2s')
-    await expect(page.locator('.pt-shine')).toHaveCSS('background-image', /linear-gradient/)
+    const shimmer = page.locator('.pt-shine')
+    await expect
+      .poll(() =>
+        shimmer.evaluate((el) => {
+          const css = getComputedStyle(el, el.classList.contains('pt-cadence') ? '::after' : null)
+          return [
+            css.animationDuration,
+            css.animationName,
+            (css.maskImage + ' ' + css.backgroundImage).includes('linear-gradient'),
+          ]
+        }),
+      )
+      .toEqual(['3s', 'pt-shimmer', true])
     await page.mouse.move(5, 5)
     if (value === '浅色' || value === '深色') {
       const light = value === '浅色'
@@ -591,6 +628,11 @@ test('five appearances, split width, reduced motion and wallpaper preserve both 
   await expect(page.locator('.thread-question').first()).toHaveCSS('color', 'rgb(242, 243, 249)')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(page.locator('.pt-shine')).toHaveCSS('animation-name', 'none')
+  await expect
+    .poll(() =>
+      page.locator('.pt-shine').evaluate((el) => getComputedStyle(el, '::after').animationName),
+    )
+    .toBe('none')
 })
 
 test('GPT colors apply to folded text, regular messages and code in the same turn', async ({ page }) => {
@@ -624,7 +666,7 @@ test('GPT colors apply to folded text, regular messages and code in the same tur
   for (const dark of [false, true]) {
     await theme(page, dark ? '深色' : '浅色')
     await page.mouse.move(5, 5)
-    await expect(code).toHaveCSS('background-color', dark ? 'rgb(36, 36, 36)' : 'rgb(244, 244, 245)')
+    await expect(code).toHaveCSS('background-color', dark ? 'rgb(36, 36, 36)' : 'rgb(247, 247, 247)')
     for (const prop of ['background-color', 'color']) {
       await expect(card).toHaveCSS(
         prop,
@@ -717,7 +759,7 @@ test('foreground suggestions are optional, once per turn, dismissible and isolat
   await emit(page, { type: 'prediction', turnId: 'fourth', side: true, target: 's1', text: '继续侧聊' })
   await expect(side).toHaveAttribute('placeholder', '继续侧聊')
   await expect(field).toHaveValue('继续核对')
-  await side.press('Tab')
+  await side.press('Space')
   await expect(side).toHaveValue('继续侧聊')
 })
 
@@ -1156,10 +1198,8 @@ test('global operations switch focus, locate a hidden approval, mark unread and 
     await item.click({ button: 'right' })
     await page.getByRole('menuitem', { name: label }).click()
   }
-  await copy('复制最后一个代码块')
   const copied = () => page.evaluate(() => (window as any).copied)
-  await expect.poll(copied).toBe('const ok = 1')
-  await copy('复制对话为 Markdown')
+  await copy('复制对话')
   await expect.poll(copied).toContain('## Codex')
   expect(await copied()).not.toContain('private')
   await item.click({ button: 'right' })
@@ -1179,7 +1219,7 @@ test('global operations switch focus, locate a hidden approval, mark unread and 
   await expect(main).toBeFocused()
   await main.press('Meta+Alt+2')
   await expect(side).toBeFocused()
-  await copy('复制对话为 Markdown')
+  await copy('复制对话')
   await expect.poll(copied).toContain('## Codex')
   expect(await copied()).not.toContain('只出现在当前侧聊')
   const mark = { side: true, target: 's1', turnId: 's1turn' }
@@ -1276,6 +1316,23 @@ test('app cards route by session, preserve a decoded frame, stop at handoff and 
   expect(await frame.getAttribute('src')).toBe(src)
   await page.evaluate(() => (window as any).nextFrame())
   await expect(frame).not.toHaveAttribute('src', src!)
+  const title = card.locator('.pt-card-title strong')
+  await expect(title).toHaveText('查看版本详情')
+  // A sweep past the left edge must not erase the first half of the text.
+  const covered = await title.evaluate((el) => {
+    const a = el.getAnimations().find((v) => (v as CSSAnimation).animationName === 'pt-shimmer')
+    if (!a) return getComputedStyle(el).color !== 'rgba(0, 0, 0, 0)'
+    const time = a.currentTime
+    a.pause()
+    a.currentTime = 1700
+    const style = getComputedStyle(el)
+    const visible =
+      parseFloat(style.backgroundPositionX) >= 0 || style.backgroundRepeat.startsWith('repeat')
+    a.currentTime = time
+    a.play()
+    return visible
+  })
+  expect(covered).toBeTruthy()
   await shot(page, 'browser-card')
   await frame.click()
   await expect(page.locator('.image-viewer')).toBeVisible()
@@ -1353,7 +1410,7 @@ test('parallel commands hide idle thinking until fresh reasoning arrives', async
     kind: 'commandExecution',
     turnId,
     id,
-    text: 'pt ' + id,
+    text: 'npm ' + id,
     status,
   })
   const status = page.locator('.thread-main .pt-work')
@@ -1376,4 +1433,285 @@ test('parallel commands hide idle thinking until fresh reasoning arrives', async
   await expect(status).toHaveCount(0)
   await emit(page, { type: 'thinking', id: 'after', text: '整理结果', turnId })
   await expect(status).toHaveText('整理结果')
+})
+test('transfer only when the owner is idle and leave the previous UI read-only', async ({ page }) => {
+  const field = await open(page)
+  await field.fill('再发一条')
+  await emit(page, ...prior, { type: 'lease', state: 'busy' })
+  const panel = page.locator('.pt-lock')
+  const claim = panel.getByText('接管', { exact: true })
+  await expect(claim).toBeDisabled()
+  await panel.locator('.pt-claim').hover()
+  await expect(page.getByRole('tooltip')).toHaveText('对话正在运行中，请结束后再接管。')
+  await shot(page, 'busy-claim')
+  await emit(page, { type: 'lease', state: 'idle' })
+  await expect(claim).toBeEnabled()
+  await claim.click()
+  await expect
+    .poll(() => page.evaluate(() => (window as any).inputs.some((m: any) => m.op === 'claim')))
+    .toBeTruthy()
+  await emit(page, { type: 'loaded', capabilities: { files: true } })
+  await expect(field).toHaveValue('再发一条')
+  await emit(page, { type: 'transferred' })
+  await expect(field).toHaveCount(0)
+  await expect(page.locator('.thread-question')).toHaveText(prior[0].text!)
+})
+
+test('chat and transfer operations use one quiet label, no duplicated shell command or spinner', async ({
+  page,
+}) => {
+  await open(page)
+  await theme(page)
+  const turnId = 'guided'
+  const command = (id: string, text: string, status = 'inProgress') => ({
+    type: 'item',
+    kind: 'commandExecution',
+    turnId,
+    id,
+    text,
+    status,
+    title: '执行 ' + text,
+    action: 'execute',
+  })
+  const first = 'pt chat 84c1d973-6349-4e5a-9495-6cfafa0a5685'
+  const next = first + ' --cursor token'
+  const cp = 'pt cp README.md @dev:README.md'
+  const timeline = page.locator('.thread-main .thread-log')
+  await emit(
+    page,
+    { type: 'working', turnId },
+    { type: 'item', id: 'msg', kind: 'userMessage', turnId, text: '参考之前的对话，把文档发到服务器。' },
+    command('1', first),
+  )
+  await expect(timeline.getByText('正在查阅对话', { exact: true })).toBeVisible()
+  await emit(page, command('1', first, 'completed'), command('2', next))
+  await expect(timeline.getByText('正在查阅对话', { exact: true })).toHaveCount(1)
+  await emit(page, command('2', next, 'completed'), command('3', cp))
+  await expect(timeline.getByText('正在传输文件', { exact: true })).toBeVisible()
+  await expect(timeline.getByText('已查阅对话', { exact: true })).toBeVisible()
+  await expect(timeline.locator('.pt-work')).toHaveCount(0)
+  await expect(timeline).not.toContainText(/pt chat|pt cp|--cursor/)
+  await shot(page, 'guided-tools')
+  await emit(
+    page,
+    command('3', cp, 'completed'),
+    { type: 'item', id: 'res', kind: 'agentMessage', text: '文档已传输。', turnId },
+    { type: 'item', kind: 'turnEnd', turnId, id: 'end', status: 'completed' },
+    { type: 'done', turnId, status: 'completed' },
+  )
+  await expect(timeline.getByText('已查阅对话，已传输文件', { exact: true })).toBeVisible()
+  await expect(timeline).not.toContainText(/pt chat|pt cp|--cursor/)
+})
+
+test('scoped conversation activity without a visible shell event', async ({ page }) => {
+  await open(page)
+  await emit(
+    page,
+    { type: 'working', turnId: 'read' },
+    { type: 'item', kind: 'userMessage', id: 'q', turnId: 'read', text: '查阅这个对话' },
+  )
+  const send = (state: string) =>
+    page.evaluate((state) => {
+      const w = window as any
+      w.emitPane('panetide-tool', { chatId: w.created.at(-1).id, tool: 'chat', id: 'one', state })
+    }, state)
+  await send('running')
+  await expect(page.getByText('正在查阅对话', { exact: true })).toBeVisible()
+  await expect(page.locator('.thread-main .pt-work')).toHaveCount(0)
+  await send('finished')
+  await expect(page.getByText('已查阅对话', { exact: true })).toBeVisible()
+  await page.evaluate(() => {
+    const w = window as any
+    for (const state of ['running', 'finished'])
+      w.emitPane('panetide-tool', {
+        chatId: w.created.at(-1).id,
+        tool: 'chat_wait',
+        id: 'wait',
+        state,
+        outcome: state === 'finished' ? 'timeout' : undefined,
+      })
+  })
+  await expect(page.getByText('暂未收到回复', { exact: true })).toBeVisible()
+  await shot(page, 'wait-timeout')
+  await expect(page.locator('.thread-main .thread-log')).not.toContainText('pt chat')
+})
+
+test('same message matches, native queue and model reroute preserve chat configuration', async ({
+  page,
+}) => {
+  const field = await open(page)
+  await emit(
+    page,
+    { type: 'loaded', capabilities: { resumeInterrupted: true } },
+    { type: 'item', kind: 'userMessage', id: 'three', turnId: 'T', text: '对照工作区与工作区配置' },
+    { type: 'item', kind: 'modelRerouted', id: 'model:T', turnId: 'T', text: '备用模型' },
+    {
+      type: 'item',
+      kind: 'turnEnd',
+      id: 'end:T',
+      turnId: 'T',
+      status: 'interrupted',
+      durationMs: 11000,
+    },
+    { type: 'nativeQueue', queue: [{ id: 'q', text: '稍后检查' }] },
+  )
+  await expect(page.getByText('本轮改用 备用模型')).toBeVisible()
+  await expect(page.locator('.pt-native-queue')).toContainText('稍后检查')
+  await field.press('Meta+f')
+  await page.getByLabel('在对话中查找').fill('工作区')
+  await expect(page.locator('.pt-find small')).toHaveText('1 / 2')
+  await page.getByLabel('下一个结果').click()
+  await expect(page.locator('.pt-find small')).toHaveText('2 / 2')
+  await page.getByLabel('关闭查找').click()
+  await emit(page, { type: 'nativeQueue', queue: [] })
+  await shot(page, 'interrupt')
+  await page.locator('.pt-continue').click()
+  await expect
+    .poll(() => page.evaluate(() => (window as any).inputs.filter((m: any) => m.op === 'continue')))
+    .toHaveLength(1)
+})
+
+test('worker updates do not mix timelines or reopen a closed panel', async ({ page }) => {
+  await open(page)
+  const worker = { id: 'helper', name: '检查配置', busy: true, model: 'Claude', effort: 'high' }
+  const entry = {
+    type: 'item',
+    kind: 'agentMessage',
+    id: 'child-text',
+    turnId: 'sub',
+    text: '正在检查配置。',
+  }
+  await emit(
+    page,
+    { type: 'summary', name: '检查配置', id: 'helper', status: 'active', entries: [] },
+    { type: 'workerItem', worker, entry },
+  )
+  await expect(page.locator('.thread-companion')).toContainText('正在检查配置。')
+  await expect(page.locator('.thread-main')).not.toContainText('正在检查配置。')
+  await expect(page.locator('.thread-companion')).toContainText('Claude · high')
+  await page.evaluate(() => {
+    ;(window as any).onInput = (m: any) => m.op === 'inspect'
+  })
+  await page.locator('.thread-companion .pt-refresh').first().click()
+  const token = await page.evaluate(
+    () => (window as any).inputs.find((m: any) => m.op === 'inspect').requestId,
+  )
+  expect(token).toBeTruthy()
+  await page.getByLabel('关闭子代理').click()
+  await emit(
+    page,
+    { type: 'workerPage', id: 'helper', requestId: token, entries: [entry] },
+    { type: 'summary', id: 'helper', requestId: token, status: 'idle', name: '过期的结果' },
+  )
+  await emit(page, {
+    type: 'workerItem',
+    worker: { ...worker, busy: false },
+    entry: { ...entry, text: '已结束。' },
+  })
+  await expect(page.locator('.thread-companion:visible')).toHaveCount(0)
+})
+
+test('only two plain Esc presses in the focused conversation interrupt its active turn', async ({
+  page,
+}) => {
+  const field = await open(page)
+  await emit(page, { type: 'working', turnId: 'esc-live' })
+  await field.focus()
+  await field.press('Escape')
+  await expect(page.getByText('再次按 Esc 停止')).toBeVisible()
+  await shot(page, 'esc-armed')
+  await field.press('Shift+Escape')
+  await field.press('Escape')
+  await field.press('a')
+  const stopped = () => page.evaluate(() => (window as any).inputs.filter((m: any) => m.op === 'stop'))
+  expect(await stopped()).toEqual([])
+  await field.press('Escape')
+  await field.press('Escape')
+  await expect.poll(stopped).toEqual([expect.objectContaining({ expectedTurnId: 'esc-live' })])
+  await expect(field).toHaveValue('a')
+})
+
+test('an edit restores quotes and mentions and blocks a missing document before rollback', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    ;(window as any).structuredHistory = 'codex'
+  })
+  await open(page)
+  await page.evaluate(() => {
+    ;(window as any).attachmentUnavailable = true
+  })
+  const entry = {
+    ...prior[0],
+    text: '> 上一段\n\n参考 @方案',
+    quote: '上一段',
+    source: 'x',
+    refs: [{ kind: 'chat', name: 'chat0', label: '方案', token: '@方案' }],
+    editable: true,
+  }
+  await emit(
+    page,
+    { type: 'loaded', capabilities: { edit: true, files: true } },
+    { ...entry, attachments: [{ key: 'upload:file', name: '清单.txt', type: 'text/plain' }] },
+    ...prior.slice(1),
+  )
+  await page.getByLabel('编辑消息').click()
+  const input = page.getByLabel('编辑已发送消息')
+  await expect(input).toHaveValue('参考 @方案')
+  await expect(page.locator('.pt-revision')).toContainText('上一段')
+  await expect(page.locator('.pt-revision')).toContainText('原附件已不可用')
+  const send = page.locator('.pt-revision').getByText('发送', { exact: true })
+  await input.fill('请看附件')
+  await expect(send).toBeDisabled()
+  await input.press('Escape')
+  await page.evaluate(() => {
+    ;(window as any).attachmentUnavailable = false
+    ;(window as any).fixtureAttachment = new Uint8Array([65]).buffer
+  })
+  await page.getByLabel('编辑消息').click()
+  await expect(send).toBeDisabled()
+  await input.fill('参考')
+  await input.fill('参考 @方案')
+  await expect(send).toBeDisabled()
+  await input.fill('再参考 @方案')
+  await expect(send).toBeEnabled()
+  await send.click()
+  await expect
+    .poll(() => page.evaluate(() => (window as any).inputs.find((m: any) => m.op === 'edit')))
+    .toMatchObject({
+      text: expect.stringContaining('> 上一段\n\n再参考 @方案\n对话 "方案" · pt chat chat0'),
+      files: [{ image: false, path: expect.stringContaining('清单.txt') }],
+    })
+})
+
+test('one net change summary replaces tool totals and disappears when the final patch is empty', async ({
+  page,
+}) => {
+  await open(page)
+  const event = (kind: string, id: string, diff: string) => ({
+    type: 'item',
+    kind,
+    id,
+    turnId: 'one',
+    status: 'completed',
+    text: 'app.ts',
+    changes: diff ? [{ path: 'app.ts', diff }] : [],
+  })
+  await emit(
+    page,
+    prior[0],
+    event('fileChange', '1', '@@ -1 +1,2 @@\n-old\n+new\n+second'),
+    event('fileChange', '2', '@@ -2 +1,0 @@\n-second'),
+    event('turnDiff', 'diff:one', '@@ -1 +1 @@\n-old\n+new'),
+    prior[1],
+    prior[2],
+  )
+  const toggle = page.getByRole('button', { name: /已修改 1 个文件/ })
+  await expect(toggle).toHaveCount(1)
+  await expect(toggle).toContainText('+1−1')
+  await toggle.click()
+  await expect(page.locator('.pt-changes pre')).toHaveCount(1)
+  await shot(page, 'net-diff')
+  await emit(page, event('turnDiff', 'diff:one', ''))
+  await expect(toggle).toHaveCount(0)
 })

@@ -12,6 +12,7 @@ pub(crate) fn db(st: &Station) -> Result<Connection, String> {
     }
     let c = Connection::open(path).map_err(|e| e.to_string())?;
     c.execute_batch("PRAGMA busy_timeout=2500; PRAGMA secure_delete=FAST;
+ CREATE TABLE IF NOT EXISTS transfers(owner TEXT,program TEXT,id TEXT,body TEXT,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS branches(owner TEXT,program TEXT,id TEXT,source TEXT,turn TEXT,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS sessions(owner TEXT,program TEXT,id TEXT,title TEXT,created INTEGER,updated INTEGER,pinned INTEGER,archived INTEGER,native TEXT UNIQUE,started INTEGER DEFAULT 0,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;").map_err(|e|e.to_string())?;
     crate::native::schema(&c).map_err(|e| e.to_string())?;
@@ -113,6 +114,7 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
             &agent.path,
             kind,
             workspace.as_ref().and_then(|p| p.to_str()),
+            false,
         );
     }
     let owner = index_owner(st, owner);
@@ -139,9 +141,9 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
         );
     }
     if op == "list" {
-        let mut query=conn.prepare("SELECT s.id,s.title,s.created,s.updated,s.pinned,s.archived,o.cwd,CASE WHEN i.program IS NOT NULL THEN coalesce(o.project,(SELECT min(project) FROM roots WHERE owner=s.owner AND path=o.cwd HAVING count(*)=1)) END,o.imported,b.source,b.turn FROM sessions s LEFT JOIN branches b ON b.owner=s.owner AND b.program=s.program AND b.id=s.id LEFT JOIN origins o ON o.owner=s.owner AND o.native=s.native LEFT JOIN imports i ON i.owner=s.owner AND i.program=s.program WHERE s.owner=? AND s.program=? AND s.id>? AND (coalesce(o.imported,0)=0 OR i.program IS NOT NULL) ORDER BY s.id LIMIT 200").map_err(|e|e.to_string())?;
+        let mut query=conn.prepare("SELECT s.id,s.title,s.created,s.updated,s.pinned,s.archived,o.cwd,CASE WHEN i.program IS NOT NULL THEN coalesce(o.project,(SELECT min(project) FROM roots WHERE owner=s.owner AND path=o.cwd HAVING count(*)=1)) END,o.imported,b.source,b.turn,x.body FROM sessions s LEFT JOIN transfers x ON x.owner=s.owner AND x.program=s.program AND x.id=s.id LEFT JOIN branches b ON b.owner=s.owner AND b.program=s.program AND b.id=s.id LEFT JOIN origins o ON o.owner=s.owner AND o.native=s.native LEFT JOIN imports i ON i.owner=s.owner AND i.program=s.program WHERE s.owner=? AND s.program=? AND s.id>? AND (coalesce(o.imported,0)=0 OR i.program IS NOT NULL) ORDER BY s.id LIMIT 200").map_err(|e|e.to_string())?;
         let rows=query.query_map(params![owner,program,input["after"].as_str().unwrap_or("")],|r|Ok(json!({
-      "id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"created":r.get::<_,u64>(2)?,"updated":r.get::<_,u64>(3)?,"pinned":r.get::<_,bool>(4)?,"archived":r.get::<_,bool>(5)?,"agent":p.kind,"direct":true,"projectId":null,"cwd":r.get::<_,Option<String>>(6)?,"sourceProject":r.get::<_,Option<String>>(7)?,"imported":r.get::<_,Option<bool>>(8)?.unwrap_or_default(),"branch":r.get::<_,Option<String>>(9)?.map(|source|json!({"source":source,"turn":r.get::<_,Option<String>>(10).unwrap_or_default()}))
+      "id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"created":r.get::<_,u64>(2)?,"updated":r.get::<_,u64>(3)?,"pinned":r.get::<_,bool>(4)?,"archived":r.get::<_,bool>(5)?,"agent":p.kind,"direct":true,"projectId":null,"cwd":r.get::<_,Option<String>>(6)?,"sourceProject":r.get::<_,Option<String>>(7)?,"imported":r.get::<_,Option<bool>>(8)?.unwrap_or_default(),"transfer":r.get::<_,Option<String>>(11)?.and_then(|v|serde_json::from_str::<Value>(&v).ok()),"branch":r.get::<_,Option<String>>(9)?.map(|source|json!({"source":source,"turn":r.get::<_,Option<String>>(10).unwrap_or_default()}))
     }))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
         return Ok(Value::Array(rows));
     }
@@ -164,6 +166,24 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
         .map_err(|_| "无效的聊天编号")?
         .to_string();
     let now = profile::now();
+    if op == "journal" || op == "lease" {
+        if owner != st.id
+            || !conn
+                .prepare("SELECT 1 FROM sessions WHERE owner=? AND program=? AND id=?")
+                .and_then(|mut q| q.exists(params![owner, program, id]))
+                .map_err(|e| e.to_string())?
+        {
+            return Err("对话不属于此账号".into());
+        }
+        if op == "lease" {
+            return handoff(
+                Uuid::parse_str(&id).unwrap(),
+                program,
+                input["generation"].as_str(),
+            );
+        }
+        return crate::library::replica::station(st, &id, &input["journal"]);
+    }
     if op == "busy" {
         if p.kind != "codex"
             || !conn
@@ -234,7 +254,10 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
                     .as_deref()
                     .ok_or("缺少原生记录，请仅从 PaneTide 移除")?;
                 let cwd = st.directory();
-                let args = json!({"agent":p.kind,"thread":thread,"id":chat,"executable":exe.path,"cwd":cwd});
+                let mut args = json!({"agent":p.kind,"thread":thread,"id":chat,"executable":exe.path,"cwd":cwd});
+                if p.kind == "claude" {
+                    args["adapter"] = crate::claude::adapter(None, Some(&st.dir), false)?;
+                }
                 let mut cmd = crate::platform::python_command();
                 crate::platform::script(&mut cmd, agent_script!("acp.py"));
                 cmd.arg("panetide-erase").env(
@@ -274,6 +297,11 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
         conn.execute("DELETE FROM hints WHERE chat=?", [&id])
             .map_err(|e| e.to_string())?;
         conn.execute(
+            "DELETE FROM transfers WHERE owner=? AND program=? AND id=?",
+            params![owner, program, id],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
             "DELETE FROM branches WHERE owner=? AND program=? AND id=?",
             params![owner, program, id],
         )
@@ -290,6 +318,33 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
             .filter(|v| !v.trim().is_empty() && v.len() <= 512 && !v.chars().any(char::is_control))
             .ok_or("标题无效")?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
+        if !input["transfer"].is_null() {
+            let data = &input["transfer"];
+            profile::validate_transfer(Uuid::parse_str(&id).unwrap(), data)?;
+            let old: Option<String> = tx
+                .query_row(
+                    "SELECT body FROM transfers WHERE owner=? AND program=? AND id=?",
+                    params![owner, program, id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(prev) = old {
+                let old: Value = serde_json::from_str(&prev).map_err(|_| "对话索引异常")?;
+                if old["root"] != data["root"]
+                    || old != *data
+                        && data["revision"].as_u64()
+                            != Some(old["revision"].as_u64().unwrap_or_default() + 1)
+                {
+                    return Err("对话已在另一台设备切换，请刷新".into());
+                }
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO transfers VALUES(?,?,?,?)",
+                params![owner, program, id, data.to_string()],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         if !input["branch"].is_null()
             && !tx
                 .prepare("SELECT 1 FROM sessions WHERE owner=? AND program=? AND id=?")
@@ -304,7 +359,18 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
                 "SELECT native FROM sessions WHERE owner=? AND program=? AND id=? AND archived=0",
                 params![owner, program, source], |r| r.get::<_,Option<String>>(0)
             ).optional().map_err(|e|e.to_string())?.flatten();
-            if p.kind != "codex" || !origin.as_deref().is_some_and(valid_title) {
+            let valid = match p.kind.as_str() {
+                "codex" => origin.as_deref().is_some_and(valid_title),
+                "claude" | "antigravity" => {
+                    origin.is_some()
+                        && branch
+                            .turn
+                            .as_deref()
+                            .is_some_and(|t| t.starts_with("acp:"))
+                }
+                _ => false,
+            };
+            if !valid {
                 return Err("来源对话不可用".into());
             }
             tx.execute(
@@ -346,11 +412,76 @@ pub async fn station_index(
 }
 // The local window and connected peers must not open two writers for the
 // same station row. The guard lives as long as the protocol output reader.
+#[derive(Clone)]
+struct Lease {
+    generation: Uuid,
+    path: PathBuf,
+    program: String,
+}
+static LEASES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<Uuid, Lease>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn handoff(id: Uuid, program: &str, expected: Option<&str>) -> Result<Value, String> {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let Some(lease) = LEASES
+        .lock()
+        .unwrap()
+        .get(&id)
+        .filter(|l| l.program == program)
+        .cloned()
+    else {
+        return Ok(json!({"state":"closed"}));
+    };
+    if expected.is_some_and(|s| s != lease.generation.to_string()) {
+        return Err("设备状态已改变，请重试".into());
+    }
+    let Ok(mut stream) = crate::ipc::connect(&lease.path) else {
+        return Ok(json!({"state":"unsupported"}));
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .write_all(if expected.is_some() { b"c" } else { b"s" })
+        .map_err(|e| e.to_string())?;
+    let mut response = [0u8];
+    stream
+        .read_exact(&mut response)
+        .map_err(|_| "未能确认接管，请重试")?;
+    let state = match response[0] {
+        b'b' => "busy",
+        b'i' => "idle",
+        b'y' if expected.is_some() => {
+            let until = std::time::Instant::now() + Duration::from_secs(4);
+            while LEASES
+                .lock()
+                .unwrap()
+                .get(&id)
+                .is_some_and(|l| l.generation == lease.generation)
+            {
+                if std::time::Instant::now() > until {
+                    return Err("设备正在释放会话，请重试".into());
+                }
+                std::thread::sleep(Duration::from_millis(40))
+            }
+            "released"
+        }
+        _ => "unsupported",
+    };
+    Ok(json!({"state":state,"generation":lease.generation}))
+}
 struct Writer(Uuid);
 static WRITERS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<Uuid>>> =
     std::sync::LazyLock::new(Default::default);
 impl Drop for Writer {
     fn drop(&mut self) {
+        if let Some(lease) = LEASES.lock().unwrap().remove(&self.0) {
+            let _ = std::fs::remove_file(&lease.path);
+            if let Some(dir) = lease.path.parent() {
+                let _ = std::fs::remove_dir(dir);
+            }
+        }
         WRITERS.lock().unwrap().remove(&self.0);
     }
 }
@@ -417,10 +548,28 @@ pub fn transport(
         .ok_or("工作目录不可用")?;
     let workspace = cmd.get_env("PANETIDE_WORKSPACE").and_then(|v| v.to_str());
     let mut options = json!({"id":chat,"chat":chat,"agent":kind,"executable":row.path,"cwd":cwd,"thread":native,"owner":owner});
-    let mut launcher = if codex {
-        if native.is_none() {
-            let fork=conn.query_row("SELECT s.native,b.turn FROM branches b LEFT JOIN sessions s ON s.owner=b.owner AND s.program=b.program AND s.id=b.source WHERE b.owner=? AND b.program=? AND b.id=? AND b.turn IS NOT NULL",params![owner,program,chat.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().map_err(|_|"无法定位原生分支来源")?;
-            if let Some((source, turn)) = fork {
+    if kind == crate::profile::Agent::Claude {
+        options["adapter"] = crate::claude::adapter(None, Some(&st.dir), false)?;
+    }
+    if let Some(folder) = cmd
+        .get_env("PANETIDE_CLI")
+        .and_then(|s| std::path::Path::new(s).parent())
+    {
+        let path = folder.join("handoff");
+        options["transferPath"] = json!(path);
+        LEASES.lock().unwrap().insert(
+            chat,
+            Lease {
+                path,
+                generation: Uuid::new_v4(),
+                program: program.into(),
+            },
+        );
+    }
+    if native.is_none() {
+        let fork=conn.query_row("SELECT s.native,b.turn FROM branches b LEFT JOIN sessions s ON s.owner=b.owner AND s.program=b.program AND s.id=b.source WHERE b.owner=? AND b.program=? AND b.id=? AND b.turn IS NOT NULL",params![owner,program,chat.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().map_err(|_|"无法定位原生分支来源")?;
+        if let Some((source, turn)) = fork {
+            if codex {
                 let source = if source.ends_with("...") {
                     resolve_title(&crate::native::home()?, &source)?
                 } else {
@@ -428,8 +577,12 @@ pub fn transport(
                     source
                 };
                 options["fork"] = json!({"threadId":source,"lastTurnId":turn});
+            } else {
+                options["branch"] = json!({"native":source,"turn":turn});
             }
         }
+    }
+    let mut launcher = if codex {
         options["context"] = json!(crate::native::context(
             st,
             &conn,
@@ -482,9 +635,14 @@ pub fn transport(
         crate::platform::session(&mut launcher);
     } else {
         #[cfg(windows)]
-        let code = agent_script!("acp_workspace.py", "acp.py");
+        let code = agent_script!("acp_workspace.py", "acp_history.py", "acp.py");
         #[cfg(unix)]
-        let code = agent_script!("acp_workspace.py", "acp_pool.py", "acp.py");
+        let code = agent_script!(
+            "acp_workspace.py",
+            "acp_pool.py",
+            "acp_history.py",
+            "acp.py"
+        );
         crate::platform::script(&mut launcher, code);
         launcher.arg("panetide-station");
     }
@@ -760,6 +918,46 @@ pub fn resume(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lease_matches_program_owner_and_current_writer() {
+        use std::io::{Read, Write};
+        let path = crate::ipc::private_dir("test-").unwrap().join("handoff");
+        let server = crate::ipc::Listener::bind(&path).unwrap();
+        let id = Uuid::new_v4();
+        let generation = Uuid::new_v4();
+        let program = "test-program";
+        assert!(WRITERS.lock().unwrap().insert(id));
+        LEASES.lock().unwrap().insert(
+            id,
+            Lease {
+                generation,
+                path: path.clone(),
+                program: program.into(),
+            },
+        );
+        let task = std::thread::spawn(move || {
+            let _writer = Writer(id);
+            for (op, out) in [(b's', b'i'), (b'c', b'b'), (b'c', b'y')] {
+                let (mut endpoint, _) = server.accept().unwrap();
+                let mut command = [0];
+                endpoint.read_exact(&mut command).unwrap();
+                assert_eq!(command, [op]);
+                endpoint.write_all(&[out]).unwrap();
+            }
+        });
+        assert_eq!(handoff(id, "wrong", None).unwrap()["state"], "closed");
+        assert!(handoff(id, program, Some("stale")).is_err());
+        let current = handoff(id, program, None).unwrap();
+        assert_eq!(current["state"], "idle");
+        assert_eq!(current["generation"], json!(generation));
+        let proof = current["generation"].as_str();
+        assert_eq!(handoff(id, program, proof).unwrap()["state"], "busy");
+        assert_eq!(handoff(id, program, proof).unwrap()["state"], "released");
+        task.join().unwrap();
+        assert_eq!(handoff(id, program, None).unwrap()["state"], "closed");
+        assert!(!path.exists());
+    }
+
     #[test]
     fn real_cli_short_title_needs_unique_match() {
         let path = std::env::temp_dir().join(Uuid::new_v4().to_string());

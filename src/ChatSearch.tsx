@@ -1,3 +1,4 @@
+import { historySearch, historyKey, countMatches, type Match } from './chat/library'
 import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import { Search, ChevronRight, X, FolderClosed } from 'lucide-react'
 import { RecentChats } from './Sidebar'
@@ -10,9 +11,28 @@ import { nativeStore, text } from './desktopStore'
 import { usePeek } from './Peek'
 import type { Model } from './useWorkspace'
 import type { Chat, Project } from './types'
+import { messageKey } from './chat/turnLog'
 import './chatSearch.css'
 
-type Hit = { id: string; user: boolean; snippet: string; before: boolean; after: boolean }
+type Hit = Match
+// Only previews without a native turn may consume a matching snippet.
+export function combine(prior: Hit[] = [], extra: Hit[]) {
+  const ids = new Set(prior.filter((h) => !h.room).map(messageKey))
+  const old = new Map<string, number>()
+  const key = (h: Hit) => JSON.stringify([h.user, h.snippet])
+  for (const h of prior)
+    if (!h.room && !h.id.startsWith('remote-preview:')) old.set(key(h), (old.get(key(h)) ?? 0) + 1)
+  return [
+    ...prior,
+    ...extra.filter((h) => {
+      const k = key(h)
+      if (h.turn && !h.id.startsWith('remote-preview:')) return !ids.has(messageKey(h))
+      const n = old.get(k) ?? 0
+      if (n) old.set(k, n - 1)
+      return !n && !ids.has(messageKey(h))
+    }),
+  ]
+}
 function Mark({ text, q }: { text: string; q: string }) {
   if (!q) return text
   const lower = text.toLowerCase(),
@@ -42,6 +62,8 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
   const [hits, update] = useState(new Map<string, Hit[]>())
   const [busy, loading] = useState(false)
   const [searched, report] = useState(false)
+  const [partial, warn] = useState(false)
+  const [nextRemote, setNextRemote] = useState<(() => void) | undefined>()
   const [expanded, toggle] = useState(state.expanded)
   const [limit, more] = useState(state.limit)
   const [depth, show] = useState<Record<string, number>>({})
@@ -78,7 +100,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
             Boolean(h.archived) === archives &&
             m.servers.visible(h.id) &&
             (!project || h.projectId === scope) &&
-            (!device || devices.slots.get(slotOf(h.id)) === device),
+            (!device || devices.slots.get(slotOf(h.runtimeId ?? h.id)) === device),
         )
         .sort((a, b) => b.updated - a.updated),
     [m.profile.chats, archives, scope, device, devices],
@@ -91,6 +113,8 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
   const current = useRef('')
   useEffect(() => {
     let cancelled = false
+    setNextRemote(undefined)
+    warn(false)
     if (!query || tab === '标题') {
       current.current = ''
       loading(false)
@@ -101,6 +125,14 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
     loading(true)
     const timer = setTimeout(async () => {
       const next = new Map<string, Hit[]>()
+      const local = await historySearch(all, query, true).catch(() => undefined)
+      if (!local && !cancelled) warn(true)
+      if (cancelled) return
+      if (local)
+        for (const h of all) {
+          const matches = local[historyKey(h.id)]
+          if (matches?.length) next.set(h.id, matches)
+        }
       const keys = nativeStore()
         ? await text('r:keys')
             .then((v) => new Set<string>(JSON.parse(v)))
@@ -110,29 +142,31 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
         await Promise.all(
           all.slice(start, start + 8).map(async (h) => {
             if (!h.structured) return
-            const log = await model.current.cachedLog(h, keys).catch(() => undefined)
+            if (local?.[historyKey(h.id)] && !model.current.liveChats.current.has(h.id)) return
+            const log = await model.current.cachedLog(h, keys).catch(() => {
+              if (!cancelled) warn(true)
+              return undefined
+            })
             if (!log || cancelled) return
             const found: Hit[] = []
             for (const e of log.values()) {
-              if (
-                !['userMessage', 'agentMessage'].includes(e.kind) ||
-                !e.text ||
-                e.text.includes('<panetide-context>')
-              )
-                continue
-              const i = e.text.toLowerCase().indexOf(query)
+              if (!['userMessage', 'agentMessage'].includes(e.kind) || !e.text) continue
+              const lower = e.text.toLowerCase()
+              const i = lower.indexOf(query)
               if (i < 0) continue
               const a = Math.max(0, i - 13),
                 b = i + query.length + 38
               found.push({
                 id: e.id,
+                turn: e.turnId,
                 user: e.kind === 'userMessage',
                 snippet: e.text.slice(a, b),
+                count: countMatches(lower, query),
                 before: a > 0,
                 after: b < e.text.length,
               })
             }
-            if (found.length) next.set(h.id, found)
+            if (found.length) next.set(h.id, combine(next.get(h.id), found))
           }),
         )
         if (start % 64 === 0 && !cancelled) {
@@ -141,6 +175,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
           await new Promise((r) => setTimeout(r, 0))
         }
       }
+      const queue: { slot: string; route: string; batch: Chat[]; offset: number }[] = []
       // Only send a query to a server the user explicitly chose.
       if (!cancelled && device.startsWith('server:') && query.length <= 128) {
         const slot = device.slice(7),
@@ -148,45 +183,75 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
         if (conn && !conn.station && !conn.direct) {
           const buckets = new Map<string, Chat[]>()
           for (const h of all)
-            if (h.structured && h.agent === 'codex' && h.thread && !next.has(h.id)) {
+            if (h.structured && h.agent === 'codex' && h.thread) {
               const group = h.instance || ''
               if (!buckets.has(group)) buckets.set(group, [])
               buckets.get(group)!.push(h)
             }
-          for (const rows of buckets.values()) {
-            if (cancelled) return
-            const batch = rows.slice(0, 80)
-            const result = await onServer(slot)<Record<string, Hit[]>>('search_dialogue', {
-              query,
-              chats: batch.map((h) => rawId(h.id)),
-              route: conn.device.route,
-            }).catch(() => null)
-            if (cancelled) return
-            if (!result) continue
-            report(true)
-            for (const h of batch) {
-              const matches = result[rawId(h.id)]
-              if (Array.isArray(matches)) {
-                const valid = matches
-                  .slice(0, 12)
-                  .filter(
-                    (v) =>
-                      typeof v?.snippet === 'string' &&
-                      v.snippet.length < 512 &&
-                      v.snippet.toLowerCase().includes(query),
-                  )
-                  .map((v, i) => ({ ...v, id: 'remote-preview:' + i }))
-                if (valid.length) next.set(h.id, valid)
-              }
+          for (const rows of buckets.values())
+            for (let i = 0; i < rows.length; i += 80) {
+              if (cancelled) return
+              const batch = rows.slice(i, i + 80)
+              queue.push({ slot, route: conn.device.route, batch, offset: 0 })
+            }
+        } else if (!conn) warn(true)
+      }
+      const readNext = async () => {
+        if (cancelled) return
+        setNextRemote(undefined)
+        let nextPage = false
+        while (queue.length && !nextPage) {
+          const task = queue.shift()!
+          const { slot, route, batch, offset } = task
+          const result = await onServer(slot)<
+            Record<string, Hit[]> & { more?: number; partial?: boolean }
+          >('search_dialogue', {
+            query,
+            chats: batch.map((h) => rawId(h.runtimeId ?? h.id)),
+            route,
+            offset,
+          }).catch(() => null)
+          if (cancelled) return
+          if (!result) {
+            warn(true)
+            continue
+          }
+          report(true)
+          if (result.partial) warn(true)
+          for (const h of batch) {
+            const matches = result[rawId(h.runtimeId ?? h.id)]
+            if (!Array.isArray(matches)) continue
+            const valid = matches
+              .filter(
+                (v) =>
+                  typeof v?.snippet === 'string' &&
+                  v.snippet.length < 512 &&
+                  v.snippet.toLowerCase().includes(query),
+              )
+              .map((v, i) => ({ ...v, id: 'remote-preview:' + offset + ':' + i }))
+            if (valid.length) {
+              const prior = next.get(h.id) ?? []
+              const localRows = prior.filter((v) => !v.id.startsWith('remote-preview:'))
+              const remote = [...valid, ...prior.filter((v) => v.id.startsWith('remote-preview:'))]
+              next.set(h.id, combine(localRows, remote))
             }
           }
+          if (typeof result.more === 'number' && result.more > offset) {
+            queue.unshift({ ...task, offset: result.more })
+            nextPage = true
+          }
         }
-      }
-      if (!cancelled) {
+        if (cancelled) return
         current.current = key
-        update(next)
+        update(new Map(next))
         loading(false)
+        if (queue.length)
+          setNextRemote(() => () => {
+            loading(true)
+            void readNext()
+          })
       }
+      if (!cancelled) await readNext()
     }, 200)
     return () => {
       cancelled = true
@@ -216,7 +281,15 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
     if (archives && !(await m.save({ type: 'chat', chat: { ...h, archived: false } }))) return
     state.offset = root.current?.scrollTop || 0
     state.target = hit
-      ? { chat: h.id, message: hit.id, query: raw.trim(), snippet: hit.snippet }
+      ? {
+          chat: h.id,
+          room: hit.room,
+          turn: hit.turn,
+          user: hit.user,
+          message: hit.id,
+          query: raw.trim(),
+          snippet: hit.snippet,
+        }
       : undefined
     peek.hide()
     m.select(h.id)
@@ -391,7 +464,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
                           <small>
                             {[
                               names.get(h.projectId ?? '') || agent,
-                              m.servers.name(slotOf(h.id)),
+                              m.servers.name(slotOf(h.runtimeId ?? h.id)),
                               new Date(h.updated * (h.updated < 1e12 ? 1000 : 1)).toLocaleDateString(
                                 'zh-CN',
                               ),
@@ -423,8 +496,12 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
                     {open && found && (
                       <div className="hit-lines">
                         {found.slice(0, n).map((v) => (
-                          <button key={v.id} onClick={() => visit(h, v)}>
-                            <small>{v.user ? '我' : agent}</small>
+                          <button key={(v.room || '') + ':' + messageKey(v)} onClick={() => visit(h, v)}>
+                            <small>
+                              {v.room ? '侧聊 · ' : ''}
+                              {v.user ? '我' : agent}
+                              {v.count && v.count > 1 ? ' · ' + v.count + ' 处' : ''}
+                            </small>
                             <span>
                               {v.before ? '…' : ''}
                               <Mark text={v.snippet} q={query} />
@@ -469,15 +546,20 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
             ))}
           </>
         )}
-        {!groups.size && !projects.length && !busy && <p className="quiet">没有匹配的对话</p>}
+        {nextRemote && !busy && <button onClick={nextRemote}>继续搜索服务器消息</button>}
+        {!partial && !nextRemote && !groups.size && !projects.length && !busy && (
+          <p className="quiet">没有匹配的对话</p>
+        )}
       </div>
       {query && tab !== '标题' && (
         <small className="search-note">
           {busy
             ? '正在查找消息…'
-            : searched
-              ? '已搜索本机记录和服务器上可读取的近期 Codex 消息'
-              : '已搜索打开的对话和本机近期记录'}
+            : partial
+              ? '部分记录暂时无法读取，已显示可用结果'
+              : searched
+                ? '已搜索本机记录和服务器上可读取的近期 Codex 消息'
+                : '已搜索本机聊天记录'}
         </small>
       )}
     </>

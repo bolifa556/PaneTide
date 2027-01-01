@@ -1,10 +1,12 @@
+import { toolKind, activityLabel } from './toolActivity'
 import { isActivity } from './controlStream'
 import { ControlCard } from './ControlCard'
 import { changesFor, lineCounts } from './changes'
 import { RenderGuard, ActivityWindow } from './RenderGuard'
 import { CopyButton } from './CopyButton'
 import { sections } from './markdown'
-import { UserMessage, ResponseMenu } from './Revision'
+import { LinkSource } from './MessageLink'
+import { UserMessage } from './Revision'
 import { runningLabel } from './WorkStatus'
 import { Arrow, Reveal } from '../Disclosure'
 import { Gallery } from './Images'
@@ -23,7 +25,19 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { Check, FileText, TerminalSquare, Bot, Search, Wrench, WrapText, X } from 'lucide-react'
+import {
+  CodeXml,
+  Check,
+  FileText,
+  GitFork,
+  Play,
+  TerminalSquare,
+  Bot,
+  Search,
+  Wrench,
+  WrapText,
+  X,
+} from 'lucide-react'
 import Markdown, { type Components } from 'react-markdown'
 import gfm from 'remark-gfm'
 import { Link } from './MessageLink'
@@ -43,6 +57,7 @@ function duration(ms: number) {
 }
 function Code({ label, children, source }: { label: string; children: ReactNode; source: string }) {
   const [wrap, set] = useState(false)
+  const plain = /^(?:纯文本|text|txt|plaintext)$/i.test(label)
   if (label.includes('math-display'))
     return (
       <Suspense fallback={children}>
@@ -52,14 +67,15 @@ function Code({ label, children, source }: { label: string; children: ReactNode;
   return (
     <div className="pt-code">
       <div>
-        <span>{label}</span>
+        <CodeXml size={16} aria-hidden="true" />
+        <span>{plain ? '纯文本' : label}</span>
         <button aria-label="自动换行" aria-pressed={wrap} onClick={() => set(!wrap)}>
           <WrapText size={15} />
         </button>
         <CopyButton value={source} />
       </div>
       <pre style={{ whiteSpace: wrap ? 'pre-wrap' : 'pre' }}>
-        {label === '纯文本' ? (
+        {plain ? (
           children
         ) : (
           <Suspense fallback={children}>
@@ -233,15 +249,16 @@ function ChangedFiles({ entry }: { entry: Entry }) {
     </div>
   )
 }
-function Stats({ lines }: { lines?: { add: number; remove: number } }) {
+function Stats({ lines, net }: { lines?: { add: number; remove: number }; net?: boolean }) {
   return lines ? (
-    <small className="pt-lines" title="各次更改累计行数">
+    <small className="pt-lines" title={net ? '本轮最终更改行数' : '各次更改累计行数'}>
       <span>+{lines.add}</span>
       <span>−{lines.remove}</span>
     </small>
   ) : null
 }
 function ChangeSummary({ items, initial }: { items: Entry[]; initial: boolean }) {
+  const net = items[0]?.kind === 'turnDiff'
   const { files, lines } = changesFor(items)
   const source = new Map(items.flatMap((e) => e.changes?.map((c) => [c, e.id] as const) ?? []))
   if (!files.length) return null
@@ -254,7 +271,7 @@ function ChangeSummary({ items, initial }: { items: Entry[]; initial: boolean })
         <>
           <FileText size={15} />
           <span>已修改 {files.length} 个文件</span>
-          <Stats lines={lines} />
+          <Stats lines={lines} net={net} />
         </>
       }
     >
@@ -266,7 +283,7 @@ function ChangeSummary({ items, initial }: { items: Entry[]; initial: boolean })
               <div className="pt-change-row">
                 {href ? <Link href={href}>{path}</Link> : <code>{path}</code>}
                 <CopyButton value={path} label="复制路径" />
-                <Stats lines={lines} />
+                <Stats lines={lines} net={net} />
               </div>
               {changes.map((change, index) => (
                 <div data-message={source.get(change)} key={index}>
@@ -311,36 +328,31 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
         <Answer text={e.text} />
       </Fold>
     )
-  if (e.delegated)
-    return (
-      <div className="pt-delivery">
-        <Bot size={15} />
-        <div>
-          <small>收到消息</small>
-          <div>{e.output || e.text}</div>
-        </div>
-      </div>
-    )
+  if (e.delegated) return <Delivered e={e} />
   if (e.children?.length)
     return (
       <AgentEvent
         ids={e.children}
         action={e.text}
+        interrupted={e.status === 'interrupted' || e.status === 'cancelled'}
         detail={e.output}
         inspect={inspect}
         failed={failed}
         running={running}
       />
     )
-  const Icon = shell
-    ? TerminalSquare
-    : e.children
-      ? Bot
-      : e.kind === 'fileChange'
-        ? FileText
-        : e.kind === 'webSearch'
-          ? Search
-          : Wrench
+  const activity = activityLabel(e)
+  const Icon =
+    activity?.Icon ??
+    (shell
+      ? TerminalSquare
+      : e.children
+        ? Bot
+        : e.kind === 'fileChange'
+          ? FileText
+          : e.kind === 'webSearch'
+            ? Search
+            : Wrench)
   const label = shell
     ? e.status === 'declined'
       ? '已拒绝执行'
@@ -351,11 +363,16 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
           : labels[e.kind]
     : labels[e.kind]
   const title =
-    shell && failed && e.status !== 'declined'
-      ? e.text
-        ? '命令执行失败（' + e.text + '）'
-        : '命令执行未成功'
-      : [label, e.kind !== 'contextCompaction' && e.text].filter(Boolean).join(' ')
+    e.kind === 'contextCompaction' && failed
+      ? '压缩未完成'
+      : e.kind === 'contextCompaction' && e.status === 'interrupted'
+        ? '压缩已停止'
+        : (activity?.title ??
+          (shell && failed && e.status !== 'declined'
+            ? e.text
+              ? '命令执行失败（' + e.text + '）'
+              : '命令执行未成功'
+            : [label, e.kind !== 'contextCompaction' && e.text].filter(Boolean).join(' ')))
   return (
     <Fold
       fold={'tool:' + e.id}
@@ -422,14 +439,19 @@ function Process({ list, inspect }: { list: Entry[]; inspect: (id: string) => vo
     const group = runs.at(-1)
     if (
       group &&
-      (e.kind === 'commandExecution' || (e.kind === 'imageView' && !!e.images && !!group[0].images)) &&
-      group[0].kind === e.kind
+      (e.kind === 'commandExecution' ||
+        !!toolKind(e) ||
+        (e.kind === 'imageView' && !!e.images && !!group[0].images)) &&
+      group[0].kind === e.kind &&
+      toolKind(group[0]) === toolKind(e)
     )
       group.push(e)
     else runs.push([e])
   }
   return runs.map((run) => {
     const e = run[0]
+    const activity = activityLabel(e, run)
+    const GroupIcon = activity?.Icon ?? TerminalSquare
     const running = run.some((t) => t.status === 'inProgress')
     if (e.kind === 'imageView' && e.images?.length) {
       const pictures = run.flatMap((row) => row.images || [])
@@ -480,9 +502,9 @@ function Process({ list, inspect }: { list: Entry[]; inspect: (id: string) => vo
         key={e.id}
         title={
           <>
-            <TerminalSquare size={15} />
+            <GroupIcon size={15} />
             <span className={running ? 'pt-shine' : ''}>
-              {running ? '正在执行' : '已运行'} {run.length} 条命令
+              {activity?.title ?? (running ? '正在执行' : '已运行') + ' ' + run.length + ' 条命令'}
             </span>
           </>
         }
@@ -497,10 +519,10 @@ function Process({ list, inspect }: { list: Entry[]; inspect: (id: string) => vo
   })
 }
 type TimelineProps = {
-  fork?: (turn: string | null, text?: string) => void
+  resume?: () => void
+  fork?: (turn: string | null, item?: Entry) => void
   previous?: string | null
   more?: boolean
-  quote?: (text: string, id: string) => void
   inspect: (id: string) => void
   append?: (text: string) => void
 }
@@ -514,11 +536,15 @@ export function shellOutput(e: Entry) {
   return match && Number(match[1]) === e.exitCode ? match[2] : e.output
 }
 function receipt(entries: Entry[], ms?: number) {
+  const actionsTaken = [...new Set(entries.map((e) => activityLabel(e)?.title).filter(Boolean))]
+  entries = entries.filter((e) => !toolKind(e))
   const commands = entries.filter((e) => e.kind === 'commandExecution' && e.action !== 'read').length
   const reads = entries.filter((e) => e.kind === 'commandExecution' && e.action === 'read').length
-  const files = entries
-    .filter((e) => e.kind === 'fileChange' && e.status === 'completed')
-    .reduce((n, e) => n + (e.changes?.length ?? e.text.split('\n').filter(Boolean).length), 0)
+  const files = new Set(
+    entries
+      .filter((e) => e.kind === 'fileChange' && e.status === 'completed')
+      .flatMap((e) => e.changes?.map((c) => c.path) ?? e.text.split('\n').filter(Boolean)),
+  ).size
   const actions = [
     commands && '运行 ' + commands + ' 条命令',
     reads && '读取 ' + reads + ' 个文件',
@@ -527,9 +553,31 @@ function receipt(entries: Entry[], ms?: number) {
     .filter(Boolean)
     .join('，')
   const elapsed = ms != null && ms >= 1000 ? '用时 ' + duration(ms) : ''
-  return actions ? '已' + actions : elapsed || '工作过程'
+  return [...actionsTaken, actions && '已' + actions].filter(Boolean).join('，') || elapsed || '工作过程'
 }
-function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps & { items: Entry[] }) {
+function Delivered({ e }: { e: Entry }) {
+  const { openChat } = useContext(LinkSource)
+  return (
+    <div className="pt-delivery">
+      <Bot size={15} />
+      <div>
+        {e.origin ? (
+          <button
+            className="pt-note-source"
+            onClick={() => openChat?.(e.origin!.source)}
+            title="打开来源对话"
+          >
+            来自「{e.origin.title}」
+          </button>
+        ) : (
+          <small>收到消息</small>
+        )}
+        <div>{e.output || e.text}</div>
+      </div>
+    </div>
+  )
+}
+function Turn({ items, inspect, append, fork, previous, resume }: TimelineProps & { items: Entry[] }) {
   const end = items.find((e) => e.kind === 'turnEnd')
   const done = end?.status === 'completed'
   const firstQuestion = items.find((e) => e.kind === 'userMessage')
@@ -549,14 +597,20 @@ function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps &
       } else if (row.kind !== 'turnEnd' && row.kind !== 'reasoning') tool = true
     }
   }
-  const branch = done && end.turnId && fork ? () => fork(end.turnId!) : undefined
+  const boundary = done
+    ? end.turnId
+    : !end && lastAnswer?.replayed
+      ? firstQuestion?.turnId || firstQuestion?.id
+      : undefined
+  const branch = boundary && fork ? () => fork(boundary) : undefined
   const touched = useRef(false)
   const prev = useRef(done)
   const finishing = done && !prev.current
   useLayoutEffect(() => {
     prev.current = done
   }, [done])
-  const changes: Entry[] = []
+  const net = items.find((e) => e.kind === 'turnDiff')
+  const changes: Entry[] = net ? [net] : []
   const attached = new Set(items.flatMap((e) => (isActivity(e) ? e.control!.attached : [])))
   const parts: ReactNode[] = []
   let work: Entry[] = []
@@ -564,7 +618,10 @@ function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps &
     if (!work.length) return
     const key = 'work:' + work[0].id
     const body =
-      collapse && done && work.length > 1 && work.every((e) => e.kind === 'commandExecution') ? (
+      collapse &&
+      done &&
+      work.length > 1 &&
+      work.every((e) => e.kind === 'commandExecution' && !toolKind(e)) ? (
         <div key={key} className="pt-run">
           {work.map((e) => (
             <Tool key={e.id} e={e} inspect={inspect} />
@@ -582,7 +639,7 @@ function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps &
           initial={touched.current}
           title={
             <span title={end.durationMs ? '用时 ' + duration(end.durationMs) : undefined}>
-              {receipt(work, end.durationMs)}
+              {receipt(net ? work.filter((e) => e.kind !== 'fileChange') : work, end.durationMs)}
             </span>
           }
         >
@@ -595,7 +652,16 @@ function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps &
     work = []
   }
   for (const e of items) {
-    if (e.kind === 'turnEnd' || attached.has(e.id)) continue
+    if (e.kind === 'turnEnd' || e.kind === 'turnDiff' || attached.has(e.id)) continue
+    if (e.kind === 'modelRerouted') {
+      flush(false)
+      parts.push(
+        <div className="thread-state" key={e.id}>
+          本轮改用 {e.text}
+        </div>,
+      )
+      continue
+    }
     if (e.control && isActivity(e)) {
       flush(true)
       const linked = items.filter((row) => e.control!.attached.includes(row.id))
@@ -609,21 +675,27 @@ function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps &
       continue
     }
     if (done && e.kind === 'fileChange' && e.status === 'completed' && e.changes?.length) {
-      changes.push(e)
+      if (!net) {
+        changes.push(e)
+        continue
+      }
+      work.push(e)
       continue
     }
     if (e.kind === 'userMessage') {
       flush(false)
+      if (e.origin) {
+        parts.push(<Delivered key={e.id} e={e} />)
+        continue
+      }
       parts.push(
         <UserMessage
           key={e.id}
           item={e}
           first={e === firstQuestion && !!end && !!e.turnId}
-          quote={quote ? () => quote(e.text, e.id) : undefined}
-          branch={e === firstQuestion ? branch : undefined}
           editBranch={
-            e === firstQuestion && fork && previous !== undefined && done && !e.images?.length
-              ? () => fork(previous, e.text)
+            e === firstQuestion && fork && boundary
+              ? () => fork(previous === undefined ? 'before:' + boundary : previous, e)
               : undefined
           }
         />,
@@ -643,10 +715,16 @@ function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps &
           {(end || !e.turnId) && e.text && (
             <div className="pt-message-actions">
               <CopyButton value={e.text} />
-              <ResponseMenu
-                quote={quote ? () => quote(e.text, e.id) : undefined}
-                branch={e === lastAnswer ? branch : undefined}
-              />
+              {e === lastAnswer && branch && (
+                <button
+                  type="button"
+                  aria-label="从本轮创建分支"
+                  title="从本轮创建分支"
+                  onClick={branch}
+                >
+                  <GitFork size={14} />
+                </button>
+              )}
               {end?.completedAt != null && (
                 <time>
                   {new Date(end.completedAt * 1000).toLocaleTimeString('zh-CN', {
@@ -678,7 +756,7 @@ function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps &
       )
     } else work.push(e)
   }
-  flush(false)
+  flush(!!net)
   return (
     <div
       className="pt-turn"
@@ -695,71 +773,109 @@ function Turn({ items, inspect, append, quote, fork, previous }: TimelineProps &
         </RenderGuard>
       )}
       {end && !done && (
-        <div className="thread-state">{end.status === 'failed' ? '执行失败' : '已停止'}</div>
+        <div className="thread-state">
+          {end.text === '回复已中断' ? end.text : end.status === 'failed' ? '执行失败' : '已停止'}
+          {end.status === 'interrupted' && !!end.durationMs && ' · 运行了 ' + duration(end.durationMs)}
+          {resume && end.status === 'interrupted' && (
+            <button className="pt-continue" onClick={resume}>
+              <Play size={12} />
+              继续
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
 }
 // Subagent previews are read-only snapshots, with no nested agent links.
-export function SummaryTimeline({ entries }: { entries?: Entry[] }) {
-  const blocks = useMemo(() => new TurnLog(entries).blocks, [entries])
-  return <Timeline entries={blocks} inspect={() => {}} />
+export function SummaryTimeline({ log, inspect }: { log: TurnLog; inspect: (id: string) => void }) {
+  return <Timeline entries={log.blocks} inspect={inspect} />
 }
 
 // Keep the React element (and its disclosure state) for every unchanged
 // turn. A different boundary or capability invalidates only that cache.
+export function ProviderChange({ agent }: { agent: string }) {
+  return (
+    <div className="pt-provider-change" role="separator">
+      <span>由 {agent} 继续</span>
+    </div>
+  )
+}
+
 export function Timeline({
   entries,
   inspect,
   append,
-  quote,
   fork,
   more,
+  resume,
 }: TimelineProps & { entries: Block[] }) {
-  const handlers = useRef({ inspect, append, quote, fork })
-  handlers.current = { inspect, append, quote, fork }
+  const handlers = useRef({ inspect, append, fork, resume })
+  handlers.current = { inspect, append, fork, resume }
   const writable = !!append,
-    quotable = !!quote,
+    canResume = !!resume,
     canFork = !!fork
   const cache = useMemo(
-    () => new WeakMap<Block, { before?: string | null; node: ReactNode }>(),
-    [writable, quotable, canFork],
+    () =>
+      new WeakMap<
+        Block,
+        { before?: string | null; change?: string; resumable: boolean; node: ReactNode }
+      >(),
+    [writable, canFork],
   )
   return useMemo(() => {
     let previous: string | null | undefined = more ? undefined : null
-    return entries.map((block) => {
+    return entries.map((block, i) => {
+      const prev = entries[i - 1]?.items[0],
+        first = block.items[0]
+      const change =
+        prev &&
+        first?.agent &&
+        (prev.runtime !== first.runtime || (prev.agent && first.agent !== prev.agent))
+          ? first.agent
+          : undefined
       const before = previous
-      previous = block.completed
+      previous =
+        block.completed ??
+        (block.items.some((e) => e.kind === 'agentMessage' && e.replayed) &&
+        block.items.some((e) => e.kind === 'userMessage')
+          ? block.id
+          : undefined)
+      const resumable = canResume && i === entries.length - 1
       const cached = cache.get(block)
-      if (cached && cached.before === before) return cached.node
+      if (
+        cached &&
+        cached.before === before &&
+        cached.change === change &&
+        cached.resumable === resumable
+      )
+        return cached.node
       const node = (
         <RenderGuard
-          key={block.items[0]?.id ?? block.id}
+          key={block.id}
           label="本轮消息"
           text={() =>
             block.items
               .filter(
-                (e) =>
-                  ['userMessage', 'agentMessage'].includes(e.kind) &&
-                  typeof e.text === 'string' &&
-                  !e.text.includes('<panetide-context>'),
+                (e) => ['userMessage', 'agentMessage'].includes(e.kind) && typeof e.text === 'string',
               )
               .map((e) => e.text)
               .join('\n\n')
           }
         >
+          {change && <ProviderChange agent={change} />}
           <Turn
             items={block.items}
             previous={before}
+            resume={resumable ? () => handlers.current.resume?.() : undefined}
             inspect={(id) => handlers.current.inspect(id)}
             fork={canFork ? (turn, text) => handlers.current.fork?.(turn, text) : undefined}
-            quote={quotable ? (text, id) => handlers.current.quote?.(text, id) : undefined}
             append={writable ? (v) => handlers.current.append?.(v) : undefined}
           />
         </RenderGuard>
       )
-      cache.set(block, { before, node })
+      cache.set(block, { before, change, resumable, node })
       return node
     })
-  }, [entries, writable, quotable, canFork, more, cache])
+  }, [entries, writable, canFork, canResume, more, cache])
 }

@@ -89,17 +89,41 @@ function Action({
 function InstallMenu({
   kind,
   jobKey,
+  slot,
+  destination,
   disabled,
   prepare,
 }: {
   kind: Kind
   disabled: boolean
   jobKey: string
+  slot: string
+  destination: RuntimeLocation
   prepare: (k: Kind, link?: boolean) => Promise<void>
 }) {
   const [open, set] = useState(false)
   const job = useJob(jobKey)
-  const installed = !!preferences.getItem(jobKey)
+  const directory = preferences.getItem(jobKey)
+  const [checked, check] = useState<{ key: string; installed: boolean }>()
+  const installed = checked?.key === jobKey ? checked.installed : !!directory
+  useEffect(() => {
+    if (!open || !directory || job?.busy) return
+    let active = true
+    void onServer(slot)<Plan>('agent_setup', {
+      destination,
+      progress: new Channel<DownloadProgress>(),
+      request: { action: 'plan', kind, directory },
+    })
+      .then((result) => {
+        if (!active || preferences.getItem(jobKey) !== directory) return
+        check({ key: jobKey, installed: result.installed })
+        if (!result.installed && result.directory === directory) preferences.removeItem(jobKey)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [jobKey, slot, kind, open, directory, job?.busy])
   if (job?.busy)
     return job.progress ? (
       <Progress brief value={job.progress} />
@@ -216,7 +240,8 @@ export function AgentCatalog(props: Props) {
     work(kind)
     setFailed(undefined)
     try {
-      await inspect({ kind, link, destination })
+      if (link) await start({ kind, link, destination })
+      else await inspect({ kind, link, destination })
     } catch (e) {
       setFailed({ kind, link, destination })
       fail(cleanFailure(e))
@@ -275,7 +300,14 @@ export function AgentCatalog(props: Props) {
                 <LoaderCircle size={14} className="spin" /> 正在验证
               </span>
             ) : (
-              <InstallMenu jobKey={key(k, target)} kind={k} disabled={!!busy} prepare={prepare} />
+              <InstallMenu
+                slot={slot}
+                destination={target}
+                jobKey={key(k, target)}
+                kind={k}
+                disabled={!!busy}
+                prepare={prepare}
+              />
             )}
           </div>
           {error && failed?.kind === k && (

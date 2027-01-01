@@ -447,3 +447,380 @@ test('idle channel exit stays quiet and reconnect sends only once', async ({ pag
     .toBe(1)
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(2)
 })
+test('offline archive pages, finds and copies older turns without touching the agent', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    w.transcript = Array.from({ length: 45 }, (_, n) => [
+      { type: 'item', id: 'q' + n, turnId: 't' + n, kind: 'userMessage', text: '消息 ' + n },
+      {
+        type: 'item',
+        id: 'a' + n,
+        turnId: 't' + n,
+        kind: 'agentMessage',
+        text: n === 1 ? '最早决定保留工作区' : '回答 ' + n,
+      },
+      { type: 'item', id: 'e' + n, turnId: 't' + n, kind: 'turnEnd', status: 'completed' },
+    ]).flat()
+    if (sessionStorage.offlineLibrary) w.restoreError = '需要验证身份'
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (t: string) => {
+          w.copied = t
+        },
+      },
+    })
+  })
+  await enter(page)
+  await page.locator('[data-chat="chat0"]').first().click()
+  await expect(page.locator('.thread-log')).toContainText('回答 44')
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(sessionStorage.getItem('library:chat0:') || '{}').turns?.length),
+    )
+    .toBe(45)
+  await page.evaluate(() => {
+    sessionStorage.offlineLibrary = '1'
+  })
+  await page.reload()
+  await expect(page.locator('.thread-log')).toContainText('回答 44')
+  await expect(page.getByRole('button', { name: '查看更早的消息' })).toBeEnabled()
+  await page.getByLabel('搜索聊天', { exact: true }).click()
+  await page.locator('.dialog.search input').fill('最早决定')
+  await page.getByRole('button', { name: '1 条消息' }).first().click()
+  await page.locator('.hit-lines button').first().click()
+  await expect(page.locator('[data-message="a1"]')).toHaveAttribute('data-found', 'true')
+  await page.locator('[data-chat="chat0"]').first().click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: /复制/ })).toHaveCount(1)
+  await page.getByRole('menuitem', { name: '复制对话' }).click()
+  await expect.poll(() => page.evaluate(() => (window as any).copied)).toContain('最早决定保留工作区')
+  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
+})
+
+test('a delayed synchronized journal beats an incomplete Qoder first turn, including a repeated reply', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'qoder'
+    w.agents = [
+      { kind: 'qoder', name: 'Qoder CN', version: '1.2.9', path: '/bin/qoderclicn', problem: '' },
+    ]
+    w.transcript = [
+      { type: 'delta', id: 'x', kind: 'agentMessage', text: '收到', replayed: true },
+      { type: 'delta', id: 'b', kind: 'userMessage', text: '检查右边', replayed: true },
+      { type: 'delta', id: 'y', kind: 'agentMessage', text: '收到', replayed: true },
+    ]
+    w.exchange = async (args: any) => {
+      if (args.push) return false
+      await new Promise((r) => setTimeout(r, 350))
+      const turns = ['检查左边', '检查右边'].map((text, idx) => {
+        const turnId = 'original-' + idx
+        return {
+          id: turnId,
+          items: [
+            { id: 'u' + idx, turnId, kind: 'userMessage', text },
+            { id: 'a' + idx, turnId, kind: 'agentMessage', text: '收到' },
+            { id: 'e' + idx, turnId, kind: 'turnEnd', status: 'completed', text: '' },
+          ],
+        }
+      })
+      sessionStorage.setItem(
+        'library:' + args.chat + ':',
+        JSON.stringify({ turns, revision: 1, complete: true }),
+      )
+      return true
+    }
+  })
+  await enter(page)
+  await page.locator('[data-chat=chat0]').first().click()
+  const main = page.locator('.pane.active .thread-main')
+  await expect(main.locator('.pt-user')).toHaveCount(2)
+  await expect(main).toContainText('检查左边')
+  await expect(main.locator('.pt-response')).toHaveCount(2)
+  await expect(main.locator('.pt-restoring')).toHaveCount(0)
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        JSON.parse(sessionStorage.getItem('library:chat0:') || '{}').turns?.map((v: any) => v.id),
+      ),
+    )
+    .toEqual(['original-0', 'original-1'])
+})
+
+test('a live ACP replay keeps earlier journal pages searchable and copyable', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'qoder'
+    w.agents = [
+      { kind: 'qoder', name: 'Qoder CN', version: '1.2.9', path: '/bin/qoderclicn', problem: '' },
+    ]
+    const turns = Array.from({ length: 35 }, (_, n) => ({
+      id: 't' + n,
+      items: [
+        { turnId: 't' + n, id: 'q' + n, kind: 'userMessage', text: '问题 ' + n },
+        {
+          turnId: 't' + n,
+          id: 'a' + n,
+          kind: 'agentMessage',
+          text: n === 0 ? '首条特殊决定' : '回复 ' + n,
+        },
+        { turnId: 't' + n, id: 'e' + n, kind: 'turnEnd', status: 'completed', text: '' },
+      ],
+    }))
+    sessionStorage.setItem('library:chat0:', JSON.stringify({ turns, revision: 1, complete: true }))
+    w.transcript = turns
+      .flatMap((t) =>
+        t.items.slice(0, 2).map(({ id, kind, text }) => ({
+          type: 'delta',
+          id: 'agent-' + id,
+          kind,
+          text,
+          replayed: true,
+        })),
+      )
+      .slice(1)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (t: string) => {
+          w.copied = t
+        },
+      },
+    })
+  })
+  await enter(page)
+  await page.locator('[data-chat=chat0]').first().click()
+  const main = page.locator('.thread-main')
+  await expect(main).toContainText('回复 34')
+  await expect(main.locator('.pt-restoring')).toHaveCount(0)
+  await expect(main.getByRole('button', { name: '查看更早的消息' })).toBeEnabled()
+  await page.getByLabel('搜索聊天', { exact: true }).click()
+  await page.locator('.dialog.search input').fill('首条特殊决定')
+  await page.getByRole('button', { name: '1 条消息' }).first().click()
+  await page.locator('.hit-lines button').first().click()
+  await expect(main.locator('[data-message="a0"]')).toHaveAttribute('data-found', 'true')
+  await page.locator('[data-chat=chat0]').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '复制对话' }).click()
+  await expect.poll(() => page.evaluate(() => (window as any).copied)).toContain('首条特殊决定')
+  expect(await page.evaluate(() => (window as any).copied.match(/首条特殊决定/g))).toHaveLength(1)
+  expect(
+    await page.evaluate(() => ((window as any).inputs || []).filter((e: any) => e.op === 'older')),
+  ).toHaveLength(0)
+})
+
+test('an offline side conversation remains readable without mutation, terminal or missing live actions', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    w.transcript = [{ type: 'item', turnId: 'task', id: 'root', kind: 'userMessage', text: '查看配色' }]
+    if (sessionStorage.sideOffline) w.restoreError = '需要验证身份'
+  })
+  await enter(page)
+  await page.locator('[data-chat=chat0]').first().click()
+  await expect(page.locator('.thread-main')).toContainText('查看配色')
+  await page.evaluate(async () => {
+    sessionStorage.setItem(
+      'library:chat0:check',
+      JSON.stringify({
+        turns: [
+          {
+            id: 'round',
+            items: [
+              { id: 'q-side', turnId: 'round', kind: 'userMessage', text: '按钮的颜色是什么？' },
+              { id: 'a-side', turnId: 'round', kind: 'agentMessage', text: '按钮使用浅蓝色。' },
+            ],
+          },
+        ],
+        meta: { name: '配色细节' },
+        complete: true,
+        revision: 1,
+      }),
+    )
+    await (window as any).panetideFlush()
+    sessionStorage.sideOffline = '1'
+  })
+  await page.reload()
+  await page.getByLabel('搜索聊天', { exact: true }).click()
+  await page.locator('.dialog.search input').fill('浅蓝色')
+  await page.getByRole('button', { name: '1 条消息' }).first().click()
+  await expect(page.locator('.hit-lines button')).toContainText('侧聊')
+  await page.locator('.hit-lines button').click()
+  await expect(page.locator('.thread-companion [data-message="a-side"]')).toHaveAttribute(
+    'data-found',
+    'true',
+  )
+  await photo(page, 'find-side')
+  await page.getByLabel('关闭查找').click()
+  await page.getByLabel('对话面板', { exact: true }).click()
+  const menu = page.locator('.pt-directory')
+  await expect(menu).not.toContainText(/新建侧边聊天|打开终端/)
+  await menu.getByText('配色细节').click()
+  const side = page.locator('.thread-companion')
+  await expect(side).toContainText('按钮使用浅蓝色。')
+  await expect(side).toContainText('当前侧聊只读')
+  await expect(page.getByLabel('新建标签页', { exact: true })).toHaveCount(0)
+  await page.getByRole('tab', { name: '配色细节' }).click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: '关闭标签页' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /删除|重命名|归档/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await photo(page, 'side-offline')
+  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
+})
+
+test('live Codex uses the visible turn as disk anchor when native and journal page lengths differ', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    const turns = Array.from({ length: 54 }, (_, n) => ({
+      id: 't' + n,
+      items: [
+        { id: 'q' + n, turnId: 't' + n, kind: 'userMessage', text: '检查 ' + n },
+        { id: 'a' + n, turnId: 't' + n, kind: 'agentMessage', text: '回复 ' + n },
+        { id: 'e' + n, turnId: 't' + n, kind: 'turnEnd', text: '', status: 'completed' },
+      ],
+    }))
+    sessionStorage.setItem('library:chat0:', JSON.stringify({ turns, complete: true, revision: 3 }))
+    w.transcript = [
+      { type: 'historyStart' },
+      ...turns.slice(-20).flatMap((b) => b.items.map((e) => ({ ...e, type: 'item' }))),
+      { type: 'historyEnd', more: true },
+    ]
+  })
+  await enter(page)
+  await page.locator('[data-chat=chat0]').first().click()
+  const main = page.locator('.pane.active .thread-main')
+  await expect(main.locator('.pt-user')).toHaveCount(20)
+  await main.getByText('查看更早的消息').click()
+  await expect(main.locator('.pt-user')).toHaveCount(50)
+  await main.getByText('查看更早的消息').click()
+  await expect(main.locator('.pt-user')).toHaveCount(54)
+  await expect(main.getByText('查看更早的消息')).toHaveCount(0)
+  expect(
+    await main
+      .locator('.pt-user')
+      .evaluateAll((rows) => rows.map((r) => r.getAttribute('data-message'))),
+  ).toEqual(Array.from({ length: 54 }, (_, i) => 'q' + i))
+  expect(
+    await page.evaluate(() => ((window as any).inputs || []).filter((m: any) => m.op === 'older')),
+  ).toEqual([])
+})
+test('in-thread find locates an unloaded result without moving to a different filter or occurrence', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    const turns = Array.from({ length: 34 }, (_, i) => ({
+      id: 't' + i,
+      items: [
+        {
+          id: 'q' + i,
+          turnId: 't' + i,
+          kind: 'userMessage',
+          text: i === 1 ? '标记甲，标记乙' : '提问' + i,
+        },
+        { id: 'a' + i, turnId: 't' + i, kind: 'agentMessage', text: '标记' + i },
+        { id: 'e' + i, turnId: 't' + i, kind: 'turnEnd', text: '', status: 'completed' },
+      ],
+    }))
+    sessionStorage.setItem('library:chat0:', JSON.stringify({ turns, complete: true, revision: 2 }))
+    w.transcript = [
+      { type: 'historyStart' },
+      ...turns.slice(-20).flatMap((b) => b.items.map((e) => ({ ...e, type: 'item' }))),
+      { type: 'historyEnd', more: true },
+    ]
+  })
+  await enter(page)
+  await page.locator('[data-chat=chat0]').first().click()
+  await expect(page.locator('.thread-main .pt-user')).toHaveCount(20)
+  await field(page).press('Meta+f')
+  const scope = page.getByLabel('查找范围', { exact: true })
+  await scope.selectOption({ label: '我发送的' })
+  await page.getByLabel('在对话中查找').fill('标记')
+  await expect(page.locator('[data-message="q1"]')).toHaveAttribute('data-found', 'true')
+  await expect(scope).toHaveValue('我发送的')
+  await expect(page.locator('.pt-find small')).toHaveText('1 / 2')
+  await page.getByLabel('下一个结果').click()
+  await expect(page.locator('.pt-find small')).toHaveText('2 / 2')
+  await expect
+    .poll(() =>
+      page.evaluate(() => Array.from(CSS.highlights.get('pt-match-current') ?? [])[0]?.startOffset),
+    )
+    .toBe(4)
+  await photo(page, 'find-occurrence')
+  await page.getByLabel('关闭查找').click()
+  await expect.poll(() => page.evaluate(() => CSS.highlights.size)).toBe(0)
+})
+
+test('reused assistant item IDs jump to the right turn from both search surfaces', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    w.transcript = ['one', 'two'].flatMap((turnId) => [
+      { type: 'item', turnId, id: 'q-' + turnId, kind: 'userMessage', text: '测试 ' + turnId },
+      { type: 'item', turnId, id: 'm', kind: 'agentMessage', text: '识别符号 ' + turnId },
+      { type: 'item', turnId, id: 'end-' + turnId, kind: 'turnEnd', text: '', status: 'completed' },
+    ])
+  })
+  await enter(page)
+  await page.locator('[data-chat=chat0]').first().click()
+  const responses = page.locator('.thread-main .pt-response')
+  await expect(responses).toHaveCount(2)
+  await field(page).press('Meta+f')
+  await page.getByLabel('在对话中查找').fill('识别符号')
+  await expect(responses.first()).toHaveAttribute('data-found', 'true')
+  await page.getByLabel('下一个结果').click()
+  await expect(responses.last()).toHaveAttribute('data-found', 'true')
+  await page.getByLabel('关闭查找').click()
+  await page.getByLabel('搜索聊天', { exact: true }).click()
+  await page.locator('.dialog.search input').fill('识别符号')
+  await page.getByRole('button', { name: '2 条消息' }).first().click()
+  await page.locator('.hit-lines button').filter({ hasText: 'two' }).click()
+  await expect(responses.last()).toHaveAttribute('data-found', 'true')
+})
+
+test('offline removal stays local until the exact account reconnects and never purges native history', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    if (sessionStorage.away) w.restoreError = '需要验证身份'
+  })
+  await enter(page)
+  await page.locator('[data-chat="chat0"]').first().click()
+  await expect(field(page)).toBeVisible()
+  await page.evaluate(() => {
+    sessionStorage.away = '1'
+  })
+  await page.reload()
+  const row = page.locator('.chat [data-chat="chat0"]').first()
+  await expect(row).toBeVisible()
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  await expect(page.getByRole('checkbox', { name: /同时删除/ })).toHaveCount(0)
+  await expect(page.locator('.dialog')).toContainText('先从本机移除')
+  await photo(page, 'offline-remove', '.dialog')
+  await page.locator('.dialog [type=submit]').click()
+  await expect(row).toHaveCount(0)
+  expect(await page.evaluate(() => (window as any).deletions?.length || 0)).toBe(0)
+  await page.reload()
+  await expect(page.locator('.app')).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await page.evaluate(() => {
+    delete sessionStorage.away
+  })
+  await page.reload()
+  await expect
+    .poll(() => page.evaluate(() => (window as any).deletions?.map((a: any) => [a.chatId, a.native])))
+    .toEqual([['chat0', false]])
+  await expect(row).toHaveCount(0)
+})

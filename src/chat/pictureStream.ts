@@ -1,3 +1,4 @@
+import { publishHistory, savedImage, storeFile } from './library'
 import { previewImage } from '../previewImage'
 import { pictures, type PictureJob, type Priority } from './imagePool'
 export type Picture = { id: string; name: string; width?: number; height?: number }
@@ -18,7 +19,7 @@ function decode(encoded: string) {
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
   return bytes
 }
-export function imageStream(device?: string) {
+export function imageStream(device?: string, chat?: string) {
   let send: Sender | undefined
   const owner = { visible: true, device }
   const loading = new Map<string, Transfer>()
@@ -74,7 +75,12 @@ export function imageStream(device?: string) {
             }
             const name = pic.name.split('/').pop() || 'image'
             const ext = /\.(png|jpe?g|gif|webp)$/i.test(name) ? '' : '.' + p.mime.split('/')[1]
-            finish(new File(parts, name + ext, { type: p.mime }))
+            const file = new File(parts, name + ext, { type: p.mime })
+            if (chat)
+              void storeFile(chat, 'pic:' + pic.id, file)
+                .then(() => publishHistory(chat))
+                .catch(() => {})
+            finish(file)
           } catch {
             finish()
           }
@@ -88,10 +94,18 @@ export function imageStream(device?: string) {
     pictures.schedule(job)
     return transfer
   }
-  function read(pic: Picture, signal?: AbortSignal, priority: Priority = 2) {
+  async function read(pic: Picture, signal?: AbortSignal, priority: Priority = 2) {
     if (signal?.aborted) return Promise.reject(Error())
     const hit = pictures.get(owner, pic.id)
     if (hit) return Promise.resolve(hit)
+    if (chat && !loading.has(pic.id)) {
+      const disk = await savedImage(chat, pic).catch(() => undefined)
+      if (signal?.aborted) throw Error()
+      if (disk) {
+        pictures.put(owner, pic.id, disk)
+        return disk
+      }
+    }
     if (!send) return Promise.reject(Error())
     const entry = loading.get(pic.id) ?? create(pic, priority)
     entry.consumers++
@@ -107,6 +121,7 @@ export function imageStream(device?: string) {
     return entry.promise.finally(() => signal.removeEventListener('abort', stop))
   }
   return {
+    chat,
     read,
     async thumbnail(pic: Picture, signal: AbortSignal, priority: Priority) {
       const key = 'thumb:' + pic.id

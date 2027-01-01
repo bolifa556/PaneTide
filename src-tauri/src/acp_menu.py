@@ -20,7 +20,14 @@ from typing import TYPE_CHECKING
 
 # app builds concatenate this with acp.py before executing the entry point
 if TYPE_CHECKING or __name__ != "__main__":
-    from acp import ACP_ARGS, AcpConversation, _session_id, control_call
+    from acp import (
+        AcpConversation,
+        AcpLoginRequired,
+        _session_id,
+        acp_command,
+        acp_features,
+        control_call,
+    )
 
 
 def model_options(session, sid, call, until):
@@ -86,7 +93,7 @@ def query_menu(exe, kind, folder):
                 target.mkdir(mode=0o700, parents=True, exist_ok=True)
                 (target / name).write_bytes(file.read_bytes())
     with subprocess.Popen(
-        [exe, *ACP_ARGS[kind]],
+        acp_command(kind, exe, env),
         cwd=folder,
         env=env,
         start_new_session=True,
@@ -107,16 +114,32 @@ def query_menu(exe, kind, folder):
                 "initialize",
                 protocolVersion=1,
                 clientCapabilities={"session": {"configOptions": {"boolean": {}}}},
-                clientInfo={"name": "panetide", "version": "0.37.0"},
+                clientInfo={
+                    "name": "panetide",
+                    "version": globals().get("PT_APP_VERSION", "0.0.0"),
+                },
             )
             caps = init.get("agentCapabilities") or {}
             supported = caps.get("sessionCapabilities") or {}
-            images = (caps.get("promptCapabilities") or {}).get("image") is True
-            features = {
-                "images": images,
-                "nativeDelete": isinstance(supported.get("delete"), dict)
-                or kind == "antigravity",
-            }
+            features = acp_features(kind, init)
+            # Older agy releases implement removal only via the CLI. Probe
+            # the selected executable during discovery, never on chat open.
+            if kind == "antigravity" and not features.get("nativeDelete"):
+                try:
+                    help_result = subprocess.run(
+                        [exe, "conversations", "clean", "--help"],
+                        env=env,
+                        cwd=folder,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        timeout=3,
+                    )
+                    features["cliDelete"] = help_result.returncode == 0 and all(
+                        flag in help_result.stdout for flag in (b"--dry-run", b"--yes")
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
             if init.get("protocolVersion") != 1:
                 raise ValueError
             variants = []
@@ -198,7 +221,12 @@ def menu_snapshot(exe, kind, root):
     ]
     digest = hashlib.sha256(json.dumps(partition).encode()).hexdigest()
     path = directory / ("menu-" + digest + ".json")
-    stamp = [6]
+    stamp = [
+        8,
+        globals().get("PT_APP_VERSION", ""),
+        os.getenv("CLAUDE_CONFIG_DIR", ""),
+        os.getenv("QODERCN_CONFIG_DIR", ""),
+    ]
     for file in [
         Path(exe),
         Path(exe).parent / ".panetide-install.json",
@@ -234,7 +262,7 @@ def menu_snapshot(exe, kind, root):
 @contextlib.contextmanager
 def menu_lock(path):
     if os.name == "nt":
-        from pt_windows import locked, check_private
+        from pt_windows import check_private, locked
 
         with locked(path):
             check_private(path)
@@ -269,8 +297,10 @@ if __name__ == "__main__":
         )
     except TimeoutError:
         sys.exit("读取 Agent 配置超时")
+    except AcpLoginRequired:
+        sys.exit("请先登录 Agent，再读取可用配置")
     except PermissionError:
-        sys.exit("请检查 Agent 登录状态和缓存目录权限")
+        sys.exit("无法读取 Agent 配置，请检查程序和缓存目录权限")
     except (
         ValueError,
         KeyError,

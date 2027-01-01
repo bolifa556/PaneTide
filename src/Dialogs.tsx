@@ -1,3 +1,5 @@
+import { runtimeId, transferOf } from './chat/continuation'
+import { TransferDialog } from './TransferDialog'
 import { InlineError } from './Feedback'
 import { partsOf } from './devicePath'
 import { local, raw, slotOf } from './routes'
@@ -70,15 +72,32 @@ export function Dialogs({ m }: { m: Model }) {
   const item = pop.kind === 'delete' ? pop.chat : pop.kind === 'removeProject' ? pop.project : undefined
   const owner = item ? m.servers.get(slotOf(item.id))?.c : undefined
   const allowOriginal = () => {
-    if (pop.kind !== 'delete' || (pop.chat.direct && !owner?.station)) return false
+    if (
+      pop.kind !== 'delete' ||
+      !owner ||
+      !m.servers.get(slotOf(runtimeId(pop.chat))) ||
+      (pop.chat.direct && !owner.station)
+    )
+      return false
     const chat = pop.chat
+    if (chat.pendingSwitch || chat.missingRuntime) return false
+    const t = transferOf(chat)
+    if (
+      t &&
+      !t.sessions.some((s) => s.id === t.active && s.started) &&
+      !m.liveChats.current
+        .get(chat.id)
+        ?.log()
+        .blocks.some((b) => b.items.some((e) => e.runtime === t.active))
+    )
+      return false
     if (chat.agent === 'codex') return true
     if (!chat.structured || protocol(chat.agent) !== 'acp' || chat.agent === 'dsh') return false
-    const key = choiceFor(chat, owner)
+    const key = choiceFor(chat, m.servers.get(slotOf(runtimeId(chat)))?.c)
     const project = m.profile.projects.find((p) => p.id === chat.projectId)
     const program = m.programs(project).find((p) => p.key === key)
-    const offered = known(programScope(key, m.profile.account, project, program)).caps?.nativeDelete
-    return offered ?? (chat.agent === 'antigravity' || chat.agent === 'qoder')
+    const caps = known(programScope(key, m.profile.account, project, program)).caps
+    return !!(caps?.nativeDelete || caps?.cliDelete)
   }
   const canDeleteNative =
     pop.kind === 'delete'
@@ -89,7 +108,9 @@ export function Dialogs({ m }: { m: Model }) {
     pop.kind === 'delete' &&
     m.profile.chats.some(
       (h) =>
-        slotOf(h.id) === slotOf(pop.chat.id) && h.branch?.source === raw(pop.chat.id) && !!h.branch.turn,
+        slotOf(h.id) === slotOf(runtimeId(pop.chat)) &&
+        h.branch?.source === raw(runtimeId(pop.chat)) &&
+        !!h.branch.turn,
     )
   const native = !!canDeleteNative && !referenced && nativeKey === item?.id
   const running = pop.kind === 'delete' && !!m.liveChats.current.get(pop.chat.id)?.running()
@@ -101,6 +122,7 @@ export function Dialogs({ m }: { m: Model }) {
     search: project ? project.name : '搜索',
     stop: pop.kind === 'stop' && pop.chat.structured ? '断开对话连接？' : '结束远程终端？',
     delete: '删除对话？',
+    transfer: '切换 Agent',
     logout: '清除 SSH 登录凭据？',
     rename: '重命名对话',
   }[pop.kind]
@@ -240,6 +262,7 @@ export function Dialogs({ m }: { m: Model }) {
       />
     )
   }
+  if (pop.kind === 'transfer') return <TransferDialog model={m} request={pop} />
   const failure = error && <InlineError className="form-failure" message={error} />
   return (
     <Dialog.Root
@@ -304,7 +327,10 @@ export function Dialogs({ m }: { m: Model }) {
                       </label>
                       {pop.kind === 'delete' && (
                         <Explain label="原生记录">
-                          永久删除 Agent 历史中的这条对话，工作区文件不受影响。
+                          {transferOf(pop.chat)?.sessions.length &&
+                          transferOf(pop.chat)!.sessions.length > 1
+                            ? '只删除当前 Agent 的原生记录，其他 Agent 的原生记录和工作区文件不受影响。'
+                            : '永久删除 Agent 历史中的这条对话，工作区文件不受影响。'}
                         </Explain>
                       )}
                     </div>
@@ -319,9 +345,11 @@ export function Dialogs({ m }: { m: Model }) {
                         ? '独立分支仍在使用原记录，仅从 PaneTide 移除。'
                         : native
                           ? '永久删除，无法撤销。'
-                          : pop.kind === 'delete' && pop.chat.direct && !owner?.station
-                            ? '关闭并移除临时终端。'
-                            : '仅从 PaneTide 移除，保留原生记录。'}
+                          : pop.kind === 'delete' && pop.chat.structured && !owner
+                            ? '先从本机移除，连接后同步。保留原生记录。'
+                            : pop.kind === 'delete' && pop.chat.direct && !owner?.station
+                              ? '关闭并移除临时终端。'
+                              : '仅从 PaneTide 移除，保留原生记录。'}
                   </p>
                 </div>
               ) : pop.kind === 'stop' ? (

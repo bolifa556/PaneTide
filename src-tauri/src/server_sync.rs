@@ -376,6 +376,7 @@ pub async fn search_dialogue(
     route: Uuid,
     chats: Vec<Uuid>,
     query: String,
+    offset: Option<usize>,
 ) -> Result<Value, String> {
     crate::blocking(move || {
         if query.trim().is_empty() || query.len() > 384 || chats.len() > 80 {
@@ -413,7 +414,9 @@ pub async fn search_dialogue(
         ));
         let raw = target.run_bounded(
             &cmd,
-            json!({"query":query,"ids":ids}).to_string().into_bytes(),
+            json!({"query":query,"ids":ids,"offset":offset.unwrap_or(0)})
+                .to_string()
+                .into_bytes(),
             6,
         )?;
         serde_json::from_str(raw.lines().last().unwrap_or(""))

@@ -227,3 +227,10 @@
     transition: none;
   }
 }
+
+.quota-strip .quota-track[data-period='plan']:nth-of-type(2) {
+  --meter: var(--week);
+}
+.quota-strip .quota-track[data-period='plan']:nth-of-type(3) {
+  --meter: var(--5h);
+}

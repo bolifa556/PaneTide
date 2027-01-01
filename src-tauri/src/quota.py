@@ -38,7 +38,7 @@ published = (
     and Path(exe).is_symlink()
     and Path(exe).resolve().name == "gateway.py"
 )
-if published and kind not in ("codex", "antigravity"):
+if published and kind == "claude":
     os.execv(exe, [exe, "panetide-quota"])
 for folder in (directory.parent, directory):
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -138,6 +138,105 @@ def identity(name, email):
             result[field] = value.strip()
 
 
+def qoder_usage():
+    # Account-only SDK control channel. No prompt, model, project, transcript
+    # or credential leaves the process. The CLI reads its own local identity.
+    import threading
+
+    with subprocess.Popen(
+        [exe, "--sdk"],
+        cwd=Path.home(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=dict(
+            os.environ,
+            QODER_AGENT_SDK_DAEMON="1",
+            QODER_AGENT_SDK_ENTRYPOINT="sdk-ts",
+            QODER_AGENT_SDK_VERSION="1.0.63",
+        ),
+    ) as child:
+        timer = threading.Timer(18, child.kill)
+        timer.start()
+
+        def request(number, op, **params):
+            rid = "pt_" + str(number)
+            msg = dict(
+                type="control_request",
+                request_id=rid,
+                request=dict(type="daemon." + op, **params),
+            )
+            child.stdin.write(json.dumps(msg).encode() + b"\n")
+            child.stdin.flush()
+            for _ in range(32):
+                line = child.stdout.readline(262144)
+                if not line or len(line) >= 262144:
+                    break
+                frame = json.loads(line)
+                if frame.get("type") != "control_response":
+                    continue
+                response = frame.get("response") or {}
+                if response.get("request_id") == rid:
+                    if response.get("subtype") != "success":
+                        break
+                    return response.get("response") or {}
+            raise ValueError("Qoder CN usage unavailable")
+
+        try:
+            hello = request(
+                1,
+                "initialize",
+                daemon_protocol_version=2,
+                sdk_version="1.0.63",
+                capabilities=["multi_session_v2"],
+                auth={"type": "qodercli"},
+            )
+            if "daemon_queries_v1" not in hello.get("capabilities", []):
+                return {}
+            return request(2, "get_usage_info").get("usage") or {}
+        finally:
+            try:
+                child.stdin.close()
+                child.wait(timeout=1)
+            except (OSError, subprocess.TimeoutExpired):
+                child.kill()
+                child.wait()
+            finally:
+                timer.cancel()
+
+
+def qoder_meters(data):
+    def valid(v):
+        return type(v) in (int, float) and 0 <= v <= 1e12
+
+    if not isinstance(data, dict) or data.get("usageType", "credits") != "credits":
+        return
+    for key, old, label in (
+        ("userQuota", "user_quota", "个人套餐"),
+        ("addOnQuota", "add_on_quota", "附加额度"),
+        ("orgResourcePackage", "org_resource_package", "组织资源包"),
+    ):
+        row = data.get(key) or data.get(old)
+        if not isinstance(row, dict) or row.get("unit", "credits") != "credits":
+            continue
+        total = row.get("total", row.get("cap"))
+        used, left = row.get("used"), row.get("remaining")
+        if not valid(total) or not total:
+            continue
+        if left is None and valid(used):
+            left = total - used
+        if valid(left) and left <= total:
+            meters.append(
+                dict(
+                    period="plan",
+                    remaining=round(100 * left / total),
+                    credits=left,
+                    total=total,
+                    group=label,
+                )
+            )
+
+
 def cli_account():
     # Status can be account-only. Never turn cash, token counts or the
     # aggregate remaining across several packages into a plan percentage.
@@ -160,26 +259,9 @@ def cli_account():
             plan = data.get("plan")
             if isinstance(plan, str) and plan.isprintable() and len(plan) <= 64:
                 result["plan"] = plan
-            credits = data.get("credits")
-            if isinstance(credits, dict):
-                for key, label in (("user_quota", ""), ("add_on_quota", "附加额度"),
-                                   ("org_resource_package", "组织资源包")):
-                    row = credits.get(key)
-                    if not isinstance(row, dict):
-                        continue
-                    total = row.get("total", row.get("cap"))
-                    used, left = row.get("used"), row.get("remaining")
-                    valid = lambda x: type(x) in (int, float) and 0 <= x <= 1e12
-                    if not valid(total) or not total:
-                        continue
-                    if left is None and valid(used):
-                        left = total - used
-                    if valid(left) and left <= total:
-                        info = dict(period="plan", remaining=round(100 * left / total),
-                                    credits=left, total=total)
-                        if label:
-                            info["group"] = label
-                        meters.append(info)
+            qoder_meters(data.get("credits"))
+            if not meters:
+                qoder_meters(qoder_usage())
 
 
 def antigravity():

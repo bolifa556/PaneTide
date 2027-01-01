@@ -8,6 +8,30 @@ export type ChangedFile = {
   truncated?: boolean
 }
 export type Entry = {
+  // The summary lives once in output. Retained strings are hashes of
+  // existing public messages; no native system prompt or credentials.
+  checkpoint?: {
+    kind: 'codex' | 'dsh' | 'qoder' | 'claude' | 'opencode' | 'antigravity'
+    keep?: string[]
+    seqs?: number[]
+    startMessage?: string
+    position?: number
+    complete?: boolean
+  }
+  forkCursor?: string
+  nativeSeq?: number
+  runtime?: string
+  nativeMessage?: string
+  chatOutcome?: string
+  nativeInput?: string
+  nativeMedia?: string[]
+  replayed?: boolean
+  agent?: string
+  origin?: import('./delivery').Letter['origin']
+  quote?: string
+  source?: string
+  refs?: import('./controls').ContextRef[]
+  attachments?: { key: string; name: string; type: string }[]
   previewGroup?: string
   control?: import('./controlStream').ActivityGroup
   changes?: ChangedFile[]
@@ -43,15 +67,58 @@ const activeTool = (e: Entry) =>
   )
 type Slot = { bucket: Bucket; index: number }
 
+// Provider response identifiers need only be unique within one turn.
+// Keep the native identifier intact for inspection, search and history.
+export function messageKey({ id, turn }: { id: string; turn?: string }) {
+  return turn ? '\0' + turn + '\0' + id : id
+}
+const replyEvent = (e: Event) => e.kind === 'agentMessage' || (!e.kind && e.type === 'delta')
+function slotKey(e: Event) {
+  return e.turnId && replyEvent(e) ? messageKey({ id: e.id, turn: e.turnId }) : e.id
+}
+
 function merged(prev: Entry | undefined, p: Event): Entry | undefined {
   if (p.type === 'output') {
     if (!prev) return
     const output = (prev.output || '') + p.text
     return { ...prev, output: output.slice(-32768), truncated: prev.truncated || output.length > 32768 }
   }
-  if (p.type !== 'delta') return p
+  if (p.type !== 'delta') {
+    if (
+      prev?.checkpoint?.kind === 'codex' &&
+      p.kind === 'contextCompaction' &&
+      !p.checkpoint &&
+      p.output === undefined &&
+      p.status === 'completed'
+    )
+      return { ...p, checkpoint: prev.checkpoint, output: prev.output }
+    if (prev?.action?.startsWith('chat') && prev.kind === p.kind)
+      return { ...p, action: prev.action, chatOutcome: p.chatOutcome ?? prev.chatOutcome }
+    if (
+      prev?.kind === 'userMessage' &&
+      p.kind === 'userMessage' &&
+      (prev.origin || prev.quote || prev.refs?.length || prev.attachments?.length)
+    )
+      return {
+        ...p,
+        text: prev.text,
+        nativeInput: p.nativeInput ?? prev.nativeInput,
+        nativeMedia: p.nativeMedia ?? prev.nativeMedia,
+        origin: prev.origin,
+        quote: prev.quote,
+        source: prev.source,
+        refs: prev.refs,
+        attachments: prev.attachments,
+        images: prev.images || p.images,
+      }
+    return p
+  }
   return {
     ...prev,
+    runtime: p.runtime ?? prev?.runtime,
+    agent: p.agent ?? prev?.agent,
+    nativeMessage: p.nativeMessage ?? prev?.nativeMessage,
+    replayed: p.replayed ?? prev?.replayed,
     id: p.id,
     turnId: p.turnId ?? prev?.turnId,
     kind: p.kind || prev?.kind || 'agentMessage',
@@ -237,8 +304,8 @@ export class TurnLog {
     // The first replay page can overlap the active turn. Keep the live
     // entry at the earlier position, including any text received meanwhile.
     const entries = new Map<string, Entry>()
-    for (const item of older.values()) entries.set(item.id, item)
-    for (const item of this.values()) entries.set(item.id, item)
+    for (const item of older.values()) entries.set(slotKey(item), item)
+    for (const item of this.values()) entries.set(slotKey(item), item)
     this.rebuild(entries.values())
   }
   revert(before: string) {
@@ -253,7 +320,7 @@ export class TurnLog {
     for (const block of removed) {
       this.groups.delete(block.id)
       for (const item of block.items) {
-        this.slots.delete(item.id)
+        this.slots.delete(slotKey(item))
         invalid.add(item.id)
       }
     }
@@ -284,20 +351,31 @@ export class TurnLog {
       // unlabelled tool events and replies belong to that same bucket.
       this.fallback = item.turnId || item.id
     }
-    const id = item.turnId || item.previewGroup || this.fallback
+    const id = item.turnId || item.previewGroup || this.fallback || (this.fallback = item.id)
     let bucket = this.groups.get(id)
     if (!bucket) {
       bucket = { id, index: this.groups.size, items: [], runningTools: 0 }
       this.groups.set(id, bucket)
     }
     this.invalidate(bucket)
-    this.slots.set(item.id, { bucket, index: bucket.items.length })
+    this.slots.set(slotKey(item), { bucket, index: bucket.items.length })
     bucket.runningTools += activeTool(item)
     bucket.items.push(item)
   }
   apply(p: Event) {
     this.restore()
-    const slot = this.slots.get(p.id)
+    let slot = this.slots.get(slotKey(p))
+    if (!slot && replyEvent(p)) {
+      // Some streams add the turn ID only to the final message, or omit
+      // it on a later text delta. Only reuse the fallback inside its turn.
+      const other = this.slots.get(p.turnId ? p.id : messageKey({ id: p.id, turn: this.fallback }))
+      if (
+        other &&
+        other.bucket.items[other.index].kind === 'agentMessage' &&
+        (!p.turnId || other.bucket.id === p.turnId || other.bucket.id === p.id)
+      )
+        slot = other
+    }
     const old = slot?.bucket.items[slot.index]
     const item = merged(old, p)
     if (!item) return

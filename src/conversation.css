@@ -5,8 +5,8 @@
   inset: clamp(32px, 5cqw + 19px, 40px) 0 0;
   display: flex;
   color: var(--fg);
-  font-size: 15px;
-  line-height: 1.72;
+  font-size: var(--chat-size);
+  line-height: var(--chat-line);
   user-select: text;
   -webkit-user-select: text;
 }
@@ -32,7 +32,7 @@
   overflow-wrap: anywhere;
 }
 .thread-log .thread-column {
-  padding: 24px 0;
+  padding: 8px 0 32px;
 }
 .thread-question {
   width: fit-content;
@@ -108,7 +108,7 @@
   line-height: 1.55;
 }
 .thread-foot {
-  padding: 8px 0 18px;
+  padding: 8px 0 14px;
   max-height: 56%;
   overflow: auto;
 }
@@ -262,6 +262,50 @@
   color: var(--muted);
   gap: 4px;
 }
+.pt-turn article .pt-code {
+  margin: 18px 0;
+  padding: 6px 20px 14px;
+  border-radius: 20px;
+  font-weight: 400;
+}
+.pt-turn article .pt-code > div {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  max-width: none;
+  margin-right: -14px;
+  gap: 1px;
+}
+.pt-turn article .pt-code > div > span {
+  min-width: 0;
+  margin-left: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pt-turn article .pt-code button {
+  width: 36px;
+  height: 36px;
+  color: var(--fg);
+}
+.pt-turn article .pt-code pre {
+  letter-spacing: normal;
+}
+.thread-view .pt-turn article .pt-code pre {
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0;
+  margin: 4px 0 0;
+}
+@container (width < 460px) {
+  .pt-turn article .pt-code {
+    padding-inline: 12px;
+    border-radius: 14px;
+  }
+  .pt-turn article .pt-code > div {
+    margin-right: -6px;
+  }
+}
 .pt-code > div > span {
   flex: 1;
 }
@@ -297,8 +341,10 @@
   color: color-mix(in srgb, var(--fg) 68%, var(--sub));
 }
 .pt-turn article {
-  font-size: 15px;
-  line-height: 1.6;
+  font-size: var(--chat-size);
+  line-height: var(--chat-line);
+  font-weight: var(--chat-weight);
+  letter-spacing: var(--chat-spacing, normal);
 }
 .pt-turn article ul.contains-task-list {
   padding-inline-start: 0;
@@ -307,7 +353,7 @@
 .pt-turn article .task-list-item {
   list-style: none;
   padding-inline-start: 22px;
-  line-height: 1.56;
+  line-height: inherit;
   margin-block: 3px;
 }
 .pt-turn article .task-list-item input[type='checkbox'] {
@@ -340,7 +386,7 @@
   transform: rotate(45deg);
 }
 .pt-turn article p {
-  margin: 0.95em 0;
+  margin: 14px 0;
 }
 .pt-turn article li > p {
   margin: 0.45em 0;
@@ -352,24 +398,24 @@
 }
 .pt-turn article :is(h1, h2, h3, h4) {
   line-height: 1.38;
-  letter-spacing: -0.014em;
+  letter-spacing: -0.01em;
   font-weight: 600;
-  margin: 24px 0 9px;
+  margin: 15px 0 5px;
 }
 .pt-turn article :is(h1, h2, h3, h4) + p {
-  margin-top: 8px;
+  margin-top: 5px;
 }
 .pt-turn article h1 {
   font-size: 23px;
 }
 .pt-turn article h2 {
-  font-size: 21px;
+  font-size: 18px;
 }
 .pt-turn article h3 {
-  font-size: 17.5px;
+  font-size: 16px;
 }
 .pt-turn article h4 {
-  font-size: 16px;
+  font-size: 15px;
 }
 .pt-turn article :is(strong, b) {
   font-weight: 600;
@@ -485,33 +531,25 @@
 .thread-question {
   max-width: 70%;
   padding: 10px 16px;
-  line-height: 1.58;
-  font-size: 14.5px;
+  line-height: 22px;
+  font-size: var(--chat-size);
+  font-weight: var(--chat-weight);
   border-radius: 22px;
-  margin: 30px 0 28px auto;
+  margin: 20px 0 18px auto;
 }
 .thread-column {
   /* The editor's text and the reading column share a baseline and an
      optical edge. Each split (including side chats) is its own container. */
   --margin: clamp(8px, 1.85cqw, 16px);
-  --column: min(768px, 100% - 2 * var(--margin));
+  --column: min(var(--chat-width), 100% - 2 * var(--margin));
   width: var(--column);
 }
-.thread-log .thread-column {
-  width: calc(var(--column) - 28px);
-}
 @container (max-width: 460px) {
-  .thread-log .thread-column {
-    width: calc(var(--column) - 16px);
-  }
   .thread-question {
     max-width: 85%;
   }
 }
 @container (max-width: 310px) {
-  .thread-log .thread-column {
-    width: calc(var(--column) - 8px);
-  }
   .thread-question {
     max-width: 92%;
     padding: 8px 12px;
@@ -526,8 +564,8 @@
   flex-direction: column;
   align-items: stretch;
   background: var(--panel);
-  padding: 12px 9px 8px;
-  gap: 8px;
+  padding: 11px 9px 8px;
+  gap: 7px;
   border-radius: 23px;
   box-shadow:
     0 5px 26px #00000008,
@@ -540,8 +578,9 @@
   padding: 2px 4px;
   min-height: 40px;
   max-height: clamp(48px, 24cqh, 210px);
-  font-size: 14.5px;
-  line-height: 1.5;
+  font-size: var(--chat-size);
+  line-height: 22px;
+  font-weight: var(--chat-weight);
 }
 .thread-editor textarea:placeholder-shown {
   height: 40px;
@@ -557,7 +596,7 @@
   opacity: 1;
 }
 :root[data-theme='gpt-light'] .thread-editor textarea::placeholder {
-  color: color-mix(in srgb, var(--muted) 90%, var(--fg));
+  color: color-mix(in srgb, var(--fg) 27%, var(--panel));
 }
 .thread-editor textarea[data-prediction]::placeholder {
   color: color-mix(in srgb, var(--muted) 68%, var(--fg));
@@ -678,6 +717,7 @@
   }
 }
 .pane:has(.thread-view) {
+  container-name: pt-frame;
   --side-width: clamp(360px, var(--pt-side, 47%), 100% - 360px);
   --bar-h: clamp(32px, 5cqw + 19px, 40px);
 }
@@ -850,11 +890,46 @@
     border: 0;
   }
 }
-.thread-log .thread-column {
-  padding: 16px 0 32px;
-}
 .thread-log .thread-question:first-child {
-  margin-top: 12px;
+  margin-top: 6px;
+}
+.pt-user + .pt-response article,
+.pt-response article > :first-child {
+  margin-top: 0;
+}
+/* The title and the companion share one row only when both panes fit. */
+@container pt-frame (min-width: 761px) {
+  .pane-bar:has(~ .thread-view[data-split='true']:not([data-full='true'])) {
+    /* The panel controls stay at the outer edge. Only the conversation
+       menu belongs next to the title at the inner divider. */
+    position: relative;
+    padding-right: calc(var(--side-width) + 10px);
+    & .pane-actions > button {
+      position: absolute;
+      top: calc((var(--bar-h) - 26px) / 2);
+      right: 10px;
+      z-index: 3;
+    }
+    & .pane-actions > button:has(+ .close-pane) {
+      right: 38px;
+    }
+    &:has(.pane-actions > button) ~ .thread-view .pt-tabs {
+      width: calc(var(--side-width) - 30px);
+      right: 30px;
+    }
+    &:has(.pane-actions > button.close-pane) ~ .thread-view .pt-tabs {
+      width: calc(var(--side-width) - 58px);
+      right: 58px;
+    }
+  }
+  .thread-view[data-split='true']:not([data-full='true']) {
+    & .thread-companion {
+      margin-top: calc(-1 * var(--bar-h));
+    }
+    & :is(.pt-divider, .pt-tabs) {
+      top: calc(-1 * var(--bar-h));
+    }
+  }
 }
 .pt-delivery {
   display: flex;
@@ -1119,6 +1194,16 @@
 .pt-tab-slot .pt-tab[aria-current='true'] {
   background: transparent;
 }
+.pt-tab-slot > .pt-tab:focus-visible {
+  outline: none;
+}
+.pt-tab-slot:has(> .pt-tab:focus-visible) {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 48%, transparent);
+}
+.pt-side-readonly {
+  justify-content: center;
+  padding-block: 12px;
+}
 .pt-tab-slot > .pt-tab {
   min-width: 0;
   flex: 1;
@@ -1150,7 +1235,7 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  margin: -4px 0 18px -5px;
+  margin: -4px 0 2px -5px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -1548,13 +1633,16 @@
   display: flow-root;
   position: relative;
 }
+.pt-turn .pt-response article > :last-child {
+  margin-bottom: 8px;
+}
 .pt-user .thread-question {
-  margin-bottom: 3px;
+  margin-bottom: 1px;
 }
 .pt-user .pt-message-actions {
   justify-content: flex-end;
-  margin: 0 -3px 4px 0;
-  height: 26px;
+  margin: 0 -3px 0 0;
+  height: 21px;
 }
 .pt-user .pt-message-actions,
 .pt-turn:not(:last-of-type) .pt-response .pt-message-actions {
@@ -1733,15 +1821,14 @@
 .pt-lock footer {
   display: flex;
   gap: 6px;
-  border-left: 1px solid var(--line);
-  padding-left: 12px;
+  padding-left: 6px;
 }
 .pt-lock button {
   font-weight: 500;
   padding: 6px 10px;
   border-radius: 9px;
 }
-.pt-lock button:is(:hover, :focus-visible) {
+.pt-lock button:enabled:is(:hover, :focus-visible) {
   background: var(--hover);
 }
 @container (max-width: 575px) {
@@ -1874,13 +1961,15 @@
     animation: pt-title-out 150ms ease-in both;
   }
   .thread-view:not([data-paused]) .pt-shine:not(.pt-cadence) {
+    /* The shared sweep ends at -50%. A non-repeating text background
+       would leave the first half of the label transparent until it loops. */
     background: linear-gradient(
         90deg,
         var(--sub) 25%,
         color-mix(in srgb, var(--bg) 67%, var(--sub)) 37%,
         var(--sub) 50%
       )
-      100% 0 / 200% 100% no-repeat;
+      100% 0 / 200% 100% repeat-x;
     background-clip: text;
     -webkit-background-clip: text;
     color: transparent;
@@ -2422,8 +2511,9 @@
   border: 0;
   resize: none;
   font: inherit;
-  font-size: 14.5px;
-  line-height: 1.55;
+  font-size: var(--chat-size);
+  line-height: 22px;
+  font-weight: var(--chat-weight);
   padding: 2px 3px;
   color: inherit;
   field-sizing: content;
@@ -2498,9 +2588,6 @@
 }
 .pt-user .pt-message-actions time {
   margin: 0 3px 0 0;
-}
-.pt-response:has([data-state='open']) .pt-message-actions {
-  opacity: 1;
 }
 
 .pt-render-error {
@@ -2648,4 +2735,127 @@
   right: 3px;
   top: 3px;
   box-shadow: 0 0 0 1.5px var(--bg);
+}
+.pt-saved-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  margin: 2px 4px 4px 0;
+  background: var(--hover);
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.pt-saved-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: inherit;
+  max-width: 100%;
+  padding: 3px 0;
+  vertical-align: middle;
+}
+.pt-saved-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pt-saved-file:hover span {
+  text-decoration: underline;
+}
+
+.pt-claim {
+  position: relative;
+  display: inline-flex;
+}
+.pt-claim button {
+  background: var(--fg);
+  color: var(--panel);
+}
+.pt-claim button:disabled {
+  pointer-events: none;
+  opacity: 0.4;
+}
+.pt-claim button:enabled:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--fg) 86%, var(--panel));
+}
+.pt-claim-tip {
+  max-width: min(250px, 85vw);
+  z-index: 350;
+  color: var(--panel);
+  background: var(--fg);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 10px;
+  border-radius: 9px;
+  box-shadow: var(--pt-menu-shadow);
+}
+
+.pt-provider-change {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--sub);
+  margin: 1px 0 11px;
+  line-height: 1.5;
+}
+.pt-turn:has(+ .pt-provider-change) .pt-response:last-child .pt-message-actions {
+  margin-bottom: 4px;
+}
+.pt-provider-change::before,
+.pt-provider-change::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(to left, var(--line), transparent);
+}
+.pt-provider-change::after {
+  transform: scaleX(-1);
+}
+.thread-state .pt-continue {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 24px;
+  padding: 0 8px;
+  margin-left: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.thread-state .pt-continue:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.pt-native-queue {
+  display: flex;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 6px 10px;
+  align-items: center;
+}
+.pt-native-queue span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pt-stop-hint {
+  position: fixed;
+  transform: translateY(-100%);
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 2px 9px #0001;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 80;
 }

@@ -4,6 +4,8 @@ import base64
 import json
 import os
 import select
+import socket
+import time
 import subprocess
 import uuid
 
@@ -25,7 +27,16 @@ def exercise(temp, work, exe, bundle):
         executable=exe,
         context="Private station fixture",
     )
+
+    def handoff(op):
+        with socket.socket(socket.AF_UNIX) as endpoint:
+            endpoint.settimeout(3)
+            endpoint.connect(options["transferPath"])
+            endpoint.sendall(op)
+            return endpoint.recv(1)
+
     for attempt in range(2):
+        options["transferPath"] = str(temp / ("station-" + str(attempt) + ".sock"))
         env["PANETIDE_BOOT"] = json.dumps(options)
         with subprocess.Popen(
             ["node", "--input-type=commonjs", "-e", script, "panetide-station"],
@@ -60,8 +71,20 @@ def exercise(temp, work, exe, bundle):
                     options["thread"] = ready["thread"]
                     proc.stdin.write(b'{"op":"models"}\n')
                     assert until("models")[-1]["models"]
+                    deadline = time.monotonic() + 3
+                    while (
+                        not os.path.exists(options["transferPath"])
+                        and time.monotonic() < deadline
+                    ):
+                        time.sleep(0.02)
+                    assert handoff(b"s") == b"i"
                     proc.stdin.write(b'{"op":"send","text":"native station"}\n')
-                    assert "LOCAL_TEST_OK" in str(until("done"))
+                    active = until("working")
+                    assert handoff(b"c") == b"b"
+                    assert "LOCAL_TEST_OK" in str(active + until("done"))
+                    assert handoff(b"s") == b"i"
+                    assert handoff(b"c") == b"y"
+                    until("transferred")
                 else:
                     assert ready["thread"] == options["thread"]
                     assert "native station" in str(history) and "LOCAL_TEST_OK" in str(

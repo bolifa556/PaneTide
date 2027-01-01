@@ -1,3 +1,4 @@
+import { dockRight } from './dockRight'
 import { test, expect, type Page, type Locator } from '@playwright/test'
 import { mockIpc, startChat, splitLegacy } from './ipc'
 const errors: Error[] = []
@@ -7,6 +8,10 @@ test.beforeEach(async ({ page }, info) => {
   await mockIpc(page)
   await page.goto('/')
   await page.locator('.welcome-add').click()
+  if (info.title.startsWith('long sidebars'))
+    await page.evaluate(() => {
+      ;(window as any).extraChats = 500
+    })
   if (info.title.startsWith('search renders only'))
     await page.evaluate(() => (window as any).populateChats(5000))
   if (!/^(login, key selection|server draft cancellation|connection setup stays)/.test(info.title))
@@ -112,10 +117,10 @@ test('sidebar aligns the project and chat text with Desktop spacing', async ({ p
   expect(metrics).toEqual({
     title: 68,
     newChat: 114,
-    group: 13,
-    project: 37,
-    chat: 37,
-    recent: 13,
+    group: 16,
+    project: 40,
+    chat: 40,
+    recent: 16,
     font: '14px',
     row: 30,
     pitch: 31,
@@ -406,12 +411,14 @@ test('failed automatic login preserves an offline panel until the user reconnect
   })
   await page.reload()
   await expect(page.locator('.offline-pane')).toContainText('登录信息已失效')
+  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
   await page.getByText('重试', { exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('登录信息已失效')
   await page.locator('.quick-host:enabled').first().click()
   await expect(page.locator('.server-row').first()).toBeVisible()
-  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
-  await login(page)
+  await enter(page)
+  await expect(page.locator('.xterm-rows').first()).toContainText('OpenAI Codex')
+  expect(await page.evaluate(() => (window as any).stats.attach)).toBe(1)
 })
 test('search renders only nearby rows and finds the final chat', async ({ page }) => {
   await login(page)
@@ -475,7 +482,7 @@ test('local-only wallpaper persists across login and clears', async ({ page }) =
   await page.getByText('清除 SSH 登录凭据', { exact: true }).click()
   await page.locator('.dialog [type=submit]').click()
   await reconnect(page)
-  await expect(page.locator('.login-page')).toBeVisible()
+  await expect(page.locator('.server-row')).toBeVisible()
   expect(await image('.workspace-backdrop')).toBe(firstURL)
   const backdrop = await page.locator('.workspace-backdrop').elementHandle()
   await enter(page)
@@ -801,7 +808,7 @@ test('chat menu has one archive, red delete, cancellation and remote rejection',
   const menu = page.locator('.conversation-menu')
   await expect(menu).not.toContainText(/标为未读|标为已读|更改工作目录|复制工作目录/)
   await expect(menu).not.toContainText('始终保持运行')
-  await expect(menu).toContainText('复制对话 ID')
+  await expect(menu).not.toContainText('复制对话 ID')
   const items = menu.getByRole('menuitem')
   await expect(items.nth(-2)).toHaveText('归档')
   await expect(items.last()).toHaveText('删除')
@@ -875,9 +882,7 @@ test('wheel never sends keys into an unrecognized native screen', async ({ page 
   await expect(page.locator('.history-scroll')).toHaveCount(0)
 })
 
-test('keeps more than four switched terminals for 30 minutes each, with no reattach', async ({
-  page,
-}) => {
+test('keeps switched terminals through idle and moving out of the current pane', async ({ page }) => {
   await page.clock.install()
   await login(page)
   const switchChat = async (n: number) => {
@@ -896,14 +901,15 @@ test('keeps more than four switched terminals for 30 minutes each, with no reatt
   await switchChat(6)
   expect(await stats()).toMatchObject({ attach: 7, detach: 0 })
   await page.clock.fastForward(11 * 60_000)
-  await expect.poll(stats).toMatchObject({ attach: 7, detach: 5 })
+  expect(await stats()).toMatchObject({ attach: 7, detach: 0 })
   await switchChat(0)
-  expect(await stats()).toMatchObject({ attach: 7, detach: 5 })
+  expect(await stats()).toMatchObject({ attach: 7, detach: 0 })
   await page.getByLabel('对话操作', { exact: true }).click()
   await page.getByRole('menuitem', { name: '移出工作区' }).click()
-  await expect.poll(stats).toMatchObject({ detach: 6 })
+  await expect(page.locator('.new-chat')).toBeVisible()
   await switchChat(1)
-  expect(await stats()).toMatchObject({ attach: 8 })
+  await switchChat(0)
+  expect(await stats()).toMatchObject({ attach: 7, detach: 0 })
 })
 
 test('desktop composer keeps native output and routes live slash commands, settings and drafts', async ({
@@ -1704,7 +1710,7 @@ test('settings are independent and the entry screen keeps the selected look', as
   await reconnect(page)
   await expect(page.locator('.app')).toHaveCSS('background-color', tint)
   await page.reload()
-  await reconnect(page)
+  await expect(page.locator('.server-row')).toContainText('已连接')
   await expect(page.locator('.app')).toHaveCSS('background-color', tint)
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'ocean')
   expect(await page.evaluate(() => (window as any).windowOpacity)).toBe(90)
@@ -2111,9 +2117,6 @@ test('abandoning a history request keeps the terminal and the next conversation 
 test('long sidebars keep a fixed scroll extent and usable last chat without mounting every menu', async ({
   page,
 }) => {
-  await page.evaluate(() => {
-    ;(window as any).extraChats = 500
-  })
   await enter(page)
   const list = page.locator('.nav-scroll')
   const tail = page.locator('[data-chat=extra-chat-499]')
@@ -2125,7 +2128,7 @@ test('long sidebars keep a fixed scroll extent and usable last chat without moun
   await expect(page.locator('.chat-block').first()).toBeVisible()
   await expect(tail).toHaveCount(0)
   const before = await move()
-  expect(before).toBeGreaterThan(500 * 32)
+  expect(before).toBeGreaterThan(500 * 31)
   await expect(tail).toBeVisible()
   await tail.click()
   await expect(page.locator('.active .handle')).toHaveText('长列表对话 499')
@@ -2990,8 +2993,9 @@ test('a pane lock protects the chat on selection, new chat and center drops with
   })
   await login(page)
   const lock = async (pane: Locator, name = '锁定面板') => {
-    await pane.locator('.handle').click({ button: 'right' })
-    await page.getByRole('menuitemcheckbox', { name, exact: true }).click()
+    await pane.locator('.handle').click()
+    await page.getByRole('button', { name: '工作区布局', exact: true }).click()
+    await page.locator('.layout-popover').getByRole('button', { name, exact: true }).click()
   }
   const first = page.locator('#pane-chat0')
   const chat = (i: number) => page.locator('[data-chat=chat' + i + ']').last()
@@ -3023,7 +3027,7 @@ test('a pane lock protects the chat on selection, new chat and center drops with
   await page.keyboard.press('Escape')
   await page.reload()
   await expect(first.locator('.pane-lock')).toBeVisible()
-  await lock(first)
+  await lock(first, '解锁面板')
   await chat(2).click()
   await expect(first).toBeHidden()
   await expect(page.locator('#pane-chat2')).toBeVisible()
@@ -4017,7 +4021,6 @@ test('multi-server split, hover, namespace and independent disconnect', async ({
   await expect(page.locator('.quick-host').first()).toContainText('work')
   await snap(page, 'server-add')
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
   await expect(page.locator('.server-row')).toHaveCount(2)
   await page.getByRole('button', { name: 'work', exact: true }).click()
   await page.getByLabel('重命名服务器').click()
@@ -4036,8 +4039,9 @@ test('multi-server split, hover, namespace and independent disconnect', async ({
   await drag(page, chat, page.locator('.pane').first(), 0.93, 0.51)
   await expect(page.locator('.pane')).toHaveCount(2)
   await expect(page.locator('.pane-bar').filter({ hasText: '设计工作站' })).toHaveCount(0)
-  await page.locator('.pane[data-id$="_chat0"] .handle span').hover()
-  await expect(page.locator('.project-info')).toContainText('设计工作站')
+  await finishLayout(page)
+  await page.locator('.pane[data-id$="_chat0"] .agent-stamp').hover()
+  await expect(page.locator('.agent-detail')).toContainText('设计工作站')
   await snap(page, 'server-pane')
   await page.getByLabel('新增项目').click()
   await page.locator('.dialog .folder-button').click()
@@ -4501,9 +4505,7 @@ test('input preference belongs to one conversation across split and reload', asy
   await login(page)
   await page.getByLabel('对话操作').click()
   await page.getByText('切换为终端输入').click()
-  await page.locator('[data-chat=chat1]').first().click({ button: 'right' })
-  await page.getByText('在分屏中打开').hover()
-  await page.getByText('移到右侧').click()
+  await dockRight(page, page.locator('.chat [data-chat=chat1]').first())
   const first = page.locator('#pane-chat0')
   await expect(first.locator('[data-native-input]')).toHaveCount(1)
   await expect(page.locator('.pane.active .compose-input')).toBeVisible()
@@ -5010,7 +5012,7 @@ test('default project path follows typing and existing directories require confi
     ;(window as any).projectExists = true
   })
   await page.getByRole('button', { name: '创建项目' }).click()
-  await expect(page.locator('.dialog')).toContainText('保留其中的文件')
+  await expect(page.locator('.dialog')).toContainText('保留原有文件')
   await snap(page, 'project-existing')
   await page.getByRole('button', { name: '使用现有目录' }).click()
   await expect(page.locator('.project').filter({ hasText: 'Project B' })).toHaveCount(1)

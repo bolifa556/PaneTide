@@ -97,8 +97,66 @@ pub struct Chat {
     pub thread: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<Value>,
     #[serde(default)]
     pub custom_name: bool,
+}
+// Only instance / chat identifiers and the last confirmed public turn are
+// carried by the index, never executable paths or a provider session dump.
+pub(crate) fn validate_transfer(id: Uuid, t: &Value) -> Result<(), String> {
+    let err = "对话接续信息无效";
+    let uuid = |v: &Value| {
+        v.as_str()
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .filter(|k| !k.is_nil())
+            .ok_or(err)
+    };
+    let root = uuid(&t["root"])?;
+    if t.to_string().len() > 65536 {
+        return Err(err.into());
+    }
+    if id != root {
+        if t.as_object().is_none_or(|obj| obj.len() != 1) {
+            return Err(err.into());
+        }
+        return Ok(());
+    }
+    let active = uuid(&t["active"])?;
+    let mut keys = std::collections::HashSet::new();
+    let mut ids = std::collections::HashSet::new();
+    if t["revision"].as_u64().unwrap_or(0) == 0 {
+        return Err(err.into());
+    }
+    for member in t["sessions"].as_array().ok_or(err)? {
+        let key = member["key"]
+            .as_str()
+            .filter(|k| !k.is_empty() && k.len() < 1024 && !k.chars().any(char::is_control))
+            .ok_or(err)?;
+        if !keys.insert(key) || !ids.insert(uuid(&member["id"])?) {
+            return Err(err.into());
+        }
+        if !member["agent"]
+            .as_str()
+            .and_then(Agent::from_id)
+            .is_some_and(|a| a.structured())
+        {
+            return Err(err.into());
+        }
+        for field in ["lastReply", "lastQuestion", "lastMessage"] {
+            if !member[field].is_null()
+                && !member[field]
+                    .as_str()
+                    .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err(err.into());
+            }
+        }
+    }
+    if !ids.contains(&active) || !ids.contains(&root) {
+        return Err(err.into());
+    }
+    Ok(())
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Account {
@@ -474,7 +532,7 @@ fn validate(a: &Account) -> Result<(), String> {
     }
     Ok(())
 }
-fn data_cmd(target: &Target, mut request: Value) -> Result<String, String> {
+pub(crate) fn data_cmd(target: &Target, mut request: Value) -> Result<String, String> {
     use std::io::Read;
     const LIMIT: u64 = 32 * 1024 * 1024;
     request["index"] = true.into();
@@ -1084,6 +1142,7 @@ impl Auth {
             structured: false,
             branch: None,
             native_source: None,
+            transfer: None,
             pinned: false,
             custom_name: false,
             archived: false,
@@ -1130,6 +1189,7 @@ impl Auth {
                 structured: false,
                 branch: None,
                 native_source: None,
+                transfer: None,
                 custom_name: false,
             }],
         };
@@ -1387,6 +1447,12 @@ impl Auth {
                         return Err("当前 Agent 不支持结构化聊天".into());
                     }
                     chat.instance = self.conn.instance;
+                    if let Some(transfer) = &chat.transfer {
+                        if !chat.structured {
+                            return Err("此 Agent 不支持切换对话".into());
+                        }
+                        validate_transfer(chat.id, transfer)?;
+                    }
                     chat.updated = now();
                     if let Some(old) = a.chats.iter_mut().find(|item| item.id == chat.id) {
                         if !matches!(c, Change::Chat { .. }) {
@@ -1397,6 +1463,18 @@ impl Auth {
                         }
                         chat.structured = old.structured;
                         chat.thread = old.thread;
+                        if chat.transfer.is_none() {
+                            chat.transfer.clone_from(&old.transfer)
+                        }
+                        if let (Some(old), Some(new)) = (&old.transfer, &chat.transfer) {
+                            if old["root"] != new["root"]
+                                || old != new
+                                    && new["revision"].as_u64()
+                                        != Some(old["revision"].as_u64().unwrap_or_default() + 1)
+                            {
+                                return Err("对话已在另一台设备切换，请刷新".into());
+                            }
+                        }
                         chat.branch.clone_from(&old.branch);
                         chat.native_source.clone_from(&old.native_source);
                         chat.cwd = old.cwd.clone();
@@ -1412,7 +1490,12 @@ impl Auth {
                         if let Some(branch) = chat.branch.as_ref() {
                             branch.validate()?;
                             if !chat.structured
-                                || chat.agent != Agent::Codex
+                                || (chat.agent != Agent::Codex
+                                    && (!matches!(chat.agent, Agent::Claude | Agent::Antigravity)
+                                        || !branch
+                                            .turn
+                                            .as_deref()
+                                            .is_some_and(|v| v.starts_with("acp:"))))
                                 || !matches!(c,Change::Split{source,..} if *source==branch.source)
                             {
                                 return Err("不能从此对话创建分支".into());

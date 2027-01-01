@@ -1,3 +1,4 @@
+import { dockRight } from './dockRight'
 import { test, expect } from '@playwright/test'
 import { mockIpc } from './ipc'
 for (const theme of ['星云', '潮汐', '晨雾', '浅色', '深色']) {
@@ -95,11 +96,8 @@ test('automatic recovery waits for one in-place challenge across panes', async (
   await page.locator('.quick-host').first().click()
   await page.getByLabel('返回工作区', { exact: true }).click()
   await page.locator('[data-chat=chat0]').first().click()
-  await page.locator('[data-chat=chat1]').first().click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '在分屏中打开' }).hover()
-  // The first SSH frame can arrive while the split submenu is open.
   await expect(page.locator('.xterm-rows').first()).toContainText('OpenAI Codex')
-  await page.getByRole('menuitem', { name: '移到右侧' }).click({ timeout: 5000 })
+  await dockRight(page, page.locator('.chat [data-chat=chat1]').first())
   await expect(page.locator('.pane')).toHaveCount(2)
   await page.addInitScript(() => {
     ;(window as any).testChallenge = true
@@ -114,4 +112,26 @@ test('automatic recovery waits for one in-place challenge across panes', async (
   await expect(page.locator('.pane .termhost')).toHaveCount(2)
   await expect(page.locator('.settings')).toHaveCount(0)
   expect(await page.evaluate(() => (window as any).authCount)).toBe(1)
+})
+test('personal history location follows a verified move', async ({ page }) => {
+  await mockIpc(page)
+  await page.goto('/')
+  await expect(page.locator('.welcome-add')).toBeVisible()
+  await page.getByText('外观设置', { exact: true }).first().click()
+  await page.getByText('设备管理', { exact: true }).first().click()
+  await page.locator('.station-row').first().click()
+  await page.locator('.storage').scrollIntoViewIfNeeded()
+  await expect(page.locator('.history-path')).toContainText('/conversations')
+  await page.locator('.history-path').click()
+  await expect(page.locator('.folder-picker')).toContainText('选择聊天记录存储位置')
+  await page.getByLabel('输入路径').click()
+  await page.getByLabel('目录路径').fill('/Users/test/Documents')
+  await page.getByLabel('目录路径').press('Enter')
+  await expect(page.locator('.folder-path')).toContainText('Documents')
+  await page.locator('.folder-picker .primary').click()
+  await expect(page.locator('.history-path')).toContainText('/Users/test/Documents/conversations')
+  if (process.env.PT_REVIEW)
+    await page.screenshot({
+      path: process.env.PT_REVIEW + '/moved-' + test.info().project.name + '.png',
+    })
 })
