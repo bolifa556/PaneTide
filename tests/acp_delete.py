@@ -2,11 +2,11 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import uuid
+from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src-tauri/src"
 adapter = (
@@ -52,9 +52,10 @@ else:
     record = home / "actions"
     sid = str(uuid.uuid4())
 
-    def run(kind, variant="", identifier=sid):
+    def run(kind, variant="", identifier=sid, check=False):
         record.write_text("")
         req = dict(
+            checkRemoval=check,
             agent=kind,
             cwd=root,
             executable=str(agent),
@@ -71,11 +72,15 @@ else:
             timeout=5,
         )
         assert "private details" not in result.stderr
-        assert (result.returncode == 0 and result.stdout.strip() == "deleted") == (
-            not variant
-        ), result.stderr
+        assert (
+            result.returncode == 0
+            and result.stdout.strip() == ("ready" if check else "deleted")
+        ) == (not variant), result.stderr
         return record.read_text().splitlines()
 
+    assert run("antigravity", check=True) == ["--dry-run " + sid]
+    assert run("qoder", check=True) == []
+    assert not run("qoder", "unsupported", check=True)
     assert run("antigravity") == ["--dry-run " + sid, "--yes " + sid]
     assert run("antigravity", "wrong") == ["--dry-run " + sid]
     assert not run("antigravity", "invalid", "--older-than")

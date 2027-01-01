@@ -2,15 +2,15 @@
 
 把本机、其他个人设备和 SSH 服务器上的编程 Agent 放进同一个工作台。你可以在左边检查本机改动，右边让服务器跑测试，再开一条侧聊核对结果。每个面板独立保留草稿、进度和阅读位置。
 
-## 下载 0.41.1
+## 下载 0.41.2
 
 | 系统 | 下载 ZIP | 解压后打开 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.1/PaneTide-0.41.1-macOS-arm64.zip) | `PaneTide.app` |
-| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.1/PaneTide-0.41.1-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
-| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.1/PaneTide-0.41.1-Linux-x64.zip) | `PaneTide/PaneTide` |
+| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.2/PaneTide-0.41.2-macOS-arm64.zip) | `PaneTide.app` |
+| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.2/PaneTide-0.41.2-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
+| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.2/PaneTide-0.41.2-Linux-x64.zip) | `PaneTide/PaneTide` |
 
-[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.41.1) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
+[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.41.2) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
 
 将整个压缩包解压到有写入权限的本地目录。移动时保留完整文件夹，应用数据随系统账号保存。请从本仓库的 Release 下载，核对校验值并保留系统安全保护。
 
@@ -39,6 +39,10 @@
 
 [深色](docs/0.36/review/workspace-dark.png) · [晨雾](docs/0.36/review/workspace-mist.png) · [星云](docs/0.36/review/workspace-nebula.png) · [潮汐](docs/0.36/review/workspace-ocean.png)
 
+## 0.41.2 对话删除
+
+**删除不再弹出确认框，操作无法撤销。** 点击后，对话立即从列表消失。PaneTide 在后台清理统一聊天记录及这条对话关联的所有 Agent 原生记录。离线设备重新连接后继续处理。[了解删除范围](CONNECTION.md#删除对话)
+
 ## 0.41.1 新功能
 
 - 在「设备管理 → 本机 → 数据与存储」查看聊天记录和临时日志的合计占用，或更改存储位置。删除记录后自动回收空闲空间，仍被其他聊天使用的附件会保留。
@@ -48,7 +52,7 @@
 - 查阅对话和传输文件时，聊天页显示当前操作和完成状态。对话查阅支持关键词、按轮查看和长消息续读。
 - 从回复下方的分支按钮选择目标 Agent。要修改原问题并保留原对话，可以右键问题选择「在新分支中编辑」。选中文字可以引用片段。[界面与验收记录](docs/0.41/CHECKS.md)
 
-## 本次发布同时包含 0.40.0 的功能
+## 0.40.0 新功能
 
 见[实际界面与验收记录](docs/0.40/CHECKS.md)。
 
@@ -100,7 +104,7 @@
 
 **删除聊天会删除原生记录吗？**
 
-默认移除 PaneTide 记录。程序支持删除原生历史时，可以另行勾选。切换过 Agent 的对话只会删除确认框点名的原生记录，其他 Agent 的原生历史保留。原生删除失败会保留记录并提示原因。项目文件由用户管理。
+点击删除会立即从列表移除，无法撤销。后台会清理统一聊天记录和这条对话在各个 Agent 中的原生记录。离线设备重连后继续处理。独立分支和工作区文件不受影响。[删除对话](CONNECTION.md#删除对话)
 
 **Windows 需要重新下载显示组件吗？**
 

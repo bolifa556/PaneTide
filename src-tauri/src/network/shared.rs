@@ -222,6 +222,12 @@ impl Node {
             }
             return Ok(menu);
         }
+        if input["op"] == "removedChats" {
+            let ids = serde_json::from_value(input["ids"].clone()).map_err(|_| "无效的对话列表")?;
+            let auth = auth.clone();
+            drop(locked);
+            return crate::library::replica::removed(&auth, ids, input["nativeOnly"] == true);
+        }
         let mut chats = auth
             .conn
             .profile
@@ -254,12 +260,33 @@ impl Node {
             drop(locked);
             return crate::library::replica::ssh(&auth, id, input["journal"].clone());
         }
+        if input["op"] == "checkRemove" {
+            if prev.is_none() {
+                return Err("对话不存在".into());
+            }
+            crate::terminal::remove_owned(
+                auth,
+                id,
+                d.pool.owner(),
+                input["native"] == true,
+                true,
+                Some(&input["transfer"]),
+            )?;
+            return Ok(Value::Null);
+        }
         if input["op"] == "remove" {
             if prev.is_none() {
                 return Err("对话不存在".into());
             }
             let owner = d.pool.owner();
-            crate::terminal::delete_owned_chat(auth, id, owner, input["native"] == true)?;
+            crate::terminal::remove_owned(
+                auth,
+                id,
+                owner,
+                input["native"] == true,
+                false,
+                input.get("transfer").filter(|v| !v.is_null()),
+            )?;
             return Ok(Value::Null);
         }
         let new = prev.is_none();

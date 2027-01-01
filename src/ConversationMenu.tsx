@@ -254,7 +254,7 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
           {chat.archived ? '恢复到列表' : '归档'}
         </Menu.Item>
       )}
-      <Menu.Item className="danger" onSelect={() => m.setPopup({ kind: 'delete', chat })}>
+      <Menu.Item className="danger" onSelect={() => m.removeChat(chat)}>
         <Trash2 />
         删除
       </Menu.Item>

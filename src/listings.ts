@@ -5,6 +5,7 @@ import type { Account, Chat, Project } from './types'
 import type { draftOrigin } from './drafts'
 export type Listing = {
   scope: string
+  pending?: string[]
   projects: Project[]
   chats: Chat[]
   origin?: ReturnType<typeof draftOrigin>
@@ -33,12 +34,19 @@ export async function listing(id: string, scope: string) {
     req.onerror = () => reject(req.error)
   })
 }
-export async function persist(id: string, scope?: string, p?: Account, origin?: Listing['origin']) {
+export async function persist(
+  id: string,
+  scope?: string,
+  p?: Account,
+  origin?: Listing['origin'],
+  pending?: string[],
+) {
   const db = nativeStore() ? null : await store(true)
   if (p && scope) {
     const chats = p.chats.map(
       ({
         agent,
+        thread,
         instance,
         structured,
         id,
@@ -58,6 +66,7 @@ export async function persist(id: string, scope?: string, p?: Account, origin?: 
         transfer,
       }) => ({
         agent,
+        thread,
         instance,
         structured,
         id,
@@ -77,7 +86,7 @@ export async function persist(id: string, scope?: string, p?: Account, origin?: 
         transfer,
       }),
     )
-    const data = { scope, projects: p.projects, chats, origin }
+    const data = { scope, projects: p.projects, chats, origin, pending }
     if (!db) return put('i:' + id, JSON.stringify(data))
     db.put(data, id)
   } else {

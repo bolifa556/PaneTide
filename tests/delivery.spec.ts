@@ -713,7 +713,6 @@ test('deleting a live chat cancels outbox writes even when detaching pauses queu
   })
   await page.locator('.chat.current [data-chat]').first().click({ button: 'right' })
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-  await page.locator('.dialog.delete .destructive').click()
   await expect(page.locator('.thread-main')).toHaveCount(0)
   await page.waitForTimeout(250)
   expect(await count()).toBe(0)
@@ -811,9 +810,7 @@ test('an upload failure keeps both the failed attachment and a newer input witho
   ).toEqual([])
 })
 
-test('failed permanent deletion releases only its writer, restores the draft and allows retry', async ({
-  page,
-}) => {
+test('an unavailable writer never blocks local removal or opens a dialog', async ({ page }) => {
   const field = await open(page)
   await page.evaluate(() => {
     const w = window as any
@@ -828,33 +825,12 @@ test('failed permanent deletion releases only its writer, restores the draft and
     .first()
     .click({ button: 'right' })
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-  const dialog = page.locator('.dialog.delete')
-  await dialog.locator('label.delete-native').click()
-  await dialog.locator('.destructive').click()
-  await expect(dialog.locator('[role=alert]')).toContainText('另一台设备')
-  await expect(dialog.locator('input[type=checkbox]')).toBeChecked()
-  expect(await page.evaluate(() => (window as any).removalTrace)).toEqual(['release', 'delete'])
-  if (process.env.PT_REVIEW && test.info().project.name === 'mac-webkit') {
-    await dialog.evaluate((el) => Promise.all(el.getAnimations().map((anim) => anim.finished)))
-    await page.screenshot({ path: process.env.PT_REVIEW + '/delete-retry.png' })
-  }
-  await dialog.getByText('取消').click()
-  await page.keyboard.press('Escape')
-  await expect(field).toHaveValue('留在当前面板的草稿')
-  await expect(field).toBeEnabled()
-  await page.evaluate(() => {
-    ;(window as any).failDelete = false
-  })
-  await page.locator('.chat.current [data-chat]').first().click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-  await dialog.locator('.destructive').click()
-  await expect(dialog).toHaveCount(0)
-  expect(await page.evaluate(() => (window as any).removalTrace)).toEqual([
-    'release',
-    'delete',
-    'release',
-    'delete',
-  ])
+  await expect(page.locator('.dialog.delete')).toHaveCount(0)
+  await expect(page.locator('[data-chat="' + target + '"]')).toHaveCount(0)
+  await expect
+    .poll(() => page.evaluate(() => (window as any).removalTrace))
+    .toEqual(['release', 'delete'])
+  await expect(page.getByText('对话已删除', { exact: true })).toBeVisible()
 })
 
 test('an unsent queued message moves with its attachment into a local side draft', async ({ page }) => {

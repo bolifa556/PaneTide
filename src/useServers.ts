@@ -1,8 +1,9 @@
 import { useSshHealth } from './connectionHealth'
 import { preferences } from './desktopStore'
 import { listing, persist, type Listing } from './listings'
-import { forgetServerViews } from './chat/viewState'
-import { clearServerDrafts, draftKey, draftOrigin, matchesOrigin } from './drafts'
+import { removeHistory } from './chat/library'
+import { forgetChatView, forgetServerViews } from './chat/viewState'
+import { discardDraft, clearServerDrafts, draftKey, draftOrigin, matchesOrigin } from './drafts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { loginApi, syncThreads, update } from './api'
@@ -53,11 +54,23 @@ function read(key: string): Saved[] {
   return []
 }
 
+export async function removalConfirmed(slot: Live, id: string, native: boolean) {
+  const binding = slot.c.station
+  const result = binding
+    ? await invoke<unknown>('station_index', {
+        device: binding.device,
+        input: { op: 'removedChats', program: binding.program, ids: [id], nativeOnly: native },
+      })
+    : await onServer(slot.id)<unknown>('removed_chats', { ids: [id], nativeOnly: native })
+  const values = native ? (result as { purged?: string[] })?.purged : result
+  return Array.isArray(values) && values.includes(id)
+}
 export async function stationChange(
   binding: NonNullable<Connection['station']>,
   chat: Chat,
   remove = false,
   native = false,
+  check = false,
 ) {
   const { device, program } = binding
   await invoke('station_index', {
@@ -67,7 +80,7 @@ export async function stationChange(
       id: raw(chat.id),
       branch: chat.branch,
       transfer: chat.transfer,
-      op: remove ? 'remove' : 'save',
+      op: check ? 'checkRemove' : remove ? 'remove' : 'save',
       ...(remove ? { native } : {}),
       name: chat.name,
       pinned: !!chat.pinned,
@@ -315,6 +328,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
   const [editor, edit] = useState<{ id: string; boot: Bootstrap } | null>(null)
 
   const recorded = useRef(new Map<string, Account>())
+  const saving = useRef(new Map<string, Promise<void>>())
   useEffect(() => {
     let cancelled = false
     for (const e of entries) {
@@ -335,7 +349,56 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       const e = entries.find((s) => s.id === id)
       if (!e?.scope || recorded.current.get(id) === c.profile) continue
       recorded.current.set(id, c.profile)
-      void persist(id, e.scope, c.profile, draftOrigin(c)).catch(() => recorded.current.delete(id))
+      const scope = e.scope
+      const write = (saving.current.get(id) ?? Promise.resolve())
+        .then(async () => {
+          const old = await listing(id, scope)
+          const current = new Set(c.profile.chats.map((h) => h.id))
+          const missing = [
+            ...new Set([
+              ...(old?.pending ?? []),
+              ...(old?.chats ?? []).filter((h) => h.structured).map((h) => h.id),
+            ]),
+          ].filter((key) => !current.has(key))
+          if (!recorded.current.has(id)) return
+          // Keep just IDs during a failed check. An empty or filtered index
+          // alone must never authorize removal of a local copy.
+          const origin = draftOrigin(c)
+          await persist(id, scope, c.profile, origin, missing.length ? missing : undefined)
+          if (!missing.length) return
+          const pending: string[] = []
+          for (let i = 0; i < missing.length; i += 128) {
+            const batch = missing.slice(i, i + 128)
+            const ids = batch.map(raw)
+            const result = c.station
+              ? await invoke<string[]>('station_index', {
+                  device: c.station.device,
+                  input: { op: 'removedChats', program: c.station.program, ids },
+                })
+              : await onServer(id)<string[]>('removed_chats', { ids })
+            if (!Array.isArray(result)) throw Error('无法核对删除状态')
+            const confirmed = new Set(result)
+            for (const key of batch) {
+              if (!confirmed.has(raw(key))) {
+                pending.push(key)
+                continue
+              }
+              if (!recorded.current.has(id)) return
+              await removeHistory(key)
+              await discardDraft(draftKey(origin, key))
+              forgetChatView(key)
+            }
+          }
+          if (recorded.current.get(id) === c.profile)
+            await persist(id, scope, c.profile, origin, pending.length ? pending : undefined)
+        })
+        .catch(() => {
+          if (recorded.current.get(id) === c.profile) recorded.current.delete(id)
+        })
+      saving.current.set(id, write)
+      void write.then(() => {
+        if (saving.current.get(id) === write) saving.current.delete(id)
+      })
     }
   }, [entries, connections])
   const live = useRef(list)

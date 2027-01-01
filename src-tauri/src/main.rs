@@ -670,6 +670,7 @@ fn main() {
                 quota::device_quota,
                 storage::usage_local,
                 library::library_query,
+                library::replica::removed_chats,
                 library::replica::sync_history,
                 library::library_file,
                 storage::usage_remote,
@@ -727,6 +728,7 @@ fn main() {
                 terminal::resize_terminal,
                 terminal::ack_terminal,
                 terminal::stop_terminal,
+                terminal::check_removal,
                 terminal::delete_chat,
                 terminal::terminal_status,
                 terminal::sync_threads

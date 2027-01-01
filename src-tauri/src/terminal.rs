@@ -879,18 +879,44 @@ pub async fn stop_terminal(state: crate::servers::Scope, chat_id: Uuid) -> Resul
     })
     .await
 }
+#[cfg(test)]
 pub(crate) fn delete_owned_chat(
     auth: &mut Auth,
     id: Uuid,
     owner: Uuid,
     native: bool,
 ) -> Result<crate::profile::Account, String> {
+    remove_owned(auth, id, owner, native, false, None)
+}
+pub(crate) fn remove_owned(
+    auth: &mut Auth,
+    id: Uuid,
+    owner: Uuid,
+    native: bool,
+    checking: bool,
+    expected: Option<&serde_json::Value>,
+) -> Result<crate::profile::Account, String> {
     use crate::profile::Change;
-    auth.update(&Change::Refresh)?;
+    let visible = auth.update(&Change::Refresh)?;
+    // Removing PaneTide metadata does not launch the provider. Keep the
+    // registered environment and owner checks even if the CLI is unavailable.
     let mut scoped = auth.conn.clone();
+    let row = visible
+        .chats
+        .iter()
+        .find(|row| row.id == id)
+        .ok_or("对话已移除或不属于此账号")?;
+    if !native {
+        scoped.unavailable.retain(|key| *key != row.instance)
+    }
     scoped.select_program(scoped.chat(id)?.instance)?;
     let c = &scoped;
     let chat = c.chat(id)?;
+    if let Some(transfer) = expected {
+        if chat.transfer.as_ref().unwrap_or(&serde_json::Value::Null) != transfer {
+            return Err("对话关联已改变，请重新确认".into());
+        }
+    }
     if native
         && (!c.agent.structured()
             || (c.agent != Agent::Codex && !chat.structured)
@@ -904,7 +930,7 @@ pub(crate) fn delete_owned_chat(
     {
         return Err("无法确认原生记录独属于此对话".into());
     }
-    let mut body = json!({"agent":c.agent,"owner":owner,"id":id,"stop":true,"takeover":false,"delete":true,"native":native,"codex":c.target.codex,"thread":chat.thread});
+    let mut body = json!({"agent":c.agent,"owner":owner,"id":id,"stop":true,"takeover":false,"checkRemoval":checking,"delete":!checking,"native":native,"codex":c.target.codex,"thread":chat.thread});
     if native && c.agent != Agent::Codex {
         if c.agent == Agent::Claude {
             body["adapter"] =
@@ -921,16 +947,49 @@ pub(crate) fn delete_owned_chat(
     let payload = STANDARD.encode(body.to_string());
     let cmd = crate::runtime::command(&c.target, &payload);
     let result = c.target.run(&cmd, vec![])?;
+    if checking {
+        if result.lines().last() != Some("ready") {
+            return Err("未能确认对话是否可删除".into());
+        }
+        return Ok(auth.conn.profile.clone());
+    }
     if result.lines().last() != Some("deleted") {
         return Err("删除未确认，请重新登录后重试".into());
     }
-    auth.update(&Change::Delete { id })
+    if !native && auth.conn.unavailable.contains(&row.instance) {
+        let mut scoped_auth = auth.clone();
+        scoped_auth.conn = scoped;
+        let account = scoped_auth.update(&Change::Delete { id, native })?;
+        auth.conn.profile = scoped_auth.conn.profile;
+        return Ok(account);
+    }
+    auth.update(&Change::Delete { id, native })
+}
+#[tauri::command]
+pub async fn check_removal(
+    state: crate::servers::Scope,
+    chat_id: Uuid,
+    native: bool,
+    transfer: serde_json::Value,
+) -> Result<(), String> {
+    let session = state.session.clone();
+    let owner = state.pool.owner();
+    blocking(move || {
+        let mut guard = session.lock().unwrap();
+        let auth = guard.as_mut().ok_or("请先登录")?;
+        if auth.conn.device.route != owner {
+            return Err("入口已切换".into());
+        }
+        remove_owned(auth, chat_id, owner, native, true, Some(&transfer)).map(|_| ())
+    })
+    .await
 }
 #[tauri::command]
 pub async fn delete_chat(
     state: crate::servers::Scope,
     chat_id: Uuid,
     native: bool,
+    transfer: Option<serde_json::Value>,
 ) -> Result<crate::profile::Account, String> {
     let session = state.session.clone();
     let owner = state.pool.owner();
@@ -940,7 +999,7 @@ pub async fn delete_chat(
         if auth.conn.device.route != owner {
             return Err("入口已切换".into());
         }
-        let account = delete_owned_chat(auth, chat_id, owner, native)?;
+        let account = remove_owned(auth, chat_id, owner, native, false, transfer.as_ref())?;
         Ok(account)
     })
     .await

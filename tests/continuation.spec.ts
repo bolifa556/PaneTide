@@ -417,30 +417,36 @@ test('direct branch and editing in a new branch preserve source, draft and numbe
   await expect(main.locator('.pt-user')).toHaveCount(3)
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(1)
 })
-test('deleting a transferred chat can retry a failed parent removal without purging unselected native histories', async ({
-  page,
-}) => {
-  await open(page)
-  await startTransfer(page, 'Qoder CN')
-  await send(page, '准备清理')
-  await page.evaluate(() => {
-    ;(window as any).failDeleteAt = 2
+for (const mode of ['normal', 'stale', 'return', 'interrupted'] as const) {
+  test('one click removes the full transfer · ' + mode, async ({ page }) => {
+    await open(page)
+    if (mode === 'stale')
+      await page.evaluate(() => {
+        ;(window as any).nativeDelete = false
+      })
+    await startTransfer(page, 'Qoder CN')
+    await send(page, '准备清理')
+    if (mode === 'return') await startTransfer(page, 'Codex')
+    if (mode === 'interrupted')
+      await page.evaluate(() => {
+        ;(window as any).failDeleteAt = 2
+      })
+    await page.locator('.chat.current [data-chat]').first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+    await expect(page.locator('.dialog')).toHaveCount(0)
+    await expect(page.locator('.chat [data-chat=chat0]')).toHaveCount(0)
+    await expect
+      .poll(() => page.evaluate(() => (window as any).deletions?.slice(0, 2).map((d: any) => d.native)))
+      .toEqual([true, true])
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('library:chat0:'))).toBeNull()
+    if (mode === 'interrupted') {
+      await expect
+        .poll(() => page.evaluate(() => (window as any).deletions.map((d: any) => d.chatId).slice(-2)))
+        .toEqual(['chat0', 'chat0'])
+      expect(await page.evaluate(() => (window as any).deletions.length)).toBe(3)
+    }
   })
-  await page.locator('.chat.current [data-chat]').first().click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-  const box = page.getByRole('checkbox', { name: '同时删除 Qoder CN 原生记录' })
-  await expect(box).not.toBeChecked()
-  await box.check()
-  await page.getByText('永久删除', { exact: true }).click()
-  await expect(page.locator('.dialog')).toContainText('测试设备连接已断开')
-  const calls = () => page.evaluate(() => (window as any).deletions)
-  expect((await calls()).map((a: any) => a.native)).toEqual([true, false])
-  await page.locator('.dialog [type=submit]').click()
-  await expect(page.locator('.dialog')).toHaveCount(0)
-  await expect(page.locator('.chat [data-chat=chat0]')).toHaveCount(0)
-  expect((await calls()).map((a: any) => a.chatId).slice(-2)).toEqual(['chat0', 'chat0'])
-  expect(await page.evaluate(() => sessionStorage.getItem('library:chat0:'))).toBeNull()
-})
+}
 
 test('two Codex installations on one server switch by instance and resume the original native record', async ({
   page,

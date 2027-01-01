@@ -1140,6 +1140,9 @@ body.moving .xterm {
   margin-top: 15px;
   padding-top: 14px;
 }
+.delete-native:has(input:disabled) {
+  opacity: 0.48;
+}
 .delete-native input {
   position: absolute;
   width: 16px;
@@ -1181,9 +1184,6 @@ body.moving .xterm {
 }
 .dialog .delete-native + p {
   padding-left: 25px;
-}
-.dialog .removal[data-permanent] p {
-  color: var(--danger);
 }
 .menu [role='menuitem'].danger {
   color: var(--danger);

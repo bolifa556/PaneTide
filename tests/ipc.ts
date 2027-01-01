@@ -1187,7 +1187,12 @@ export async function mockIpc(page: Page) {
               profile: structuredClone(profile),
               catalog: args.revision === w.catalogRevision ? null : cached(),
             }
+          case 'check_removal':
+            ;(w.checkedRemovals ??= []).push(args)
+            if (w.blockRemoval === args.chatId) throw '对话正在使用'
+            return
           case 'delete_chat': {
+            if (w.deletionGate) await w.deletionGate
             ;(w.removalTrace ??= []).push('delete')
             w.deleteCalls = (w.deleteCalls || 0) + 1
             ;(w.deletions ??= []).push(args)
@@ -1332,6 +1337,9 @@ export async function mockIpc(page: Page) {
             return (
               w.quotaData ?? { email: 'alex@example.com', meters: [{ period: 'week', remaining: 86 }] }
             )
+          case 'removed_chats':
+            w.removedCheck = args.ids
+            return w.confirmRemoved || []
           case 'sync_history': {
             if (w.exchange) return w.exchange(args)
             return false
@@ -1519,6 +1527,9 @@ export async function mockIpc(page: Page) {
             return
           }
           case 'station_index': {
+            if (args.input.op === 'checkRemove') return
+            if (args.input.op === 'removedChats')
+              return args.input.ids.filter((id: string) => w.personalDelete?.id === id)
             if (args.input.op === 'lease') {
               if (!w.lease) return { state: 'closed' }
               return w.lease(args.input)

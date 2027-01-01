@@ -65,6 +65,15 @@ def index(write=False):
         )
         db.execute("CREATE INDEX IF NOT EXISTS changes ON chats(rev)")
         db.execute(
+            "CREATE TABLE IF NOT EXISTS removed_chats(id TEXT PRIMARY KEY,native INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID"
+        )
+        if not any(
+            col[1] == "native" for col in db.execute("PRAGMA table_info(removed_chats)")
+        ):
+            db.execute(
+                "ALTER TABLE removed_chats ADD COLUMN native INTEGER NOT NULL DEFAULT 0"
+            )
+        db.execute(
             "CREATE TABLE IF NOT EXISTS mirror(chat TEXT,key TEXT,data TEXT,PRIMARY KEY(chat,key)) WITHOUT ROWID"
         )
     return db
@@ -158,7 +167,7 @@ def exchange(db, chat, msg):
     return dict(ok=True)
 
 
-if "journal" in request:
+if "journal" in request or "removedChats" in request:
     lock = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     fcntl.flock(lock, fcntl.LOCK_EX)
     current = read()
@@ -174,6 +183,22 @@ if "journal" in request:
         )
     ):
         sys.exit("设备连接已更新")
+    if "removedChats" in request:
+        ids = request["removedChats"]
+        if not isinstance(ids, list) or len(ids) > 128:
+            sys.exit("无效的对话列表")
+        native = request.get("nativeOnly") is True
+        with index(True) as db:
+            confirmed = [
+                key
+                for key in ids
+                if db.execute(
+                    "SELECT 1 FROM removed_chats WHERE id=? AND native>=? AND NOT EXISTS (SELECT 1 FROM chats WHERE id=? AND body IS NOT NULL AND rev<=?)",
+                    (key, native, key, current["version"]),
+                ).fetchone()
+            ]
+        print(encode({"purged": confirmed} if native else confirmed))
+        sys.exit(0)
     chat = request["chat"]
     with index(True) as db:
         row = db.execute(
@@ -251,8 +276,16 @@ if data is not None or request.get("migrate"):
     os.fsync(lock)
     if request.get("index") and drop_mirrors:
         with index() as db:
+            for table in ("mirror", "chats"):
+                column = "chat" if table == "mirror" else "id"
+                extra = "" if table == "mirror" else " AND body IS NOT NULL"
+                db.executemany(
+                    f"DELETE FROM {table} WHERE {column}=?{extra}",
+                    ((v,) for v in drop_mirrors),
+                )
             db.executemany(
-                "DELETE FROM mirror WHERE chat=?", ((v,) for v in drop_mirrors)
+                "INSERT OR REPLACE INTO removed_chats(id,native) VALUES(?,?)",
+                ((v, v == request.get("purged")) for v in drop_mirrors),
             )
     print('{"ok":true}')
 else:

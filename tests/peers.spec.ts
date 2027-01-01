@@ -997,14 +997,9 @@ test('bidirectional Codex project edits, detachment and deletion retain the thre
   const remove = async () => {
     await page.locator('[data-chat]').last().click({ button: 'right' })
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-    const box = page.getByRole('checkbox', { name: '同时删除 Codex 原生记录' })
-    await expect(box).not.toBeChecked()
-    return box
   }
-  await (await remove()).check()
-  await page.getByText('取消', { exact: true }).click()
-  await (await remove()).check()
-  await page.getByText('永久删除', { exact: true }).click()
+  await remove()
+  await expect(page.locator('.dialog.delete')).toHaveCount(0)
   await expect
     .poll(() => page.evaluate(() => (window as any).personalDelete))
     .toMatchObject({ native: true, op: 'remove' })

@@ -69,12 +69,13 @@ with tempfile.TemporaryDirectory() as home:
             )
         )
 
-    def save(account, rev, rows, patch=False, removed=()):
+    def save(account, rev, rows, patch=False, removed=(), purged=None):
         return call(
             account,
             expected=rev,
             patch=patch,
             removed=removed,
+            purged=purged,
             write=dict(
                 account=account,
                 version=rev + 1,
@@ -150,3 +151,28 @@ with tempfile.TemporaryDirectory() as home:
 
     with sqlite3.connect(Path(home) / ".panetide/users/Mirror/index.db") as db:
         assert not db.execute("SELECT 1 FROM mirror").fetchone()
+        assert not db.execute(
+            "SELECT 1 FROM chats WHERE id='one' AND body IS NOT NULL"
+        ).fetchone()
+    assert call(
+        "Mirror",
+        removedChats=["one", "unknown"],
+        device="pc",
+        route="r",
+        linkKey="secretMirror",
+    ) == ["one"]
+
+    def confirmed(account):
+        return call(
+            account,
+            removedChats=["one"],
+            nativeOnly=True,
+            device="pc",
+            route="r",
+            linkKey="secret" + account,
+        )
+
+    assert confirmed("Mirror") == {"purged": []}
+    assert save("Purge", 0, [dict(id="one", structured=True)])["ok"]
+    assert save("Purge", 1, [], patch=True, removed=["one"], purged="one")["ok"]
+    assert confirmed("Purge") == {"purged": ["one"]}

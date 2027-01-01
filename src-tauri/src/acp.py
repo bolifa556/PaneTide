@@ -8,6 +8,7 @@ import math
 import os
 import re
 import select
+import shutil
 import stat
 import subprocess
 import sys
@@ -380,7 +381,6 @@ read().catch(()=>process.exit(1))
 
 
 def read_dsh(cwd, session_id):
-    import shutil
 
     node = shutil.which("node")
     if not node:
@@ -2175,6 +2175,8 @@ class AcpConversation:
         if op == "initialize":
             caps = r.get("agentCapabilities") or {}
             self.features = acp_features(self.kind, r)
+            if self.kind == "dsh" and not self.shared:
+                self.features["cliDelete"] = bool(dsh_package(self.executable))
             self.can_image = self.features["images"]
             supported = caps.get("sessionCapabilities") or {}
             self.list_titles = "list" in supported
@@ -2572,11 +2574,96 @@ def control_call(session, pending, deadline, method, **params):
         return updated if updated and "configOptions" not in result else result
 
 
+# DSH 0.4 exposes deleteSession on the official workspace service, not
+# on the ACP connection. Resolve only against the selected installation.
+def dsh_package(exe):
+    if not exe:
+        return None
+    binary = Path(exe).resolve()
+    for root in (
+        binary.parent.parent,
+        binary.parent / "node_modules/@deepseek-ai/dsh",
+        binary.parent.parent / "@deepseek-ai/dsh",
+    ):
+        if (
+            root.name == "dsh"
+            and root.parent.name == "@deepseek-ai"
+            and (root / "lib/profile-boot.js").is_file()
+            and (root.parent / "dsh-workspace/package.json").is_file()
+        ):
+            return root / "package.json"
+    return None
+
+
+DSH_DELETE = r"""
+const {createRequire}=require('node:module')
+const {pathToFileURL}=require('node:url')
+const [anchor,id,mode]=process.argv.slice(1)
+const resolve=createRequire(anchor).resolve
+const load=name=>import(pathToFileURL(resolve('@deepseek-ai/'+name)))
+;(async()=>{
+  const {runProfile}=await load('dsh/profile-boot')
+  const {loadLayeredEnv}=await load('dsh-app-boot')
+  const {WorkspaceRegistry}=await load('dsh-workspace')
+  const {ctx,shutdown}=await runProfile({environment:loadLayeredEnv('dsh'),profile:'acp',patchFiles:[],args:[]})
+  let ok=false
+  try {
+    if(!ctx.workspaceRegistry)await ctx.plugin(WorkspaceRegistry)
+    const store=ctx.sessionPersistence
+    const current=await store.stat(id)
+    if(!store.capabilities().delete || current?.header?.id!==id || typeof ctx.workspaceRegistry.deleteSession!=='function')return
+    if(mode==='delete'){
+      const removed=await ctx.workspaceRegistry.deleteSession(id)
+      if(removed[0]!==id || await store.stat(id))return
+    }
+    ok=true
+    console.log('confirmed '+id)
+  } finally {
+    process.stdin.destroy()
+    await shutdown.shutdown(ok?0:1)
+  }
+})().catch(()=>process.exit(1))
+"""
+
+
+def dsh_delete(exe, cwd, env, sid, checking):
+    anchor = dsh_package(exe)
+    node = shutil.which("node", path=env.get("PATH"))
+    if not anchor or not node or str(uuid.UUID(sid)) != sid:
+        raise ValueError
+    # Keep ACP stdin open until the registry has finished disposing.
+    with subprocess.Popen(
+        [
+            node,
+            "-e",
+            DSH_DELETE,
+            "--",
+            str(anchor),
+            sid,
+            "check" if checking else "delete",
+        ],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as child:
+        try:
+            if (
+                child.wait(timeout=25)
+                or ("confirmed " + sid).encode() not in child.stdout.read().splitlines()
+            ):
+                raise ValueError
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
 def erase_acp(params, session_id, local=False):
     # No history search, title matching, shell interpolation or fallback to
     # session/new. Both native clients must confirm this exact mapped ID.
     kind = params.get("agent")
-    if kind not in ACP_ARGS or kind == "dsh" or not session_id:
+    if kind not in ACP_ARGS or not session_id:
         raise SystemExit("无法确认此 Agent 的原生记录，请仅从 PaneTide 移除")
     exe = params["executable"]
     cwd = params.get("cwd") or os.fspath(Path.home())
@@ -2596,6 +2683,8 @@ def erase_acp(params, session_id, local=False):
         env["PANETIDE_ACP_WORKSPACE"] = hashlib.sha256(
             json.dumps(params["workspaceScope"]).encode()
         ).hexdigest()
+    if kind == "dsh" and not params.get("published") and dsh_package(exe):
+        return dsh_delete(exe, cwd, env, sid, params.get("checkRemoval"))
     if kind == "antigravity":
         if str(uuid.UUID(sid)) != sid:
             raise ValueError
@@ -2615,6 +2704,8 @@ def erase_acp(params, session_id, local=False):
             return proc.stdout.decode(errors="replace")
 
         if params.get("published"):
+            if params.get("checkRemoval"):
+                return
             if clean("panetide-clean", sid).strip() != "deleted":
                 raise ValueError
         else:
@@ -2622,6 +2713,8 @@ def erase_acp(params, session_id, local=False):
             matched = re.findall(r"(?m)^\s*([a-f0-9-]{36})[ \t]", preview)
             if matched != [sid] or "Matched 1 conversation(s)" not in preview:
                 raise ValueError
+            if params.get("checkRemoval"):
+                return
             if "Deleted 1 conversation(s)" not in clean(
                 "conversations", "clean", "--yes", sid
             ):
@@ -2654,6 +2747,8 @@ def erase_acp(params, session_id, local=False):
                 capabilities.get("delete"), dict
             ):
                 raise SystemExit("当前版本不支持原生删除，请仅从 PaneTide 移除")
+            if params.get("checkRemoval"):
+                return
             result = control_call(
                 client, buf, deadline, "session/delete", sessionId=sid
             )
@@ -2675,6 +2770,8 @@ def erase_acp(params, session_id, local=False):
 def delete_native_acp(params, session_id, local=False):
     try:
         erase_acp(params, session_id, local)
+    except AcpLoginRequired:
+        raise SystemExit("请先在设备管理中重新授权，再删除原生记录") from None
     except (TimeoutError, subprocess.TimeoutExpired):
         raise SystemExit("未及时收到原生删除结果，请核对记录后重试") from None
     except (
@@ -2693,7 +2790,7 @@ def delete_native_acp(params, session_id, local=False):
 if __name__ == "__main__" and sys.argv[1:] == ["panetide-erase"]:
     params = json.load(sys.stdin)
     delete_native_acp(params, params["thread"], True)
-    print("deleted")
+    print("ready" if params.get("checkRemoval") else "deleted")
     sys.exit(0)
 
 

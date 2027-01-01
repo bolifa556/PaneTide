@@ -801,7 +801,7 @@ test('right-click on a terminal uses its own selection and pastes only on reques
     .toContain('local-paste')
 })
 
-test('chat menu has one archive, red delete, cancellation and remote rejection', async ({ page }) => {
+test('chat menu deletion is immediate while remote deletion is blocked', async ({ page }) => {
   await login(page)
   const row = page.locator('.nested [data-chat=chat0]')
   await row.click({ button: 'right' })
@@ -822,37 +822,26 @@ test('chat menu has one archive, red delete, cancellation and remote rejection',
       return color
     }),
   )
-  await snap(page, 'menu-clean')
+  await page.evaluate(() => {
+    const w = window as any
+    w.deletionGate = new Promise<void>((r) => {
+      w.resumeDelete = r
+    })
+  })
   await items.last().click()
-  await expect(page.getByRole('checkbox')).not.toBeChecked()
-  await snap(page, 'confirm-delete')
-  await page.getByText('取消', { exact: true }).click()
-  await expect(row).toBeVisible()
-  await page.locator('.chat.current [data-chat]').first().click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-  await page.evaluate(() => {
-    ;(window as any).failDelete = true
-  })
-  await page.locator('.dialog.delete .destructive').click()
-  const warning = page.locator('.dialog.delete [role=alert]')
-  await expect(warning).toContainText('另一台设备')
-  await expect(warning).toBeInViewport()
-  await expect(page.locator('.toast').filter({ hasText: '另一台设备' })).toHaveCount(0)
-  await snap(page, 'delete-error')
-  await page.locator('.delete-native').click()
-  await expect(warning).toHaveCount(0)
-  await page.locator('.dialog.delete .destructive').click()
-  await expect(warning).toBeVisible()
-  await expect(page.getByRole('checkbox')).toBeChecked()
-  await page.locator('.delete-native').click()
-  await expect(row).toBeVisible()
-  await page.evaluate(() => {
-    ;(window as any).failDelete = false
-  })
-  await page.locator('.dialog.delete .destructive').click()
   await expect(row).toHaveCount(0)
-  await expect(page.locator('.empty')).toBeVisible()
-  expect(await page.evaluate(() => (window as any).deleted)).toEqual({ chatId: 'chat0', native: false })
+  await expect(page.locator('.dialog.delete')).toHaveCount(0)
+  const toast = page.locator('.toast.deleted')
+  await expect(toast).toHaveText('对话已删除')
+  await expect(toast.locator('svg')).toHaveCount(1)
+  await expect(toast).toHaveCSS('opacity', '1')
+  await expect(toast).toHaveCSS('pointer-events', 'none')
+  await snap(page, 'chat-deleted')
+  if (process.env.PT_REVIEW && test.info().project.name === 'mac-webkit')
+    await page.screenshot({ path: process.env.PT_REVIEW + '/chat-deleted.png' })
+  await page.evaluate(() => (window as any).resumeDelete())
+  await expect.poll(() => page.evaluate(() => (window as any).deleted?.native)).toBe(true)
+  await expect(toast).toHaveCount(0, { timeout: 6500 })
 })
 test('archived chat can be permanently removed via search', async ({ page }) => {
   await login(page)
@@ -862,12 +851,10 @@ test('archived chat can be permanently removed via search', async ({ page }) => 
   await page.getByText('已归档').click()
   await page.locator('.search-body button').click({ button: 'right' })
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-  await page.getByRole('checkbox').check()
-  await expect(page.locator('.dialog.delete .destructive')).toHaveText('永久删除')
-  await snap(page, 'confirm-permanent')
-  await page.locator('.dialog.delete .destructive').click()
-  await expect(page.locator('.dialog.delete')).toHaveCount(0)
-  expect(await page.evaluate(() => (window as any).deleted)).toEqual({ chatId: 'chat0', native: true })
+  await expect(page.locator('.dialog')).toHaveCount(0)
+  await expect
+    .poll(() => page.evaluate(() => (window as any).deleted))
+    .toEqual({ chatId: 'chat0', native: true })
 })
 
 test('wheel never sends keys into an unrecognized native screen', async ({ page }) => {
@@ -5043,13 +5030,10 @@ test('project removal is opt-in across themes and resets on cancel', async ({ pa
   })
 })
 
-test('retry after local cleanup failure only clears the draft and never repeats server deletion', async ({
-  page,
-}) => {
+test('local cleanup recovers without a second click or repeating server deletion', async ({ page }) => {
   await login(page)
   const row = page.locator('.nested [data-chat=chat0]')
   await row.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await page.evaluate(() => {
     const del = IDBObjectStore.prototype.delete
     IDBObjectStore.prototype.delete = function (key) {
@@ -5061,15 +5045,18 @@ test('retry after local cleanup failure only clears the draft and never repeats 
     }
   })
   const dlg = page.locator('.dialog.delete')
-  await dlg.locator('.destructive').click()
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await expect(row).toHaveCount(0)
-  await expect(dlg.getByRole('alert')).toContainText('草稿清理失败')
-  await expect(dlg).toContainText('对话已删除')
-  await expect(dlg.locator('.destructive')).toHaveCount(0)
-  await expect(dlg.getByRole('checkbox')).toHaveCount(0)
-  await snap(page, 'cleanup-error')
-  await dlg.getByRole('button', { name: '重试清理' }).click()
   await expect(dlg).toHaveCount(0)
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage)
+          .filter((k) => k.endsWith('.removals'))
+          .map((k) => localStorage.getItem(k)),
+      ),
+    )
+    .toEqual(['[]'])
   expect(await page.evaluate(() => (window as any).deleteCalls)).toBe(1)
 })
 

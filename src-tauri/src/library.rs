@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS grant_limits(
   FOREIGN KEY(source,target,peer) REFERENCES grants(source,target,peer) ON DELETE CASCADE
 ) WITHOUT ROWID;
 -- Live turn authorizations and receipts never leave this application process.
+-- Ignore late writer flushes and in-flight replica downloads after removal.
+CREATE TEMP TABLE IF NOT EXISTS removed_here(chat TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TEMP TABLE IF NOT EXISTS live_refs(
   source TEXT NOT NULL,target TEXT NOT NULL,peer TEXT NOT NULL,attempt TEXT NOT NULL,
   send INTEGER NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch()),
@@ -485,9 +487,16 @@ fn apply(db: &mut Connection, q: &Query) -> rusqlite::Result<Value> {
     }
     Ok(Value::Null)
 }
+fn removed_here(db: &Connection, chat: &str) -> rusqlite::Result<bool> {
+    db.prepare_cached("SELECT 1 FROM removed_here WHERE chat=?")?
+        .exists([chat])
+}
 fn apply_tx(tx: &Connection, q: &Query) -> rusqlite::Result<()> {
     let chat = &q.chat;
     let room = &q.room;
+    if q.op != "delete" && removed_here(tx, chat)? {
+        return Ok(());
+    }
     if q.op == "delete" || q.op == "removeRoom" {
         let all = q.op == "delete";
         tx.execute("DELETE FROM words WHERE rowid IN (SELECT rowid FROM turns WHERE chat=? AND (? OR room=?))",params![chat,all,room])?;
@@ -496,6 +505,7 @@ fn apply_tx(tx: &Connection, q: &Query) -> rusqlite::Result<()> {
             params![chat, all, room],
         )?;
         if all {
+            tx.execute("INSERT OR IGNORE INTO removed_here VALUES(?)", [chat])?;
             tx.execute("DELETE FROM bookmarks WHERE chat=?", [chat])?;
             tx.execute("DELETE FROM mirror WHERE chat=?", [chat])?;
             tx.execute(
@@ -844,6 +854,9 @@ fn search(db: &Connection, q: &Query) -> rusqlite::Result<Value> {
 }
 
 fn asset(db: &mut Connection, chat: &str, name: &str, data: &[u8]) -> rusqlite::Result<()> {
+    if removed_here(db, chat)? {
+        return Ok(());
+    }
     let digest = Sha256::digest(data).to_vec();
     let tx = db.transaction()?;
     tx.execute(
@@ -1105,11 +1118,23 @@ mod tests {
                 &query(json!({"op":"write","chat":"keep","turns":[turn]})),
             )
             .unwrap();
-            for _ in 0..2 {
-                asset(&mut db, "remove", "upload:big", &vec![3; 2 * 1024 * 1024]).unwrap();
+            for removed in ["remove", "another"] {
+                asset(&mut db, removed, "upload:big", &vec![3; 2 * 1024 * 1024]).unwrap();
                 let before = size();
-                apply(&mut db, &query(json!({"op":"delete","chat":"remove"}))).unwrap();
+                apply(&mut db, &query(json!({"op":"delete","chat":removed}))).unwrap();
                 assert!(before - size() > 1024 * 1024);
+                // A delayed mount teardown cannot bring back the removed turn or its image.
+                apply(
+                    &mut db,
+                    &query(json!({"op":"write","chat":removed,"turns":[turn]})),
+                )
+                .unwrap();
+                asset(&mut db, removed, "pic:late", b"late").unwrap();
+                assert!(load_asset(&db, removed, "pic:late").unwrap().is_none());
+                assert!(page(&db, &query(json!({"chat":removed}))).unwrap()["turns"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty());
                 assert_eq!(
                     load_asset(&db, "keep", "pic:keep").unwrap().unwrap(),
                     b"safe"

@@ -134,7 +134,8 @@ if exists and not params["takeover"] and not same_owner and (attached() or claim
     print("PANETIDE_IN_USE", file=sys.stderr)
     sys.exit(72)
 if params.get("stop"):
-    deleting = params.get("delete", False)
+    checking = params.get("checkRemoval", False)
+    deleting = checking or params.get("delete", False)
     mapping = lockdir.parent / "threads" / str(uuid.UUID(params["id"]))
     native = None
     is_acp = params.get("agent") in globals().get("ACP_ARGS", {})
@@ -165,8 +166,16 @@ if params.get("stop"):
                 != native
             ):
                 sys.exit("终端关联已改变，已取消删除")
-        elif params.get("thread") or exists:
+        else:
             sys.exit("缺少会话映射，无法安全删除原生记录")
+    if checking:
+        if native:
+            try:
+                link(params["codex"], native, {"action": "delete", "checkOnly": True})  # noqa: F821
+            except (RuntimeError, TimeoutError) as error:
+                sys.exit(str(error))
+        print("ready")
+        sys.exit(0)
     if exists:
         required("kill-session", "-t", target)
     clear_stopped_socket()

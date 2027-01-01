@@ -204,7 +204,7 @@ fn install(
     head: &str,
 ) -> rusqlite::Result<bool> {
     let tx = db.transaction()?;
-    if !Index::load(&tx, chat)?.same(previous) {
+    if removed_here(&tx, chat)? || !Index::load(&tx, chat)?.same(previous) {
         return Ok(false);
     }
     let mut changes = vec![];
@@ -522,6 +522,27 @@ fn exchange(db: &mut Connection, chat: &str, msg: &Value) -> rusqlite::Result<Va
     tx.commit()?;
     Ok(json!({"ok":true}))
 }
+pub(crate) fn remove_host_copy(st: &station::Station, id: &str) -> Result<(), String> {
+    let Some(app) = crate::APP.get() else {
+        return Ok(());
+    };
+    let root = app.state::<Desktop>();
+    if root.data != st.dir {
+        return Err("设备账号已改变".into());
+    }
+    root.library.access(&root.data, |db| {
+        apply(
+            db,
+            &Query {
+                op: "delete".into(),
+                chat: id.into(),
+                ..Default::default()
+            },
+        )
+    })?;
+    root.library.changed.notify_all();
+    Ok(())
+}
 pub(crate) fn station(st: &station::Station, chat: &str, msg: &Value) -> Result<Value, String> {
     let app = crate::APP.get().ok_or("设备尚未就绪")?;
     let root = app.state::<Desktop>();
@@ -543,6 +564,36 @@ pub(crate) fn ssh(auth: &crate::profile::Auth, id: Uuid, msg: Value) -> Result<V
         "linkKey":*auth.peer_key,"journal":msg}),
     )?;
     serde_json::from_str(out.trim()).map_err(|_| "服务器没有返回有效聊天记录".into())
+}
+pub(crate) fn removed(
+    auth: &crate::profile::Auth,
+    ids: Vec<Uuid>,
+    native: bool,
+) -> Result<Value, String> {
+    if ids.len() > 128 {
+        return Err("无效的对话列表".into());
+    }
+    let c = &auth.conn;
+    let out = crate::profile::data_cmd(
+        &auth.storage,
+        json!({"launcher":auth.storage.launcher,
+        "account":c.profile.account,"device":c.device.id,"route":c.device.route,
+        "linkKey":*auth.peer_key,"removedChats":ids,"nativeOnly":native}),
+    )?;
+    serde_json::from_str(out.trim()).map_err(|_| "无法核对已移除的对话".into())
+}
+#[tauri::command]
+pub async fn removed_chats(
+    state: crate::servers::Scope,
+    ids: Vec<Uuid>,
+    native_only: Option<bool>,
+) -> Result<Value, String> {
+    let session = state.session.clone();
+    blocking(move || {
+        let auth = session.lock().unwrap().clone().ok_or("服务器已断开")?;
+        removed(&auth, ids, native_only == Some(true))
+    })
+    .await
 }
 #[tauri::command]
 pub async fn sync_history(

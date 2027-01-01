@@ -3,13 +3,13 @@
 import base64
 import json
 import os
-from pathlib import Path
 import select
 import shutil
 import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 from codex_loopback import loopback
 from structured_session import make_runtime
@@ -108,9 +108,16 @@ with loopback() as (work, home, sock, env):
                     assert foreign[0] and mapping.exists()
                     assert mapping.is_file() and lease.exists()
                     assert "其他" in foreign[2] or "另一" in foreign[2], foreign
-                    with launch(req) as delete:
+                    with launch(dict(req, checkRemoval=True, delete=False)) as probe:
                         time.sleep(0.12)
                         live.stdin.close()
+                        out, err = probe.communicate(timeout=16)
+                        assert (
+                            probe.returncode == 0
+                            and out.strip() == b"ready"
+                            and mapping.exists()
+                        ), (out, err)
+                    with launch(req) as delete:
                         out, err = delete.communicate(timeout=16)
                         assert delete.returncode == 0 and out.strip() == b"deleted", (
                             delete.returncode,
@@ -118,6 +125,11 @@ with loopback() as (work, home, sock, env):
                             err,
                         )
                     assert not mapping.exists() and not lease.exists()
+                    if native:
+                        missing = removed(
+                            dict(req, checkRemoval=True, delete=False, thread=None)
+                        )
+                        assert missing[0] != 0 and "映射" in missing[2], missing
                     check = subprocess.run(
                         [exe, "app-server", "daemon", "version"],
                         cwd=work,

@@ -172,10 +172,8 @@ test('late model controls keep restored messages, manual retry uses the existing
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(1)
   await row.click({ button: 'right' })
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-  await expect(page.getByRole('checkbox', { name: /同时删除 Antigravity 原生记录/ })).not.toBeChecked()
-  await photo(page, 'delete-antigravity', '.dialog')
-  await page.getByRole('button', { name: '原生记录说明' }).click()
-  await expect(page.getByRole('checkbox', { name: /同时删除 Antigravity 原生记录/ })).not.toBeChecked()
+  await expect(row).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => (window as any).deleted?.native)).toBe(true)
 })
 test('native failure details never expose provider output and only affect the current chat', async ({
   page,
@@ -787,7 +785,35 @@ test('reused assistant item IDs jump to the right turn from both search surfaces
   await expect(responses.last()).toHaveAttribute('data-found', 'true')
 })
 
-test('offline removal stays local until the exact account reconnects and never purges native history', async ({
+test('reconnection removes confirmed copies only, never simply because the server list is empty', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    if (sessionStorage.receipt) w.confirmRemoved = ['chat0']
+  })
+  await enter(page)
+  await expect(page.locator('[data-chat="chat0"]').first()).toBeVisible()
+  await page.evaluate(() => {
+    for (const key of Object.keys(sessionStorage).filter((key) => key.startsWith('mockConnection'))) {
+      const c = JSON.parse(sessionStorage.getItem(key)!)
+      c.profile.chats = []
+      c.profile.version++
+      sessionStorage.setItem(key, JSON.stringify(c))
+    }
+    sessionStorage.setItem('library:chat0:', JSON.stringify({ turns: [] }))
+  })
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => (window as any).removedCheck)).toContain('chat0')
+  expect(await page.evaluate(() => sessionStorage.getItem('library:chat0:'))).toBeTruthy()
+  await page.evaluate(() => {
+    sessionStorage.receipt = 'yes'
+  })
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('library:chat0:'))).toBeNull()
+})
+test('offline deletion survives restart and purges native history when the same account reconnects', async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -806,10 +832,9 @@ test('offline removal stays local until the exact account reconnects and never p
   await expect(row).toBeVisible()
   await row.click({ button: 'right' })
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-  await expect(page.getByRole('checkbox', { name: /同时删除/ })).toHaveCount(0)
-  await expect(page.locator('.dialog')).toContainText('先从本机移除')
-  await photo(page, 'offline-remove', '.dialog')
-  await page.locator('.dialog [type=submit]').click()
+  await expect(page.locator('.dialog')).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: '对话已删除' })).toBeVisible()
+  await photo(page, 'offline-remove')
   await expect(row).toHaveCount(0)
   expect(await page.evaluate(() => (window as any).deletions?.length || 0)).toBe(0)
   await page.reload()
@@ -821,6 +846,6 @@ test('offline removal stays local until the exact account reconnects and never p
   await page.reload()
   await expect
     .poll(() => page.evaluate(() => (window as any).deletions?.map((a: any) => [a.chatId, a.native])))
-    .toEqual([['chat0', false]])
+    .toEqual([['chat0', true]])
   await expect(row).toHaveCount(0)
 })

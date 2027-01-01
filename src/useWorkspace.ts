@@ -19,9 +19,9 @@ import { TurnLog, type Entry } from './chat/turnLog'
 import {
   syncHistory,
   cancelHistory,
+  removeHistory,
   historyPage,
   historyLog,
-  historyKey,
   saveHistory,
 } from './chat/library'
 import { branchTitle } from './branchTitle'
@@ -46,7 +46,7 @@ import {
 } from './newChat'
 import type { Rooms } from './chat/room'
 import { preferences } from './desktopStore'
-import { stationChange } from './useServers'
+import { stationChange, removalConfirmed } from './useServers'
 import { Retention } from './chat/retention'
 import { forgetChatView } from './chat/viewState'
 import { discardDraft, pageKey, draftKey, branchDraft } from './drafts'
@@ -62,7 +62,7 @@ import type { useWallpaper } from './wallpaper'
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Account, Chat, Connection, Project, Workspace } from './types'
-import { deleteChat, stop, changeSlot, update, type Change } from './api'
+import { checkRemoval, deleteChat, stop, changeSlot, update, type Change } from './api'
 import {
   applyLook,
   defaults,
@@ -86,7 +86,6 @@ type Popup =
   | { kind: 'stop'; chat: Chat }
   | { kind: 'logout' }
   | { kind: 'directory' }
-  | { kind: 'delete'; chat: Chat }
   | {
       kind: 'transfer'
       chat: Chat
@@ -102,6 +101,11 @@ type LayoutStep = Position & { blanks: ComposePage[] }
 type Removal = {
   id: string
   root: string
+  native?: boolean
+  ids?: string[]
+  local?: boolean
+  draft?: string
+  thread?: string
   scope?: string
   program?: string
   created?: number
@@ -132,6 +136,10 @@ function readLayout(c: Connection, key: string, loading: string[]): Local {
   let raw: Partial<Local> = {}
   try {
     raw = JSON.parse(preferences.getItem(key) ?? '{}') || {}
+    const stored = preferences.getItem(key + '.removals')
+    if (stored != null) raw.removals = JSON.parse(stored)
+    else if (Array.isArray(raw.removals))
+      raw.removals = raw.removals.map((row) => ({ ...row, native: false }))
   } catch {
     /* invalid saved view */
   }
@@ -190,7 +198,7 @@ function readLayout(c: Connection, key: string, loading: string[]): Local {
     defaultAgent: typeof raw.defaultAgent === 'string' ? raw.defaultAgent : undefined,
     projectAgents: raw.projectAgents ?? {},
     removals: Array.isArray(raw.removals)
-      ? raw.removals.filter((r) => r?.id && r.root && (r.scope || r.program))
+      ? raw.removals.filter((r) => r?.id && r.root && (r.scope || r.program || r.local))
       : [],
     nativeLinks: raw.nativeLinks ?? {},
     disconnected: Array.isArray(raw.disconnected)
@@ -324,6 +332,7 @@ export function useWorkspace(
               row.id === raw(h.id) &&
               row.root === raw(h.id) &&
               row.agent === h.agent &&
+              (row.revision == null || row.revision === transferOf(h)?.revision) &&
               row.scope === servers.saved.find((s) => s.id === slotOf(h.id))?.scope &&
               (row.created == null || h.created === row.created),
           ),
@@ -402,6 +411,7 @@ export function useWorkspace(
     if (view !== 'plugins') setPluginPage(null)
   }, [view])
   const [preview, setPreview] = useState<Look | null>(null)
+  const [toastSequence, nextToast] = useState(0)
   const [toast, setToast] = useState(c.loginWarning ?? '')
   const shared = useSharedChoices(stations, servers, setToast, saved)
   useEffect(() => {
@@ -434,6 +444,7 @@ export function useWorkspace(
         attention: () => { side: string; priority: number }[]
         log: () => import('./chat/turnLog').TurnLog
         resumeTransport: () => boolean
+        remove: () => Promise<unknown> | undefined
         release: (stopRunning: boolean) => Promise<() => void>
       }
     >(),
@@ -1756,184 +1767,210 @@ export function useWorkspace(
       setToast(String(e))
     }
   }
-  // Reuse the account's persisted layout and normal removal RPC. A deferred
-  // removal can never delete a provider session, even if its route changes.
-  const applyingRemoval = useRef(false)
-  useEffect(() => {
-    if (!saved.removals.length || applyingRemoval.current || hidden || busy) return
-    const pending = saved.removals.flatMap((marker) => {
-      const row = servers.profile.chats.find(
-        (h) =>
-          raw(h.id) === marker.id &&
-          (!marker.scope || servers.saved.find((s) => s.id === slotOf(h.id))?.scope === marker.scope),
-      )
-      if (!row) return []
-      const slot = servers.get(slotOf(row.id))
-      if (
-        !slot ||
-        !row.structured ||
-        row.agent !== marker.agent ||
-        (marker.scope && servers.saved.find((s) => s.id === slot.id)?.scope !== marker.scope) ||
-        (marker.program && bindingKey(row, slot.c) !== marker.program) ||
-        (marker.created != null && row.created !== marker.created) ||
-        (marker.root !== marker.id && row.transfer?.root !== marker.root)
-      )
-        return []
-      return [{ marker, row, slot }]
-    })
-    if (!pending.length) return
-    applyingRemoval.current = true
-    void (async () => {
-      const done = new Set<Removal>()
-      for (const { marker, row, slot } of pending) {
-        if (marker.revision !== transferOf(row)?.revision) {
-          done.add(marker)
-          setToast('其他设备已更改对话，请重新确认移除')
-          continue
-        }
-        try {
-          if (slot.c.station) {
-            await stationChange(slot.c.station, row, true, false)
-            servers.tabs(slot.id, row, true)
-          } else receive(await deleteChat(row.id, false), slot.id, slot.catalog)
-          done.add(marker)
-        } catch {
-          // Retry on a later connection or index refresh. Do not re-send a purge.
-        }
-      }
-      applyingRemoval.current = false
-      if (done.size) setSaved((s) => ({ ...s, removals: s.removals.filter((row) => !done.has(row)) }))
-    })()
-  }, [servers.profile, saved.removals, hidden, busy])
-  const removeChat = async (chat: Chat, native: boolean, stopRunning: boolean) => {
-    setBusy(true, slotOf(chat.id))
-    let restore: (() => void) | undefined
-    try {
-      const owner = servers.get(slotOf(chat.id))
-      if (native && !owner) throw Error('请先连接原设备，再删除原生记录')
-      const deferred: Removal[] = []
-      const scopeOf = (id: string) => servers.saved.find((s) => s.id === slotOf(id))?.scope
-      if (chat.structured && !owner) {
-        const original = servers.profile.chats.find((h) => h.id === chat.id)
-        const scope = scopeOf(chat.id)
-        if (!scope || !original) throw Error('无法确认原设备，请连接后再移除')
-        deferred.push({
-          id: raw(chat.id),
-          root: raw(chat.id),
-          scope,
-          created: original.created,
-          agent: original.agent,
-          revision: transferOf(original)?.revision,
-        })
-      }
-      const session = liveChats.current.get(chat.id)
-      const t = transferOf(chat)
-      const activeId = raw(runtimeId(chat))
-      const links = t?.sessions.filter((b) => b.id !== raw(chat.id)) ?? []
-      const linked = links.flatMap((b) => {
-        const row = servers.profile.chats.find(
-          (h) => raw(h.id) === b.id && h.transfer?.root === raw(chat.id),
-        )
-        const slot = row && servers.get(slotOf(row.id))
-        // If a previous delete stopped between devices, a connected,
-        // authoritative index can confirm the already removed child.
-        if (
-          !row &&
-          programs().some(
-            (a) =>
-              programKey(a) === b.key &&
-              (a.type === 'server' ||
-                servers.list.some(
-                  (s) => s.c.station?.program === a.program.key && s.c.station.device === a.device.id,
-                )),
-          )
-        )
-          return []
-        if (!slot || !row) {
-          if (native && b.id === activeId) throw Error('请先连接当前 Agent 所在设备，再删除原生记录')
-          deferred.push({
-            id: b.id,
-            root: raw(chat.id),
-            program: b.key,
-            agent: b.agent,
-            created: row?.created,
-            scope: row && scopeOf(row.id),
-          })
-          return []
-        }
-        if (row.agent !== b.agent || bindingKey(row, slot.c) !== b.key)
-          throw Error('对话关联已变化，请先刷新列表')
-        return [{ row, slot }]
-      })
-      if (session) restore = await session.release(stopRunning)
-      for (const { row, slot } of linked) {
-        // The confirmation names one active provider. Never extend that
-        // permission to the retained native histories of other providers.
-        const purge = native && raw(row.id) === activeId
-        if (slot.c.station) {
-          await stationChange(slot.c.station, row, true, purge)
-          servers.tabs(slot.id, row, true)
-        } else receive(await deleteChat(row.id, purge), slot.id, slot.catalog)
-        if (raw(row.id) === activeId) restore = undefined
-        cancelHistory(row.id)
-      }
-      const purge = native && activeId === raw(chat.id)
-      if (!owner && chat.structured) {
-        // The root is removed locally below. Reconnect only sends a non-native removal.
-      } else if (chat.direct) {
-        const binding = servers.get(slotOf(chat.id))?.c.station
-        if (binding) await stationChange(binding, chat, true, purge)
-        servers.tabs(slotOf(chat.id), chat, true)
-      } else
-        receive(await deleteChat(chat.id, purge), slotOf(chat.id), servers.get(slotOf(chat.id))?.catalog)
-      restore = undefined
-      if (deferred.length) setSaved((s) => ({ ...s, removals: [...s.removals, ...deferred] }))
-      clearSwitch(chat.id)
-      cancelHistory(chat.id)
-      let localFailure = false
-      for (const key of [historyKey(chat.id), ...links.map((b) => b.id)]) {
-        await saveHistory(key, { op: 'delete' }).catch(() => {
-          localFailure = true
-        })
-      }
-      setSaved((s) =>
-        s.nativeInput.includes(chat.id)
-          ? { ...s, nativeInput: s.nativeInput.filter((x) => x !== chat.id) }
-          : s,
-      )
-      let pendingDraft = ''
-      const scope = scopeOf(chat.id)
-      const key = owner ? draftKey(owner.c, chat.id) : scope && servers.offlineKey(chat.id, scope)
-      if (key) {
-        try {
-          await discardDraft(key)
-        } catch {
-          pendingDraft = key
-        }
-      }
-      resumeChat(chat.id)
-      taskAlerts.forget(chat.id)
-      forgetChatView(chat.id)
-      bind(chat.id)
-      fresh.current.delete(chat.id)
-      mark(chat.id, false)
-      if (ids(tree).includes(chat.id)) hide(chat.id, true)
-      if (pendingDraft) return pendingDraft
-      setPopup(null)
-      setToast(
-        localFailure
-          ? '对话已删除，本机记录未能完全移除'
-          : deferred.length
-            ? '已从本机移除，连接后同步'
-            : '对话已删除',
-      )
-    } catch (error) {
-      restore?.()
-      throw error
-    } finally {
-      setBusy(false, slotOf(chat.id))
-    }
+  // A click changes the visible list immediately. Serialize snapshots so a late
+  // acknowledgement cannot undo a second deletion or broaden an old request.
+  const queue = useRef(saved.removals)
+  const checkpointQueue = useRef(Promise.resolve())
+  const [wakeRemovals, wake] = useState(0)
+  const draining = useRef(false)
+  const scopeOf = (id: string) => servers.saved.find((s) => s.id === slotOf(id))?.scope
+  function saveRemovals(next: Removal[]) {
+    queue.current = next
+    setSaved((s) => ({ ...s, removals: next }))
+    return persistRemovals(next)
   }
+  function persistRemovals(next: Removal[]) {
+    const write = checkpointQueue.current
+      .catch(() => {})
+      .then(() => preferences.commit(key + '.removals', JSON.stringify(next)))
+    checkpointQueue.current = write
+    void write.catch(() => {})
+    return write
+  }
+  const drainingChats = useRef(new Map<string, Promise<unknown>>())
+  function removeChat(chat: Chat) {
+    const root = raw(chat.id)
+    const original = servers.profile.chats.find((h) => h.id === chat.id) ?? chat
+    const t = transferOf(original)
+    const owner = servers.get(slotOf(chat.id))
+    const scope = scopeOf(chat.id)
+    const draft = owner ? draftKey(owner.c, chat.id) : scope && servers.offlineKey(chat.id, scope)
+    const bindings = t?.sessions ?? [{ id: root, key: '', agent: original.agent }]
+    const markers: Removal[] = bindings.map((b) => {
+      const row =
+        b.id === root
+          ? original
+          : servers.profile.chats.find((h) => raw(h.id) === b.id && h.transfer?.root === root)
+      const slot = row && servers.get(slotOf(row.id))
+      const station = row && servers.saved.find((s) => s.id === slotOf(row.id))?.binding
+      const program =
+        b.key ||
+        (row && (slot || station || row.instance) ? bindingKey(row, slot?.c ?? { station }) : undefined)
+      return {
+        id: b.id,
+        root,
+        agent: b.agent,
+        program,
+        scope: row && scopeOf(row.id),
+        created: row?.created,
+        thread: row?.thread ?? undefined,
+        revision: b.id === root ? t?.revision : undefined,
+        native: !!t || !!chat.structured || chat.agent === 'codex',
+      }
+    })
+    // Local history and drafts are independent of the devices' availability.
+    markers.push({
+      id: root,
+      root,
+      scope,
+      created: original.created,
+      agent: original.agent,
+      local: true,
+      draft,
+      ids: bindings.map((b) => b.id),
+      revision: t?.revision,
+    })
+    const closing = liveChats.current.get(chat.id)?.remove()
+    if (closing)
+      drainingChats.current.set(
+        root,
+        closing.catch(() => {}),
+      )
+    void saveRemovals([...queue.current, ...markers])
+    nextToast((n) => n + 1)
+    setToast('对话已删除')
+    setPopup(null)
+    clearSwitch(chat.id)
+    for (const b of bindings) cancelHistory(b.id === root ? chat.id : b.id)
+    setSaved((s) => ({
+      ...s,
+      nativeInput: s.nativeInput.filter((x) => x !== chat.id),
+      disconnected: s.disconnected.filter((x) => x !== chat.id),
+    }))
+    taskAlerts.forget(chat.id)
+    forgetChatView(chat.id)
+    bind(chat.id)
+    fresh.current.delete(chat.id)
+    mark(chat.id, false)
+    if (ids(tree).includes(chat.id) || originals.includes(chat.id)) hide(chat.id, true)
+    else forget(chat.id)
+  }
+  const retries = useRef(new WeakMap<Removal, { time: number; delay: number; connection?: object }>())
+  useEffect(() => {
+    if (!saved.removals.length || draining.current) return
+    const batch = queue.current
+    const done = new Set<Removal>()
+    let timer = 0,
+      cancelled = false,
+      nextAttempt = Infinity
+    async function attempt(m: Removal, connection: object | undefined, action: () => Promise<void>) {
+      const previous = retries.current.get(m)
+      if (previous && previous.connection === connection && previous.time > Date.now()) {
+        nextAttempt = Math.min(nextAttempt, previous.time)
+        return
+      }
+      try {
+        await action()
+        done.add(m)
+      } catch {
+        const delay = Math.min((previous?.delay ?? 500) * 2, 300000)
+        const time = Date.now() + delay
+        retries.current.set(m, { time, delay, connection })
+        nextAttempt = Math.min(nextAttempt, time)
+      }
+    }
+    async function remote(m: Removal) {
+      const native = m.native === true
+      const row = servers.profile.chats.find(
+        (h) => raw(h.id) === m.id && (!m.scope || scopeOf(h.id) === m.scope),
+      )
+      if (!row) {
+        const slot = servers.list.find((s) =>
+          m.scope
+            ? servers.saved.find((entry) => entry.id === s.id)?.scope === m.scope
+            : s.c.station
+              ? bindingKey({ agent: m.agent }, s.c) === m.program
+              : !!m.program && s.c.profile.chats.some((h) => bindingKey(h, s.c) === m.program),
+        )
+        if (slot)
+          await attempt(m, slot.catalog, async () => {
+            if (!(await removalConfirmed(slot, m.id, native))) throw Error()
+          })
+        return
+      }
+      const slot = servers.get(slotOf(row.id))
+      if (!slot || (native && row.instance && slot.c.unavailable?.includes(row.instance))) return
+      if (
+        row.agent !== m.agent ||
+        (m.program && bindingKey(row, slot.c) !== m.program) ||
+        (m.created != null && row.created !== m.created) ||
+        (m.thread && row.thread !== m.thread) ||
+        (m.root !== m.id && row.transfer?.root !== m.root) ||
+        m.revision !== transferOf(row)?.revision ||
+        (native && !m.scope && !m.program)
+      )
+        return
+      await attempt(m, slot.catalog, async () => {
+        if (native && row.transfer) {
+          if (slot.c.station) await stationChange(slot.c.station, row, true, true, true)
+          else await checkRemoval(row, true)
+        }
+        if (slot.c.station) {
+          await stationChange(slot.c.station, row, true, native)
+          servers.tabs(slot.id, row, true)
+        } else if (row.direct) servers.tabs(slot.id, row, true)
+        else receive(await deleteChat(row.id, native, row.transfer), slot.id, slot.catalog)
+      })
+    }
+    const run = async () => {
+      draining.current = true
+      try {
+        try {
+          await checkpointQueue.current
+        } catch {
+          try {
+            await persistRemovals(queue.current)
+          } catch {
+            nextAttempt = Date.now() + 5000
+            return
+          }
+        }
+        for (const root of new Set(batch.map((m) => m.root))) {
+          const items = batch.filter((m) => m.root === root)
+          await drainingChats.current.get(root)
+          drainingChats.current.delete(root)
+          const cleanup = items.find((m) => m.local)
+          const local =
+            cleanup &&
+            attempt(cleanup, undefined, async () => {
+              await Promise.all([...new Set(cleanup.ids ?? items.map((m) => m.id))].map(removeHistory))
+              if (cleanup.draft) await discardDraft(cleanup.draft)
+            })
+          // Keep the source until its linked sessions have been visited.
+          const work = items
+            .filter((m) => !m.local)
+            .sort((a, b) => Number(a.id === root) - Number(b.id === root))
+          for (const m of work) {
+            if (cancelled) break
+            await remote(m)
+          }
+          await local
+          if (cancelled) break
+        }
+      } finally {
+        draining.current = false
+        if (done.size) void saveRemovals(queue.current.filter((m) => !done.has(m)))
+        else if (cancelled) wake((n) => n + 1)
+        else if (isFinite(nextAttempt))
+          timer = window.setTimeout(() => wake((n) => n + 1), Math.max(0, nextAttempt - Date.now()))
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [servers.profile, servers.saved, saved.removals, wakeRemovals])
   const resumeChat = (id: string) =>
     setSaved((s) =>
       s.disconnected.includes(id) ? { ...s, disconnected: s.disconnected.filter((x) => x !== id) } : s,
@@ -1972,6 +2009,7 @@ export function useWorkspace(
         key,
         JSON.stringify({
           ...saved,
+          removals: undefined,
           tree,
           active,
           zoom,
@@ -2192,6 +2230,7 @@ export function useWorkspace(
     onSubmitted,
     fresh,
     toast,
+    toastSequence,
     setToast,
     saved,
     patch,

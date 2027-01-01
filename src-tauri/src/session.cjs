@@ -147,9 +147,13 @@ async function prepare(request) {
         } while (cursor)
       }
     }
-    for (const threadId of [...seen].reverse()) await call('thread/delete', { threadId })
+    if (!request.checkOnly)
+      for (const threadId of [...seen].reverse()) await call('thread/delete', { threadId })
     ws.close()
-    return process.stdout.write(JSON.stringify({ removed: source }) + '\n', () => process.exit(0))
+    return process.stdout.write(
+      JSON.stringify(request.checkOnly ? { checked: source } : { removed: source }) + '\n',
+      () => process.exit(0),
+    )
   }
   if (request.catalog) {
     const models = await modelsForAccount(call)

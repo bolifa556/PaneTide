@@ -1,12 +1,7 @@
-import { runtimeId, transferOf } from './chat/continuation'
 import { TransferDialog } from './TransferDialog'
 import { InlineError } from './Feedback'
 import { partsOf } from './devicePath'
-import { local, raw, slotOf } from './routes'
-import { discardDraft } from './drafts'
-import { agentTitle, protocol } from './agents'
-import { choiceFor, known, programScope } from './newChat'
-import { Explain } from './RuntimeChecks'
+import { local, slotOf } from './routes'
 import { ChevronRight, Check } from 'lucide-react'
 import { ChatSearch } from './ChatSearch'
 import { Dialog } from 'radix-ui'
@@ -68,66 +63,22 @@ export function Dialogs({ m }: { m: Model }) {
     ? m.stations.list.find((d) => d.id === slot.slice(1))?.name
     : m.servers.name(slot)
   const [nativeKey, setNativeKey] = useState('')
-  const deletion = pop.kind === 'delete' || pop.kind === 'removeProject'
-  const item = pop.kind === 'delete' ? pop.chat : pop.kind === 'removeProject' ? pop.project : undefined
-  const owner = item ? m.servers.get(slotOf(item.id))?.c : undefined
-  const allowOriginal = () => {
-    if (
-      pop.kind !== 'delete' ||
-      !owner ||
-      !m.servers.get(slotOf(runtimeId(pop.chat))) ||
-      (pop.chat.direct && !owner.station)
-    )
-      return false
-    const chat = pop.chat
-    if (chat.pendingSwitch || chat.missingRuntime) return false
-    const t = transferOf(chat)
-    if (
-      t &&
-      !t.sessions.some((s) => s.id === t.active && s.started) &&
-      !m.liveChats.current
-        .get(chat.id)
-        ?.log()
-        .blocks.some((b) => b.items.some((e) => e.runtime === t.active))
-    )
-      return false
-    if (chat.agent === 'codex') return true
-    if (!chat.structured || protocol(chat.agent) !== 'acp' || chat.agent === 'dsh') return false
-    const key = choiceFor(chat, m.servers.get(slotOf(runtimeId(chat)))?.c)
-    const project = m.profile.projects.find((p) => p.id === chat.projectId)
-    const program = m.programs(project).find((p) => p.key === key)
-    const caps = known(programScope(key, m.profile.account, project, program)).caps
-    return !!(caps?.nativeDelete || caps?.cliDelete)
-  }
+  const deletion = pop.kind === 'removeProject'
+  const item = deletion ? pop.project : undefined
   const canDeleteNative =
-    pop.kind === 'delete'
-      ? allowOriginal()
-      : pop.kind === 'removeProject' &&
-        (pop.project.device ? !!pop.project.nativeId : owner?.agent === 'codex')
-  const referenced =
-    pop.kind === 'delete' &&
-    m.profile.chats.some(
-      (h) =>
-        slotOf(h.id) === slotOf(runtimeId(pop.chat)) &&
-        h.branch?.source === raw(runtimeId(pop.chat)) &&
-        !!h.branch.turn,
-    )
-  const native = !!canDeleteNative && !referenced && nativeKey === item?.id
-  const running = pop.kind === 'delete' && !!m.liveChats.current.get(pop.chat.id)?.running()
-
+    !!item && (item.device ? !!item.nativeId : m.servers.get(slotOf(item.id))?.c.agent === 'codex')
+  const native = canDeleteNative && nativeKey === item?.id
   const title = {
     directory: '选择工作目录',
     removeProject: '移除项目？',
     project: pop.kind === 'project' && pop.project ? '重命名项目' : '新增项目',
     search: project ? project.name : '搜索',
     stop: pop.kind === 'stop' && pop.chat.structured ? '断开对话连接？' : '结束远程终端？',
-    delete: '删除对话？',
     transfer: '切换 Agent',
     logout: '清除 SSH 登录凭据？',
     rename: '重命名对话',
   }[pop.kind]
   const [error, report] = useState('')
-  const [cleanup, setCleanup] = useState('')
   const [sending, setSending] = useState(false)
   const busy = m.busy || sending || checking
   const save = (change: Parameters<Model['save']>[0]) => m.save(change, undefined, false, report)
@@ -136,11 +87,6 @@ export function Dialogs({ m }: { m: Model }) {
     setSending(true)
     report('')
     try {
-      if (cleanup) {
-        await discardDraft(cleanup)
-        m.setPopup(null)
-        return
-      }
       await apply()
     } catch (e) {
       report(String(e).replace(/^Error: /, ''))
@@ -149,14 +95,6 @@ export function Dialogs({ m }: { m: Model }) {
     }
   }
   const apply = async () => {
-    if (pop.kind === 'delete') {
-      const key = await m.removeChat(pop.chat, native, running)
-      if (key) {
-        setCleanup(key)
-        report('本机草稿清理失败，可单独重试。')
-      }
-      return
-    }
     if (pop.kind === 'stop') {
       await m.end(pop.chat)
       return
@@ -285,7 +223,7 @@ export function Dialogs({ m }: { m: Model }) {
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
           <div className="title-line" data-global={(pop.kind === 'search' && !project) || undefined}>
-            <Dialog.Title>{cleanup ? '对话已删除' : title}</Dialog.Title>
+            <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close disabled={busy} className="icon" aria-label="关闭">
               <X />
             </Dialog.Close>
@@ -299,14 +237,12 @@ export function Dialogs({ m }: { m: Model }) {
                 void confirm()
               }}
             >
-              {cleanup ? (
-                <div className="removal-name">{item?.name}</div>
-              ) : deletion && item ? (
-                <div className="removal" data-permanent={(native && pop.kind === 'delete') || undefined}>
+              {deletion && item ? (
+                <div className="removal">
                   <div className="removal-name" title={item.name}>
                     {item.name}
                   </div>
-                  {canDeleteNative && !referenced && (
+                  {canDeleteNative && (
                     <div className="delete-choice">
                       <label className="delete-native">
                         <input
@@ -321,35 +257,12 @@ export function Dialogs({ m }: { m: Model }) {
                         <span aria-hidden="true">
                           <Check size={12} strokeWidth={3} />
                         </span>
-                        {pop.kind === 'delete'
-                          ? '同时删除 ' + agentTitle(pop.chat.agent) + ' 原生记录'
-                          : '同时移除 Codex 原生项目'}
+                        同时移除 Codex 原生项目
                       </label>
-                      {pop.kind === 'delete' && (
-                        <Explain label="原生记录">
-                          {transferOf(pop.chat)?.sessions.length &&
-                          transferOf(pop.chat)!.sessions.length > 1
-                            ? '只删除当前 Agent 的原生记录，其他 Agent 的原生记录和工作区文件不受影响。'
-                            : '永久删除 Agent 历史中的这条对话，工作区文件不受影响。'}
-                        </Explain>
-                      )}
                     </div>
                   )}
                   <p role="status">
-                    {running && '删除将中断当前对话和侧聊中的任务。'}
-                    {pop.kind === 'removeProject'
-                      ? native
-                        ? '保留工作区文件和对话。'
-                        : '仅从 PaneTide 移除，保留文件和对话。'
-                      : referenced
-                        ? '独立分支仍在使用原记录，仅从 PaneTide 移除。'
-                        : native
-                          ? '永久删除，无法撤销。'
-                          : pop.kind === 'delete' && pop.chat.structured && !owner
-                            ? '先从本机移除，连接后同步。保留原生记录。'
-                            : pop.kind === 'delete' && pop.chat.direct && !owner?.station
-                              ? '关闭并移除临时终端。'
-                              : '仅从 PaneTide 移除，保留原生记录。'}
+                    {native ? '保留工作区文件和对话。' : '仅从 PaneTide 移除，保留文件和对话。'}
                   </p>
                 </div>
               ) : pop.kind === 'stop' ? (
@@ -416,7 +329,7 @@ export function Dialogs({ m }: { m: Model }) {
               {failure}
               <div className="actions">
                 <Dialog.Close disabled={busy} type="button" className="secondary">
-                  {cleanup ? '关闭' : '取消'}
+                  取消
                 </Dialog.Close>
                 <button
                   type="submit"
@@ -425,32 +338,23 @@ export function Dialogs({ m }: { m: Model }) {
                     (pop.kind === 'project' && (!value.trim() || (!path && !pop.project?.nativeId)))
                   }
                   className={
-                    'primary' +
-                    (!cleanup && ['stop', 'delete', 'removeProject'].includes(pop.kind)
-                      ? ' destructive'
-                      : '')
+                    'primary' + (['stop', 'removeProject'].includes(pop.kind) ? ' destructive' : '')
                   }
                 >
                   {busy && <LoaderCircle className="spin" />}
-                  {cleanup
-                    ? '重试清理'
-                    : pop.kind === 'removeProject'
-                      ? '移除项目'
-                      : pop.kind === 'delete'
-                        ? native
-                          ? '永久删除'
-                          : '删除'
-                        : pop.kind === 'stop'
-                          ? pop.chat.structured
-                            ? '断开连接'
-                            : '结束终端'
-                          : pop.kind === 'logout'
-                            ? '清除并断开'
-                            : pop.kind === 'project' && !pop.project
-                              ? existingDir
-                                ? '使用现有目录'
-                                : '创建项目'
-                              : '保存'}
+                  {pop.kind === 'removeProject'
+                    ? '移除项目'
+                    : pop.kind === 'stop'
+                      ? pop.chat.structured
+                        ? '断开连接'
+                        : '结束终端'
+                      : pop.kind === 'logout'
+                        ? '清除并断开'
+                        : pop.kind === 'project' && !pop.project
+                          ? existingDir
+                            ? '使用现有目录'
+                            : '创建项目'
+                          : '保存'}
                 </button>
               </div>
             </form>

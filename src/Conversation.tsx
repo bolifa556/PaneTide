@@ -2009,6 +2009,17 @@ export default function Conversation({
         return true
       },
       selected: () => selectedOptions(main.settings, main.controls),
+      remove() {
+        if (!alive) return
+        for (const r of list()) {
+          r.delivery.pause()
+          if (r.busy || r.waiting) write({ op: 'stop' }, r)
+        }
+        clearTimeout(retryTimer)
+        close()
+        detached = true
+        return attached.then(() => invoke('detach', { id: conn, drain: true })).then(() => rooms.saved)
+      },
       async release(stopRunning: boolean) {
         const restore = () => {
           if (sessions.get(id) === entry) retry((n) => n + 1)

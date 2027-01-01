@@ -107,6 +107,12 @@ export function cancelHistory(id: string) {
   scheduled.delete(chat)
   destinations.delete(chat)
 }
+export async function removeHistory(id: string) {
+  const chat = historyKey(id)
+  cancelHistory(id)
+  await synchronizing.get(chat)?.catch(() => {})
+  await saveHistory(chat, { op: 'delete' })
+}
 export async function drainHistory() {
   for (const f of flushers) f()
   await Promise.all(writing.values())

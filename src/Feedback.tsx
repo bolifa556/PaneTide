@@ -1,5 +1,5 @@
 import { Popover } from 'radix-ui'
-import { Ellipsis } from 'lucide-react'
+import { Ellipsis, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef } from 'react'
 import { CircleAlert, Info, X } from 'lucide-react'
 import { Disclosure } from './Disclosure'
@@ -116,13 +116,21 @@ export function Toast({
 }) {
   const warning =
     error ?? /无法|失败|出错|未能|未保存|异常|不可用|超时|已断开|[Ee]rror|拒绝|不足/.test(message)
+  const deleted = message === '对话已删除'
   const dismiss = useRef(close)
   dismiss.current = close
   useEffect(() => {
     if (warning) return
-    const timer = window.setTimeout(() => dismiss.current(), 3600)
+    const timer = window.setTimeout(() => dismiss.current(), deleted ? 5000 : 3600)
     return () => clearTimeout(timer)
-  }, [warning, message])
+  }, [warning, message, deleted])
+  if (deleted)
+    return (
+      <div role="status" className="feedback toast deleted">
+        <Trash2 size={16} aria-hidden />
+        {message}
+      </div>
+    )
   return (
     <InlineError className="toast" message={message} quiet={!warning}>
       <button type="button" className="icon" aria-label="关闭提示" onClick={close}>

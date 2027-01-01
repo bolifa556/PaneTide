@@ -27,6 +27,7 @@ if TYPE_CHECKING or __name__ != "__main__":
         acp_command,
         acp_features,
         control_call,
+        dsh_package,
     )
 
 
@@ -122,6 +123,8 @@ def query_menu(exe, kind, folder):
             caps = init.get("agentCapabilities") or {}
             supported = caps.get("sessionCapabilities") or {}
             features = acp_features(kind, init)
+            if kind == "dsh":
+                features["cliDelete"] = bool(dsh_package(exe))
             # Older agy releases implement removal only via the CLI. Probe
             # the selected executable during discovery, never on chat open.
             if kind == "antigravity" and not features.get("nativeDelete"):
@@ -151,7 +154,13 @@ def query_menu(exe, kind, folder):
             ):
                 # Antigravity does not list an unused session. For providers
                 # that save one, delete only the opaque ID returned by this call.
-                result = call("session/new", cwd=folder, mcpServers=[])
+                try:
+                    result = call("session/new", cwd=folder, mcpServers=[])
+                except (AcpLoginRequired, ValueError):
+                    # Keep the handshake even if catalog access needs login.
+                    if features.get("nativeDelete") or features.get("cliDelete"):
+                        return {"caps": features}
+                    raise
                 sid = _session_id(result["sessionId"], kind)
                 method = (
                     "session/delete"
@@ -172,6 +181,8 @@ def query_menu(exe, kind, folder):
             session.configure(result)
             fields = list(session.controls.values())
             if not fields or (kind == "antigravity" and not session.model):
+                if features.get("nativeDelete") or features.get("cliDelete"):
+                    return {"caps": features}
                 raise ValueError
             for field in fields:
                 if field["field"] not in ("model", "effort"):
@@ -222,7 +233,7 @@ def menu_snapshot(exe, kind, root):
     digest = hashlib.sha256(json.dumps(partition).encode()).hexdigest()
     path = directory / ("menu-" + digest + ".json")
     stamp = [
-        8,
+        9,
         globals().get("PT_APP_VERSION", ""),
         os.getenv("CLAUDE_CONFIG_DIR", ""),
         os.getenv("QODERCN_CONFIG_DIR", ""),

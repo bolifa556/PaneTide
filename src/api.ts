@@ -69,5 +69,19 @@ export const syncThreads = (revision: string, slot = '', manual = false, knownVe
   })
 export const stop = (chatId: string) =>
   onServer(slotOf(chatId))<void>('stop_terminal', { chatId: raw(chatId) })
-export const deleteChat = (chatId: string, native: boolean) =>
-  onServer(slotOf(chatId))<Account>('delete_chat', { chatId: raw(chatId), native })
+export const checkRemoval = (row: import('./types').Chat, native: boolean) =>
+  onServer(slotOf(row.id))<void>('check_removal', {
+    chatId: raw(row.id),
+    native,
+    transfer: row.transfer ?? null,
+  })
+export const deleteChat = (
+  chatId: string,
+  native: boolean,
+  transfer?: import('./types').Chat['transfer'],
+) =>
+  onServer(slotOf(chatId))<Account>('delete_chat', {
+    chatId: raw(chatId),
+    native,
+    ...(transfer ? { transfer } : {}),
+  })

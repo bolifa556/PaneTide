@@ -196,7 +196,9 @@ export default function Workspace({
       <RunningTools b={device} m={model} />
       <AppUpdate model={model} />
       {model.popup && next === undefined && <Dialogs key={model.popup.kind} m={model} />}
-      {model.toast && <Toast message={model.toast} close={() => model.setToast('')} />}
+      {model.toast && (
+        <Toast key={model.toastSequence} message={model.toast} close={() => model.setToast('')} />
+      )}
       <div hidden className="drop-shadow" ref={drag.shadow} />
     </div>
   )

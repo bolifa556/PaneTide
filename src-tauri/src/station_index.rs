@@ -12,9 +12,16 @@ pub(crate) fn db(st: &Station) -> Result<Connection, String> {
     }
     let c = Connection::open(path).map_err(|e| e.to_string())?;
     c.execute_batch("PRAGMA busy_timeout=2500; PRAGMA secure_delete=FAST;
+ CREATE TABLE IF NOT EXISTS removed_chats(owner TEXT,program TEXT,id TEXT,native INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS transfers(owner TEXT,program TEXT,id TEXT,body TEXT,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS branches(owner TEXT,program TEXT,id TEXT,source TEXT,turn TEXT,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS sessions(owner TEXT,program TEXT,id TEXT,title TEXT,created INTEGER,updated INTEGER,pinned INTEGER,archived INTEGER,native TEXT UNIQUE,started INTEGER DEFAULT 0,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;").map_err(|e|e.to_string())?;
+    if c.prepare("SELECT native FROM removed_chats LIMIT 0")
+        .is_err()
+    {
+        c.execute_batch("ALTER TABLE removed_chats ADD COLUMN native INTEGER NOT NULL DEFAULT 0")
+            .map_err(|e| e.to_string())?;
+    }
     crate::native::schema(&c).map_err(|e| e.to_string())?;
     Ok(c)
 }
@@ -58,13 +65,21 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
         return Err("设备已停止共享".into());
     }
     let op = input["op"].as_str().unwrap_or("");
-    let _lock = matches!(op, "sync" | "nativeWrite" | "projects" | "remove")
-        .then(|| st.history_lock.lock().unwrap());
+    let _lock = matches!(
+        op,
+        "sync" | "nativeWrite" | "projects" | "remove" | "checkRemove" | "journal"
+    )
+    .then(|| st.history_lock.lock().unwrap());
     let info = st.info(remote);
     let p = info
         .agents
         .iter()
-        .find(|p| p.key == program && p.problem.is_empty())
+        .find(|p| {
+            p.key == program
+                && (p.problem.is_empty()
+                    || (matches!(op, "remove" | "checkRemove" | "removedChats")
+                        && input["native"] != true))
+        })
         .ok_or("程序不可用")?;
     if op == "models" {
         let agent = st
@@ -119,6 +134,29 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
     }
     let owner = index_owner(st, owner);
     let mut conn = db(st)?;
+    if op == "removedChats" {
+        let ids = input["ids"]
+            .as_array()
+            .filter(|r| r.len() <= 128)
+            .ok_or("无效的对话列表")?;
+        let native = input["nativeOnly"] == true;
+        let mut check=conn.prepare("SELECT 1 FROM removed_chats WHERE owner=?1 AND program=?2 AND id=?3 AND native>=?4 AND NOT EXISTS (SELECT 1 FROM sessions WHERE owner=?1 AND program=?2 AND id=?3)").map_err(|e|e.to_string())?;
+        let mut result = Vec::new();
+        for item in ids {
+            let id = item.as_str().ok_or("无效的对话编号")?;
+            if check
+                .exists(params![owner, program, id, native])
+                .map_err(|e| e.to_string())?
+            {
+                result.push(id)
+            }
+        }
+        return Ok(if native {
+            json!({"purged":result})
+        } else {
+            json!(result)
+        });
+    }
     if op == "nativeWrite" {
         if owner != st.id {
             return Err("仅允许已关联的个人设备同步".into());
@@ -196,7 +234,7 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
         }
         return crate::native::busy(st, Uuid::parse_str(&id).unwrap(), None).map(Value::Bool);
     }
-    if op == "remove" {
+    if op == "remove" || op == "checkRemove" {
         // A just-detached reader can still own the writer guard while its
         // process drains. Reserve it across both deletion and index removal.
         let chat = Uuid::parse_str(&id).unwrap();
@@ -217,6 +255,24 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
             .optional()
             .map_err(|e| e.to_string())?
             .ok_or("对话已移除或不属于当前用户")?;
+        if !input["transfer"].is_null() || op == "checkRemove" {
+            let transfer = conn
+                .query_row(
+                    "SELECT body FROM transfers WHERE owner=? AND program=? AND id=?",
+                    params![owner, program, id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if transfer
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .unwrap_or(Value::Null)
+                != input["transfer"]
+            {
+                return Err("对话关联已变化，请重新确认".into());
+            }
+        }
         let full = if p.kind == "codex" {
             native
                 .as_deref()
@@ -247,14 +303,14 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
                     &st.dir,
                     &exe.path,
                     thread,
-                    &json!({"action":"delete"}),
+                    &json!({"action":"delete","checkOnly":op=="checkRemove"}),
                 )?;
             } else {
                 let thread = native
                     .as_deref()
                     .ok_or("缺少原生记录，请仅从 PaneTide 移除")?;
                 let cwd = st.directory();
-                let mut args = json!({"agent":p.kind,"thread":thread,"id":chat,"executable":exe.path,"cwd":cwd});
+                let mut args = json!({"agent":p.kind,"thread":thread,"id":chat,"executable":exe.path,"cwd":cwd,"checkRemoval":op=="checkRemove"});
                 if p.kind == "claude" {
                     args["adapter"] = crate::claude::adapter(None, Some(&st.dir), false)?;
                 }
@@ -272,12 +328,23 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
                     },
                     55,
                 )?;
+                if op == "checkRemove" && answer.trim() == "ready" {
+                    return Ok(Value::Null);
+                }
                 if answer.trim() != "deleted" {
                     return Err("未收到原生删除确认".into());
                 }
             }
         }
+        if op == "checkRemove" {
+            return Ok(Value::Null);
+        }
         let conn = conn.transaction().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR REPLACE INTO removed_chats(owner,program,id,native) VALUES(?,?,?,?)",
+            params![owner, program, id, input["native"] == true],
+        )
+        .map_err(|e| e.to_string())?;
         if let Some(thread) = full {
             if input["native"] != true {
                 // Only a retained provider history can return on a later sync.
@@ -312,12 +379,22 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
         )
         .map_err(|e| e.to_string())?;
         conn.commit().map_err(|e| e.to_string())?;
+        if owner == st.id && remote {
+            crate::library::replica::remove_host_copy(st, &id)?;
+        }
     } else if op == "save" {
         let title = input["name"]
             .as_str()
             .filter(|v| !v.trim().is_empty() && v.len() <= 512 && !v.chars().any(char::is_control))
             .ok_or("标题无效")?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
+        if tx
+            .prepare("SELECT 1 FROM removed_chats WHERE owner=? AND program=? AND id=?")
+            .and_then(|mut q| q.exists(params![owner, program, id]))
+            .map_err(|e| e.to_string())?
+        {
+            return Err("对话已移除".into());
+        }
         if !input["transfer"].is_null() {
             let data = &input["transfer"];
             profile::validate_transfer(Uuid::parse_str(&id).unwrap(), data)?;
@@ -1046,7 +1123,32 @@ mod tests {
             next.get_argv().last().unwrap().to_str().unwrap(),
             native.to_string()
         );
+        query(
+            &st,
+            "first",
+            json!({"op":"checkRemove","program":key,"id":chat}),
+        )
+        .unwrap();
+        assert_eq!(
+            query(&st, "first", list.clone())
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         query(&st, "first", json!({"op":"remove","program":key,"id":chat})).unwrap();
+        let check = json!({"op":"removedChats","program":key,"ids":[chat,Uuid::new_v4()]});
+        assert_eq!(query(&st, "first", check.clone()).unwrap(), json!([chat]));
+        assert_eq!(query(&st, "second", check).unwrap(), json!([]));
+        let native = json!({"op":"removedChats","program":key,"ids":[chat],"nativeOnly":true});
+        assert_eq!(query(&st, "first", native).unwrap(), json!({"purged":[]}));
+        assert!(query(
+            &st,
+            "first",
+            json!({"op":"save","program":key,"id":chat,"name":"late"})
+        )
+        .is_err());
         assert_eq!(query(&st, "first", list).unwrap(), json!([]));
         std::fs::remove_dir_all(path).unwrap();
     }

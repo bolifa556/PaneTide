@@ -12,6 +12,7 @@ def link(exe, thread, project, bundle=None):
     action = project.get("action", "link")
     thread = str(uuid.UUID(thread)) if thread != "-" else None
     cmd = [exe, "app-server"]
+    checking = project.get("checkOnly") is True
     if action == "delete" and thread:
         import base64
         import gzip
@@ -44,7 +45,9 @@ def link(exe, thread, project, bundle=None):
             response = subprocess.run(
                 [node, "--input-type=commonjs", "-e", code],
                 cwd=Path.home(),
-                input=json.dumps(dict(socket=str(socket), remove=thread)).encode()
+                input=json.dumps(
+                    dict(socket=str(socket), remove=thread, checkOnly=checking)
+                ).encode()
                 + b"\n",
                 capture_output=True,
                 env={k: v for k, v in os.environ.items() if not k.startswith("NODE_")},
@@ -55,7 +58,7 @@ def link(exe, thread, project, bundle=None):
                 raise RuntimeError("独立分支仍在使用这段历史，请仅从 PaneTide 移除")
             if result.get("error") == "busy":
                 raise RuntimeError("对话或侧聊仍在运行")
-            if result.get("removed") != thread:
+            if result.get("checked" if checking else "removed") != thread:
                 raise RuntimeError("原生记录未确认删除，请先刷新")
             return thread
     proc = subprocess.Popen(
@@ -175,6 +178,8 @@ def link(exe, thread, project, bundle=None):
                             or page["data"][-1]["createdAt"] < current["createdAt"]
                         ):
                             break
+            if checking:
+                return thread
             for item in reversed(pending):
                 call("thread/delete", dict(threadId=item))
             return thread

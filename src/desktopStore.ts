@@ -19,6 +19,12 @@ export const preferences = {
     delete prefs[key]
     void put(keyFor(key)).catch(() => window.dispatchEvent(new Event('panetide:save-failed')))
   },
+  // Durable operations must reach the store before remote work is dispatched.
+  async commit(key: string, value: string) {
+    if (!prefs) return localStorage.setItem(key, value)
+    await put(keyFor(key), value)
+    prefs[key] = value
+  },
   setItem(key: string, value: string) {
     if (!prefs) return localStorage.setItem(key, value)
     if (prefs[key] === value) return

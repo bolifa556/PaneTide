@@ -36,7 +36,10 @@ export function programKey(a: ProgramOption) {
       : 'device:' + a.device.id + ':' + a.program.key
   return 'ssh:' + (a.instance || a.server.c.instance || a.key)
 }
-export function bindingKey(chat: Chat, c: Connection) {
+export function bindingKey(
+  chat: Pick<Chat, 'agent' | 'instance'>,
+  c: Pick<Connection, 'station' | 'instance'>,
+) {
   const d = c.station
   if (d) return d.program.startsWith('ssh:') ? d.program : 'device:' + d.device + ':' + d.program
   return 'ssh:' + (chat.instance || c.instance || chat.agent)

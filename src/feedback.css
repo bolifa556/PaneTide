@@ -161,6 +161,39 @@
     0 10px 30px #00000014;
   border-radius: 13px;
 }
+.feedback.toast.deleted {
+  top: 16px;
+  right: 16px;
+  left: auto;
+  transform: none;
+  align-items: center;
+  pointer-events: none;
+  padding: 10px 14px;
+  box-shadow: 0 4px 12px #0000001a;
+}
+.feedback.toast.deleted > svg {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  color: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion='true'] .feedback.toast.deleted {
+    animation: removed-notice 5s both;
+  }
+}
+@keyframes removed-notice {
+  0%,
+  100% {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+  4%,
+  96% {
+    opacity: 1;
+    translate: 0;
+  }
+}
 .feedback.toast .feedback-line {
   flex-wrap: nowrap;
   align-items: flex-start;

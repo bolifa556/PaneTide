@@ -588,6 +588,7 @@ fn write_remote(
     mut a: Account,
     key: &[u8; 32],
     base: Option<&Account>,
+    purged: Option<Uuid>,
 ) -> Result<Option<Account>, String> {
     validate(&a)?;
     let version = a.version;
@@ -608,7 +609,7 @@ fn write_remote(
     }
     let out = data_cmd(
         t,
-        json!({"account":a.account,"launcher":t.launcher,"expected":version,"write":record,"removed":removed,"patch":prior.is_some()}),
+        json!({"account":a.account,"launcher":t.launcher,"expected":version,"write":record,"removed":removed,"purged":purged,"patch":prior.is_some()}),
     )?;
     let reply: Value =
         serde_json::from_str(out.lines().last().unwrap_or_default()).map_err(|_| "远程保存失败")?;
@@ -972,7 +973,7 @@ fn activate_inner(
             .filter(|r| !r.is_nil());
         account.devices.retain(|d| d.id != device.id);
         account.devices.push(device.clone());
-        if let Some(updated) = write_remote(&storage, account, &peer_key, None)? {
+        if let Some(updated) = write_remote(&storage, account, &peer_key, None, None)? {
             break updated;
         }
         conflicts += 1;
@@ -1087,6 +1088,7 @@ pub enum Change {
     #[serde(skip_deserializing)]
     Delete {
         id: Uuid,
+        native: bool,
     },
     Split {
         chat: Chat,
@@ -1262,7 +1264,7 @@ impl Auth {
                     .map_or(self.conn.instance, |(key, _, _)| key)
             }
             Change::Chat { chat } => self.conn.chat(chat.id)?.instance,
-            Change::Move { id, .. } | Change::Delete { id } => self.conn.chat(*id)?.instance,
+            Change::Move { id, .. } | Change::Delete { id, .. } => self.conn.chat(*id)?.instance,
             _ => self.conn.instance,
         })
     }
@@ -1433,7 +1435,7 @@ impl Auth {
                         chat.updated = now();
                     }
                 }
-                Change::Delete { id } => {
+                Change::Delete { id, .. } => {
                     a.chats.retain(|h| {
                         h.id != *id
                             || h.instance != self.conn.instance
@@ -1618,9 +1620,16 @@ impl Auth {
                 validate(&a)?;
                 crate::server_sync::push(&self.conn, c, &mut a)?;
             }
-            if let Some(written) =
-                write_remote(&self.storage, a, &self.peer_key, Some(&self.conn.profile))?
-            {
+            if let Some(written) = write_remote(
+                &self.storage,
+                a,
+                &self.peer_key,
+                Some(&self.conn.profile),
+                match c {
+                    Change::Delete { id, native: true } => Some(*id),
+                    _ => None,
+                },
+            )? {
                 if let Some(me) = written.devices.iter().find(|d| d.id == self.conn.device.id) {
                     self.conn.device.name.clone_from(&me.name);
                 }
@@ -1815,7 +1824,11 @@ mod tests {
             second
         );
         assert_eq!(
-            auth.route_change(&Change::Delete { id: q.id }).unwrap(),
+            auth.route_change(&Change::Delete {
+                id: q.id,
+                native: false
+            })
+            .unwrap(),
             second
         );
         assert_eq!(
@@ -2065,6 +2078,7 @@ pub(crate) mod live {
         let deleted = a
             .update(&Change::Delete {
                 id: updated.chats[0].id,
+                native: false,
             })
             .unwrap();
         assert!(deleted.chats.is_empty());
