@@ -39,7 +39,7 @@ async fn pipe() -> (TcpStream, TcpStream) {
     );
     (a.unwrap(), b.unwrap().0)
 }
-async fn connect(
+pub(super) async fn connect(
     a: &Arc<Node>,
     b: &Arc<Node>,
     kind: PathKind,

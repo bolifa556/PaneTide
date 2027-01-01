@@ -190,16 +190,56 @@ pub fn local_page(page: serde_json::Value) -> serde_json::Value {
     #[cfg(unix)]
     page
 }
+// Initial picker navigation only. Never recover an explicit open or a write.
+pub(crate) fn initial_directory(
+    root: &std::path::Path,
+    home: &std::path::Path,
+    confined: bool,
+) -> std::path::PathBuf {
+    for path in root.ancestors() {
+        // Avoid jumping to the filesystem root of a missing mount.
+        if path != root
+            && (path.parent().is_none()
+                || matches!(path.to_str(), Some("/Volumes" | "/mnt" | "/media")))
+        {
+            break;
+        }
+        if let Ok(dir) = path.canonicalize() {
+            if confined && !dir.starts_with(home) {
+                break;
+            }
+            if dir.read_dir().is_ok() {
+                return dir;
+            }
+        }
+    }
+    home.to_owned()
+}
 pub fn display(path: &std::path::Path) -> String {
     let text = path.to_string_lossy();
     #[cfg(windows)]
     if let Some(drive) = text.strip_prefix(r"\\?\").filter(|p| absolute(p)) {
-        return drive.into();
+        return drive.replace('/', "\\");
     }
+    #[cfg(windows)]
+    return text.replace('/', "\\");
+    #[cfg(not(windows))]
     text.into_owned()
 }
 #[cfg(test)]
 mod path_tests {
+    #[test]
+    fn first_open_uses_nearest_existing_folder_without_creating_it() {
+        let base = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let home = home.canonicalize().unwrap();
+        let missing = home.join("PaneTide").join("workspace");
+        assert_eq!(super::initial_directory(&missing, &home, false), home);
+        assert_eq!(super::initial_directory(&base, &home, true), home);
+        assert!(!missing.exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
     #[test]
     fn long_acp_client_is_not_one_exec_argument() {
         let mut cmd = super::python_command();

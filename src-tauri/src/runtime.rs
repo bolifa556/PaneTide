@@ -105,6 +105,8 @@ pub(crate) fn chat_channel(t: &Target) -> Result<std::process::Command, String> 
 
 #[derive(Deserialize, serde::Serialize)]
 pub struct Browse {
+    #[serde(default)]
+    pub(crate) initial: bool,
     pub(crate) path: String,
     pub(crate) create: Option<String>,
     project: Option<String>,
@@ -161,7 +163,7 @@ pub async fn browse_directory(
         check_path(&request.path)?;
         if let Some(name)=request.create.as_ref(){if name.len()>255 || name.contains('/') || name.chars().any(char::is_control){return Err("文件夹名称无效".into())}}
         if request.filter.len()>1024{return Err("请缩短搜索条件".into())}
-        let body=json!({"path":request.path,"includeFiles":request.include_files,"hidden":request.hidden,"filter":request.filter,"offset":request.offset,"create":request.create});
+        let body=json!({"path":request.path,"initial":request.initial,"includeFiles":request.include_files,"hidden":request.hidden,"filter":request.filter,"offset":request.offset,"create":request.create});
         let result=folders.read(&t,(route,picker),body)?;
         if !session.lock().unwrap().as_ref().is_some_and(|a|a.conn.device.route==route){return Err("入口已切换".into())}
         Ok(result)
@@ -747,6 +749,7 @@ pub async fn browse_program(
                 &request.filter,
                 request.hidden,
                 request.offset,
+                request.initial,
             );
         };
         check_path(&request.path)?;

@@ -2,7 +2,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { Peer, type DataConnection } from 'peerjs'
 import type { DirectPlan } from './useStations'
 
-// Only an explicit rendezvous or a previously paired direct device loads this
+// Only an enabled network plugin or an explicit direct request loads this
 // module. Supplying our own ICE list prevents the PeerJS default TURN fallback.
 const stunOnly: RTCConfiguration = {
   iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }, { urls: 'stun:stun.l.google.com:19302' }],
@@ -44,6 +44,13 @@ function connect(plan: DirectPlan) {
     const interval = Math.min(invitation ? 8000 : 60000, 1200 * Math.pow(2, Math.min(attempt++, 6)))
     timer = window.setTimeout(start, interval + Math.random() * 400)
   }
+  const offer = (owner: Peer, target: string, reverse = false) =>
+    owner.connect(target, {
+      label: 'ptd1',
+      serialization: 'raw',
+      reliable: true,
+      metadata: plan.automatic ? { reverse } : undefined,
+    })
   const bind = (conn: DataConnection, owner: Peer) => {
     if (owner !== peer || connection || conn.serialization !== 'raw' || conn.label !== 'ptd1') {
       conn.close()
@@ -51,7 +58,20 @@ function connect(plan: DirectPlan) {
     }
     connection = conn
     clearTimeout(timer)
-    timer = window.setTimeout(retry, 16000)
+    // A stalled ICE negotiation can retry in the other direction on the
+    // same signaling socket. Never change the authenticated pairing roles.
+    if (!dial && plan.automatic && conn.metadata?.reverse === false) {
+      timer = window.setTimeout(() => {
+        if (connection !== conn || entry.active || peer !== owner) return
+        connection = undefined
+        conn.close()
+        try {
+          bind(offer(owner, conn.peer, true), owner)
+        } catch {
+          retry()
+        }
+      }, 8000)
+    } else timer = window.setTimeout(retry, 20000)
     const id = crypto.randomUUID()
     let closed = false,
       bytes = 0
@@ -72,13 +92,13 @@ function connect(plan: DirectPlan) {
     conn.on('close', close)
     conn.on('error', close)
     conn.on('open', () => {
-      if (closed || peer !== owner) return
+      if (closed || peer !== owner || connection !== conn) return
       clearTimeout(timer)
       entry.active = true
       const data = new Channel<ArrayBuffer>()
       data.onmessage = (chunk) => {
         if (closed) return
-        if (!chunk.byteLength || !conn.open || conn.dataChannel.bufferedAmount > 2 * 1024 * 1024) {
+        if (!chunk?.byteLength || !conn.open || conn.dataChannel.bufferedAmount > 2 * 1024 * 1024) {
           close()
           return
         }
@@ -129,20 +149,39 @@ function connect(plan: DirectPlan) {
       })
       peer = owner
       owner.on('call', (call) => call.close())
-      owner.on('error', () => {
+      owner.on('error', (error) => {
+        // A candidate can arrive before the answer. Keep the signaling
+        // socket available for a reverse offer until the handshake deadline.
+        if (plan.automatic && connection && error.type === 'webrtc') return
         if (peer === owner && !entry.active) retry()
       })
       owner.on('disconnected', () => {
         if (peer === owner && !entry.active) retry()
       })
       owner.on('connection', (conn) => {
-        if (dial) conn.close()
-        else bind(conn, owner)
+        if (dial) {
+          if (
+            !plan.automatic ||
+            peer !== owner ||
+            entry.active ||
+            !connection ||
+            conn.peer !== mailbox ||
+            conn.metadata?.reverse !== true ||
+            conn.label !== 'ptd1' ||
+            conn.serialization !== 'raw'
+          ) {
+            conn.close()
+            return
+          }
+          const old = connection
+          connection = undefined
+          old.close()
+        }
+        bind(conn, owner)
       })
       owner.on('open', () => {
         if (peer !== owner) return
-        if (dial)
-          bind(owner.connect(mailbox, { label: 'ptd1', serialization: 'raw', reliable: true }), owner)
+        if (dial) bind(offer(owner, mailbox), owner)
         else clearTimeout(timer)
       })
       timer = window.setTimeout(retry, 16000)
@@ -150,7 +189,14 @@ function connect(plan: DirectPlan) {
       retry()
     }
   }
-  timer = window.setTimeout(start, invitation ? 10 : 2800)
+  timer = window.setTimeout(start, invitation && !plan.automatic ? 10 : 2800)
+}
+
+// Recreate pending ICE candidates after a route change. Healthy streams
+// remain attached until the transport reports that they are closed.
+export function refreshNetwork() {
+  for (const entry of links.values()) if (!entry.active) entry.stop()
+  reconcile([...wanted.values()])
 }
 
 export function reconcile(plans: DirectPlan[]) {

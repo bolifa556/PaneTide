@@ -1,5 +1,8 @@
 // The selected folder can be on a different OS from this WebView.
 export const windowsPath = (path: string) => /^[a-z]:[\\/]/i.test(path)
+// Format only at the display boundary. Remote POSIX names may contain literal backslashes.
+export const displayPath = (path: string) =>
+  windowsPath(path) || path.startsWith('\\\\') ? path.replaceAll('/', '\\') : path
 export const deviceSeparator = (path: string) => (windowsPath(path) && path[2] === '\\' ? '\\' : '/')
 export const driveRoot = (path: string) => (windowsPath(path) ? path.slice(0, 3) : '/')
 export const partsOf = (path: string) => path.split(windowsPath(path) ? /[\\/]/ : '/').filter(Boolean)

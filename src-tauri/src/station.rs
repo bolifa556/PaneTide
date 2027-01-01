@@ -361,6 +361,7 @@ pub fn browse(
     filter: &str,
     hidden: bool,
     offset: u32,
+    initial: bool,
 ) -> Result<serde_json::Value, String> {
     use serde_json::json;
     let k = json!(kind);
@@ -419,6 +420,11 @@ pub fn browse(
             "folders":[name], "files":[name], "writable":false,
         })));
     }
+    let root = if initial {
+        crate::platform::initial_directory(&root, &home(), false)
+    } else {
+        root
+    };
     let mut entries = Vec::new();
     let needle = filter.to_lowercase();
     for item in root
@@ -701,7 +707,11 @@ impl Station {
             }
             #[cfg(not(test))]
             {
-                home().join("Documents/PaneTide/workspace")
+                #[cfg(windows)]
+                let documents = dirs::document_dir().unwrap_or_else(|| home().join("Documents"));
+                #[cfg(not(windows))]
+                let documents = home().join("Documents");
+                documents.join("PaneTide").join("workspace")
             }
         } else {
             PathBuf::from(dir)
@@ -1035,7 +1045,7 @@ mod tests {
     fn paste_program_selects_a_file_without_executing_it() {
         let p = std::env::current_exe().unwrap();
         let path = p.to_str().unwrap();
-        let page = browse(path, profile::Agent::Codex, false, "", false, 0).unwrap();
+        let page = browse(path, profile::Agent::Codex, false, "", false, 0, false).unwrap();
         assert_eq!(page["path"], p.parent().unwrap().to_str().unwrap());
         assert_eq!(page["selected"], p.file_name().unwrap().to_str().unwrap());
         assert_eq!(page["files"][0], page["selected"]);

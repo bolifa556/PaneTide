@@ -1,4 +1,5 @@
-//! Opt-in WebRTC direct transport. PeerJS only performs rendezvous; the ICE
+//! The network plugin or a manual opt-in enables this WebRTC transport.
+//! PeerJS only performs rendezvous. The ICE
 //! configuration on the client contains STUN, never TURN. The webview carries
 //! opaque bytes. A data channel is not a device identity or an authorization.
 use super::*;
@@ -13,6 +14,7 @@ pub(super) struct Plan {
     mailbox: String,
     dial: bool,
     invitation: bool,
+    automatic: bool,
     #[serde(skip)]
     device: Option<String>,
 }
@@ -43,25 +45,25 @@ impl Node {
         if self.closing.load(Ordering::Acquire) {
             return vec![];
         }
+        let automatic = self.internet.id().is_some();
         let mut plans = vec![];
-        if let Some(p) = self
-            .pair
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|p| p.valid() && p.direct && !p.waiting && p.candidate.is_none())
+        if let Some(p) =
+            self.pair.lock().unwrap().as_ref().filter(|p| {
+                p.valid() && (automatic || p.direct) && !p.waiting && p.candidate.is_none()
+            })
         {
             plans.push(Plan {
                 key: p.token.to_string(),
                 mailbox: format!("pt1-{}", &p.code[..4]),
                 dial: !p.offer,
                 invitation: true,
+                automatic,
                 device: None,
             })
         }
         let peers = self.book.lock().unwrap().peers.clone();
         for (id, peer) in peers {
-            if !peer.direct || self.best(&id).is_some_and(|l| l.kind != PathKind::Internet) {
+            if (!automatic && !peer.direct) || self.best(&id).is_some() {
                 continue;
             }
             plans.push(Plan {
@@ -69,6 +71,7 @@ impl Node {
                 dial: self.station.id > id,
                 mailbox: address(&self.station.id, &id),
                 invitation: false,
+                automatic,
                 device: Some(id),
             });
         }
@@ -141,6 +144,7 @@ pub async fn rtc_open(
         };
         tokio::select! {_=upstream=>{},_=downstream=>{},_=closed.changed()=>{}}
         node.direct.0.lock().unwrap().remove(&id);
+        // Close a losing WebRTC attempt, including one rejected during authentication.
         let _ = data.send(Response::new(Vec::<u8>::new()));
     });
     Ok(())

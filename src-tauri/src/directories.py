@@ -31,8 +31,15 @@ def main(req):
     raw = req["path"]
     if not raw or not (raw.startswith(("/", "~/")) or raw == "~"):
         sys.exit("请使用 / 或 ~/ 开头的服务器路径")
-    parent = Path(raw).expanduser().resolve(strict=True)
     home = Path.home().resolve()
+    parent = Path(raw).expanduser()
+    if req.get("initial") and not req.get("verify") and req.get("create") is None:
+        while not (parent.is_dir() and os.access(parent, os.R_OK | os.X_OK)):
+            if parent == home or parent == parent.parent:
+                parent = home
+                break
+            parent = parent.parent
+    parent = parent.resolve(strict=True)
     if parent != home and home not in parent.parents:
         sys.exit("只能选择自己家目录下的文件夹")
     if parent == home and req.get("verify"):

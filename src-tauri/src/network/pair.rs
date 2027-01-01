@@ -58,6 +58,7 @@ impl Pair {
     pub fn view(&self) -> Value {
         json!({"mode":if self.offer{"offer"}else{"join"},"code":&*self.code,
  "expires":profile::now()+self.deadline.saturating_duration_since(Instant::now()).as_millis() as u64,"notice":self.notice,
+ "dialFailed":self.notice == internet::DIAL_FAILED,
  "name":self.candidate.as_ref().map(|c|&c.0),"waiting":self.waiting,"direct":self.direct})
     }
 }
@@ -94,6 +95,7 @@ impl Node {
             p.candidate = None;
             p.waiting = false;
             drop(pair);
+            self.internet.updated.notify_one();
             self.changed()
         }
     }

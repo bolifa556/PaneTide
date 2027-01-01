@@ -7,7 +7,7 @@ use std::{
 use uuid::Uuid;
 
 pub fn location() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".panetide/desktop"))
+    dirs::home_dir().map(|h| h.join(".panetide").join("desktop"))
 }
 #[cfg(not(all(debug_assertions, feature = "ui-tests", target_os = "macos")))]
 pub fn init(old: &Path) -> io::Result<PathBuf> {

@@ -192,6 +192,14 @@ if r.get("find"):
     print(json.dumps(index))
     sys.exit(0)
 
+if req.get("initial") and not r["choose"] and not parent.is_file():
+    while not (parent.is_dir() and os.access(parent, os.R_OK | os.X_OK)):
+        if parent.parent == Path("/"):
+            parent = Path.home()
+            break
+        if parent.parent == parent:
+            break
+        parent = parent.parent
 if r["choose"]:
     chosen = parent
     if parent.is_dir():

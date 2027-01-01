@@ -455,6 +455,12 @@ const FOLDERS: &str = r#"
 set -e
 umask 077
 case "$1" in "~") d="$HOME";; "~/"*) d="$HOME/${1#??}";; *) d="$1";; esac
+if [ "${3:-}" = 1 ] && [ -z "$2" ]; then
+  while [ ! -r "$d" ] || [ ! -x "$d" ] || [ ! -d "$d" ]; do
+    d=${d%/*}
+    if [ -z "$d" ]; then d="$HOME"; break; fi
+  done
+fi
 cd -P "$d" 2>/dev/null || { echo '目录不可访问，请检查路径和权限' >&2;exit 1; }
 if [ -n "$2" ];then
   if [ -e "./$2" ] || [ -L "./$2" ];then echo '文件夹已存在' >&2;exit 1;fi
@@ -483,7 +489,7 @@ pub(crate) fn folders(
             return Err("路径或名称无效".into());
         }
         return crate::bridge::folders(
-            &json!({"path":req.path,"create":req.create,"filter":req.filter,"hidden":req.hidden,"offset":req.offset}),
+            &json!({"path":req.path,"initial":req.initial,"create":req.create,"filter":req.filter,"hidden":req.hidden,"offset":req.offset}),
             false,
         );
     }
@@ -498,7 +504,13 @@ pub(crate) fn folders(
     {
         return Err("请选择有效目录或文件夹名称".into());
     }
-    let out = runtime(state, target, FOLDERS, &[&req.path, name], 15)?;
+    let out = runtime(
+        state,
+        target,
+        FOLDERS,
+        &[&req.path, name, if req.initial { "1" } else { "0" }],
+        15,
+    )?;
     let (_, tail) = out.split_once("\nPT_DIR\t").ok_or("无法读取文件夹列表")?;
     let payload = tail
         .strip_suffix("PT_END\n")

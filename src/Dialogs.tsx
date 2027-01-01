@@ -56,7 +56,9 @@ export function Dialogs({ m }: { m: Model }) {
   useEffect(() => {
     if (pop.kind !== 'project' && pop.kind !== 'directory') return
     if (pop.kind === 'project' && !pop.project && !device)
-      void session.read({ path: initialDirectory, filter: '', hidden: false })
+      void session
+        .read({ path: initialDirectory, initial: true, filter: '', hidden: false })
+        .catch(() => {})
     return () => session.close()
   }, [session])
   const targetName = slot.startsWith('@')

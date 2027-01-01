@@ -1,3 +1,4 @@
+import { displayPath } from './devicePath'
 import { InlineError } from './Feedback'
 import { useEffect, useState } from 'react'
 import { preferences } from './desktopStore'
@@ -55,11 +56,11 @@ export function RuntimeDirectory({
       </span>
       <button
         className="directory-row"
-        title={value}
+        title={displayPath(value)}
         aria-label="选择运行环境安装位置"
         onClick={() => choose(true)}
       >
-        <span>{value}</span>
+        <span>{displayPath(value)}</span>
         <ChevronRight />
       </button>
       {open && (
@@ -68,7 +69,7 @@ export function RuntimeDirectory({
           slot={slot}
           destination={target}
           purpose="environment"
-          initial={home}
+          initial={value || home}
           close={() => choose(false)}
           choose={async (path, where) => {
             if (!!target.native !== !!where.native) throw Error('请切换到当前运行位置再选择目录')
@@ -91,7 +92,7 @@ export function Components({ components }: { components: Report['components'] })
           {v.name}{' '}
           <Explain label={v.name}>
             <b>{v.source}</b>
-            <span>{v.path}</span>
+            <span>{displayPath(v.path)}</span>
           </Explain>
         </span>
       }

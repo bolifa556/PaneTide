@@ -1,7 +1,7 @@
 //! DNS-SD carries a random identifier and the public rendezvous number only.
 //! A pairing code, a name, and all Agent data stay off the multicast channel.
 use super::*;
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{DaemonEvent, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::net::{Ipv4Addr, SocketAddr};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -71,6 +71,7 @@ pub async fn run(node: &Arc<Node>) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let daemon = Daemon(ServiceDaemon::new().map_err(|e| e.to_string())?);
+    let interfaces = daemon.0.monitor().map_err(|e| e.to_string())?;
     let events = daemon.0.browse(SERVICE).map_err(|e| e.to_string())?;
     let id = &node.station.id;
     let hostname = format!("pt-{id}.local.");
@@ -152,6 +153,13 @@ pub async fn run(node: &Arc<Node>) -> Result<(), String> {
                     let _guard = guard;
                     let _ = handle(n, tcp, None, PathKind::Lan).await;
                 });
+            }
+            event = interfaces.recv_async() => {
+                if matches!(event.map_err(|_|"网络监听已关闭")?,DaemonEvent::IpAdd(_)|DaemonEvent::IpDel(_)){
+                    for device in devices.values_mut(){device.last=None;device.attempts=0;}
+                    node.internet.updated.notify_one();
+                    if let Some(app)=node.app.lock().unwrap().as_ref(){let _=app.emit("station-network-change",());}
+                }
             }
             event = events.recv_async() => {
                 match event.map_err(|_|"局域网发现已关闭")? {

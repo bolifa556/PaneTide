@@ -587,7 +587,12 @@ test('network plugin is separate, optional and configures only a secure relay', 
   await page.mouse.up()
   await expect(page.getByText('需双方安装')).toBeVisible()
   await page.getByLabel('安装网络增强').click()
-  await expect(page.getByText('按需启动')).toBeVisible()
+  await expect(
+    page
+      .locator('.plugin-detail .setting-line')
+      .filter({ hasText: '跨网直连' })
+      .getByText('自动', { exact: true }),
+  ).toBeVisible()
   const expand = page.locator('.network-expand')
   await expand.click()
   await expect(expand).toHaveAttribute('aria-expanded', 'true')

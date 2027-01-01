@@ -1,7 +1,7 @@
 import { ChevronRight, LoaderCircle } from 'lucide-react'
 import { FolderPicker } from './FolderPicker'
 import { directorySession } from './directorySession'
-import { parentPath } from './devicePath'
+import { displayPath, parentPath } from './devicePath'
 import type { Model } from './useWorkspace'
 import { InlineError } from './Feedback'
 import { Explain } from './RuntimeChecks'
@@ -35,6 +35,40 @@ function size(n: number) {
   if (n < 1024) return n + ' B'
   const unit = Math.min(3, Math.floor(Math.log(n) / Math.log(1024)))
   return +(n / 1024 ** unit).toFixed(1) + ' ' + ['B', 'KB', 'MB', 'GB'][unit]
+}
+function Location({
+  label,
+  path,
+  disabled,
+  change,
+}: {
+  label: string
+  path?: string
+  disabled?: boolean
+  change?: () => void
+}) {
+  if (!path) return <>{label}</>
+  const text = displayPath(path)
+  const split = text.lastIndexOf(text.includes('\\') && !text.startsWith('/') ? '\\' : '/') + 1
+  const value = (
+    <span className="storage-path" title={text}>
+      <span>{text.slice(0, split)}</span>
+      <span>{text.slice(split)}</span>
+    </span>
+  )
+  return (
+    <span className="storage-location">
+      <span>{label}</span>
+      {change ? (
+        <button className="history-path" disabled={disabled} title={text} onClick={change}>
+          {value}
+          <ChevronRight size={14} />
+        </button>
+      ) : (
+        value
+      )}
+    </span>
+  )
 }
 export function Storage(props: Props) {
   const key = JSON.stringify([props.device, props.slot, props.identity])
@@ -102,8 +136,7 @@ function UsageCard({
       <h3>数据与存储</h3>
       <div className="remote-card">
         <SettingLine
-          name={online ? 'PaneTide 数据' : data ? '上次统计' : 'PaneTide 数据'}
-          tip={data?.path}
+          name={<Location label={!online && data ? '上次统计' : 'PaneTide 数据'} path={data?.path} />}
         >
           {data ? (
             size(data.bytes)
@@ -123,27 +156,24 @@ function UsageCard({
               <i style={{ flex: personal }} />
               <i className="history-size" style={{ flex: data.history ?? 0 }} />
               <i className="plugin-size" style={{ flex: data.plugins ?? 0 }} />
-              <i style={{ flex: data.cache }} />
+              <i className="cache-size" style={{ flex: data.cache }} />
             </div>
-            <small>个人数据 {size(personal)}</small>
+            {personal > 0 && <small>个人数据 {size(personal)}</small>}
             {!!data.history && <small className="history-size">聊天记录 {size(data.history)}</small>}
             {!!data.plugins && <small className="plugin-size">插件 {size(data.plugins)}</small>}
+            {data.cache > 0 && <small className="cache-size">缓存 {size(data.cache)}</small>}
           </div>
         )}
         {self && data?.historyError && <InlineError message={data.historyError} />}
         {self && model && device && data?.historyPath && (
           <SettingLine
-            name="聊天记录"
-            tip={
-              <button
-                className="history-path"
+            name={
+              <Location
+                label="聊天记录"
+                path={data.historyPath}
                 disabled={busy || moving}
-                title={data.historyPath}
-                onClick={() => pick(directorySession(device, '@device', device))}
-              >
-                <span>{data.historyPath}</span>
-                <ChevronRight size={14} />
-              </button>
+                change={() => pick(directorySession(device, '@device', device))}
+              />
             }
           >
             {moving ? (

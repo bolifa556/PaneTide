@@ -15,12 +15,20 @@ export type Machine = {
   personal?: boolean
   online?: boolean
   directEnabled?: boolean
+  transport?: 'WebRTC' | 'QUIC'
   path?: string
   latency?: number
   viaServer?: string
 }
-export type DirectPlan = { key: string; mailbox: string; dial: boolean; invitation: boolean }
+export type DirectPlan = {
+  key: string
+  mailbox: string
+  dial: boolean
+  invitation: boolean
+  automatic?: boolean
+}
 export type PairState = {
+  dialFailed?: boolean
   direct?: boolean
   mode: 'offer' | 'join'
   code: string
@@ -117,9 +125,22 @@ export function useStations() {
   }, [])
   useEffect(() => {
     const stop = listen('station-change', () => void refresh())
+    let timer = 0
+    const changed = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        direct.current?.refreshNetwork()
+        void refresh()
+      }, 650)
+    }
+    const off = listen('station-network-change', changed)
+    window.addEventListener('online', changed)
     void refresh()
     return () => {
       seq.current++
+      clearTimeout(timer)
+      window.removeEventListener('online', changed)
+      void off.then((fn) => fn())
       void stop.then((fn) => fn())
     }
   }, [refresh])

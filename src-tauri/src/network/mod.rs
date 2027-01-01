@@ -302,6 +302,11 @@ impl Node {
                 info["personal"] = json!(cfg.members.contains(&id));
                 info["directEnabled"] = json!(record.direct);
                 if let Some(link) = link {
+                    match link.kind {
+                        PathKind::Direct => info["transport"] = json!("WebRTC"),
+                        PathKind::Internet => info["transport"] = json!("QUIC"),
+                        _ => {}
+                    }
                     info["path"] = json!(if link.kind == PathKind::Internet {
                         self.internet.path(record.wan.as_deref())
                     } else {

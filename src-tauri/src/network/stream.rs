@@ -435,6 +435,15 @@ impl Node {
         if expected.is_some_and(|id| id != peer) {
             return Err("目标设备不匹配".into());
         }
+        // The two transports can finish authentication together. Do not
+        // start another session or modify saved permissions for a late path.
+        if matches!(auth, Auth::Known)
+            && self.internet.id().is_some()
+            && matches!(kind, PathKind::Direct | PathKind::Internet)
+            && self.best(&peer).is_some()
+        {
+            return Err("设备已连接".into());
+        }
         let mut enrollment = None;
         match &auth {
             Auth::Known => {
@@ -481,7 +490,8 @@ impl Node {
         }
         self.remember(
             Known {
-                direct: kind == PathKind::Direct,
+                // Do not turn an automatic connection into permanent manual consent.
+                direct: kind == PathKind::Direct && self.internet.id().is_none(),
                 info: incoming.info,
                 pin: io.pin,
                 wan: incoming.wan,
@@ -540,11 +550,10 @@ impl Node {
         };
         {
             let book = self.book.lock().unwrap();
-            if !book
-                .peers
-                .get(&peer)
-                .is_some_and(|p| p.pin == io.pin && (kind != PathKind::Direct || p.direct))
-            {
+            if !book.peers.get(&peer).is_some_and(|p| {
+                p.pin == io.pin
+                    && (kind != PathKind::Direct || p.direct || self.internet.id().is_some())
+            }) {
                 return Err("设备已解除关联".into());
             }
             let mut all = self.links.lock().unwrap();

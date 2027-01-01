@@ -302,9 +302,12 @@
 .pair-content time {
   font-variant-numeric: tabular-nums;
 }
-.pair-panel p button {
+.pair-panel .pair-direct > button:not(.check-help) {
+  font: inherit;
+  letter-spacing: inherit;
+  text-rendering: inherit;
+  -webkit-font-smoothing: inherit;
   color: var(--accent);
-  padding-left: 4px;
 }
 .pair-panel p,
 .pair-panel .danger {
@@ -326,8 +329,13 @@
   gap: 3px;
   line-height: 1.65;
 }
-.pair-direct .explain {
-  margin-left: 2px;
+.pair-panel .pair-direct {
+  font-size: 13px;
+  font-weight: 400;
+}
+.pair-direct > button:not(.check-help):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .agent-options .choice-caption {
   overflow: hidden;

@@ -20,6 +20,9 @@ const VERSION: &str = "1.1.0";
 const BINARY: &str = "panetide-network.exe";
 #[cfg(unix)]
 const BINARY: &str = "panetide-network";
+// The installed 1.1 component sends plain text rather than event codes.
+pub(super) const DIAL_FAILED: &str = "公网连接暂不可用";
+const EXCHANGE_FAILED: &str = "公网配对未完成，请核对配对码和网络";
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
 struct Config {
     endpoint: String,
@@ -328,16 +331,7 @@ pub async fn network_plugin(
     })
     .await?;
     if removed {
-        for link in node
-            .links
-            .lock()
-            .unwrap()
-            .values()
-            .flatten()
-            .filter(|l| l.kind == PathKind::Internet)
-        {
-            link.close()
-        }
+        node.close_plugin_paths()
     }
     node.internet.updated.notify_one();
     node.publish();
@@ -346,6 +340,18 @@ pub async fn network_plugin(
 }
 
 impl Node {
+    fn close_plugin_paths(&self) {
+        let uninstalled = self.internet.id().is_none();
+        let book = self.book.lock().unwrap();
+        for (id, links) in self.links.lock().unwrap().iter() {
+            let auto_only = uninstalled && !book.peers.get(id).is_some_and(|p| p.direct);
+            for link in links {
+                if link.kind == PathKind::Internet || (link.kind == PathKind::Direct && auto_only) {
+                    link.close()
+                }
+            }
+        }
+    }
     pub fn start_internet(self: &Arc<Self>) {
         if self.internet.id().is_none() || self.closing.load(Ordering::Acquire) {
             return;
@@ -390,7 +396,13 @@ impl Node {
             .lock()
             .unwrap()
             .as_ref()
-            .filter(|p| p.valid())
+            // Don't start a worker for a pairing already awaiting confirmation.
+            // A running worker may itself be carrying the pending confirmation.
+            .filter(|p| {
+                p.valid()
+                    && (self.internet.running.load(Ordering::Acquire)
+                        || (!p.waiting && p.candidate.is_none()))
+            })
             .map(|p| json!({"code":&*p.code,"offer":p.offer}));
         let mut allow = Vec::new();
         let mut dial = vec![];
@@ -440,6 +452,21 @@ impl Node {
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let token = Uuid::new_v4().simple().to_string();
         let (policy, paths) = self.routes();
+        // Another route may already be waiting for the user's confirmation.
+        // Keep existing workers alive when they own that very confirmation.
+        if paths
+            .as_ref()
+            .is_some_and(|p| p["allow"].as_array().is_some_and(Vec::is_empty))
+            && self
+                .pair
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|p| p.waiting || p.candidate.is_some())
+        {
+            self.internet.updated.notified().await;
+            return Ok(());
+        }
         if paths.is_none() || policy != cfg || self.closing.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -510,8 +537,11 @@ impl Node {
             Some("notice") => {
                 let text = e["text"].as_str().unwrap_or("中继不可用");
                 self.notice(text);
-                *self.internet.error.lock().unwrap() = Some(text.into());
-                self.changed()
+                // A failed invitation says nothing about plugin health.
+                if !matches!(text, DIAL_FAILED | EXCHANGE_FAILED) {
+                    *self.internet.error.lock().unwrap() = Some(text.into());
+                    self.changed()
+                }
             }
             Some("path") => {
                 if let (Some(id), Some(relay)) = (e["id"].as_str(), e["relay"].as_bool()) {
@@ -581,6 +611,77 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn automatic_reconnect_yields_to_existing_links_and_respects_uninstall() {
+        use super::super::tests::{connect, establish, Temp};
+        let a = Temp::new();
+        let b = Temp::new();
+        establish(&a, &b).await;
+        for n in [&a, &b] {
+            // Do not spawn any real worker or contact a public service.
+            n.internet.worker.store(true, Ordering::Release);
+            n.internet.config.lock().unwrap().endpoint = "a".repeat(64);
+            assert!(n.direct_plans().is_empty());
+        }
+        a.best(&b.station.id).unwrap().close();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while a.direct_plans().is_empty() || b.direct_plans().is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await
+            }
+        })
+        .await
+        .unwrap();
+        let (left, right) = connect(&a, &b, PathKind::Direct, false).await;
+        left.unwrap();
+        right.unwrap();
+        assert!(a.direct_plans().is_empty());
+        let (left, right) = connect(&a, &b, PathKind::Internet, false).await;
+        assert!(left.is_err() && right.is_err());
+        assert!(a.connected(&b.station.id, PathKind::Direct));
+        a.internet.config.lock().unwrap().endpoint.clear();
+        a.close_plugin_paths();
+        assert!(!a.connected(&b.station.id, PathKind::Direct));
+        assert!(a.direct_plans().is_empty());
+        assert!(!a.book.lock().unwrap().peers[&b.station.id].direct);
+    }
+    #[test]
+    fn plugin_schedules_both_routes_without_enabling_relay() {
+        let n = Node::open(std::env::temp_dir().join(Uuid::new_v4().to_string())).unwrap();
+        *n.pair.lock().unwrap() = Some(pair::Pair::new(None).unwrap());
+        assert!(n.direct_plans().is_empty());
+        n.internet.config.lock().unwrap().endpoint = "a".repeat(64);
+        let (cfg, routes) = n.routes();
+        assert!(cfg.relay.is_none() && !cfg.public);
+        assert!(routes.unwrap()["pair"].is_object());
+        assert_eq!(n.direct_plans().len(), 1);
+        n.station
+            .update(|s| {
+                s.private_network = true;
+                Ok(())
+            })
+            .unwrap();
+        assert!(n.direct_plans().is_empty() && n.routes().1.is_none());
+        n.shutdown();
+        let _ = std::fs::remove_dir_all(&n.station.dir);
+    }
+    #[test]
+    fn pairing_failure_does_not_mark_the_plugin_broken() {
+        let n = Node::open(std::env::temp_dir().join(Uuid::new_v4().to_string())).unwrap();
+        *n.pair.lock().unwrap() = Some(pair::Pair::new(None).unwrap());
+        for text in [EXCHANGE_FAILED, DIAL_FAILED, "网络组件初始化失败"] {
+            n.internet_event(&json!({"type":"notice","text":text}).to_string())
+                .unwrap();
+            let view = n.pair.lock().unwrap().as_ref().unwrap().view();
+            assert_eq!(view["notice"], text);
+            assert_eq!(view["dialFailed"], text == DIAL_FAILED);
+            assert_eq!(
+                n.internet.view()["error"].is_string(),
+                text == "网络组件初始化失败"
+            );
+        }
+        n.shutdown();
+        let _ = std::fs::remove_dir_all(&n.station.dir);
+    }
     #[test]
     fn network_package_rejects_truncation_and_never_overwrites() {
         use flate2::{write::GzEncoder, Compression};

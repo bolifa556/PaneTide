@@ -1,7 +1,7 @@
 import { InlineError } from './Feedback'
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Check, Copy, Link2, LoaderCircle, Plus, X } from 'lucide-react'
+import { Check, ChevronRight, Copy, Link2, LoaderCircle, Plus, X } from 'lucide-react'
 import type { Model } from './useWorkspace'
 import type { Machine } from './useStations'
 import { Explain } from './RuntimeChecks'
@@ -9,6 +9,7 @@ import { Explain } from './RuntimeChecks'
 export function Pairing({ m }: { m: Model }) {
   const { stations } = m
   const pairing = stations.snapshot?.pairing
+  const network = stations.snapshot?.network
   const [open, show] = useState(false)
   const [code, type] = useState('')
   const [copied, copy] = useState(false)
@@ -42,6 +43,15 @@ export function Pairing({ m }: { m: Model }) {
   }
   const remain = pairing ? Math.max(0, Math.ceil((pairing.expires - clock) / 1000)) : 0
   const pending = !!pairing || open
+  const looking = pairing && remain > 0 && !pairing.name && !pairing.waiting
+  const automatic = network?.installed && !stations.snapshot?.privateNetwork
+  const relayOff = automatic && !network.public && !network.relay
+  const missedDirect = looking && relayOff && pairing.dialFailed
+  const notice = error || (!missedDirect && pairing?.notice)
+  function openNetwork() {
+    m.showView('plugins')
+    m.setPluginPage('network')
+  }
   function cancel() {
     if (pairing) void request('cancel')
     else {
@@ -168,47 +178,41 @@ export function Pairing({ m }: { m: Model }) {
               </time>
             </div>
           )}
-          {(error || pairing?.notice) && <InlineError message={error || pairing?.notice} />}
-          {!stations.snapshot?.privateNetwork &&
-            pairing &&
-            remain > 0 &&
-            !pairing.name &&
-            !pairing.waiting && (
-              <p className="pair-direct">
-                {!pairing.direct ? (
-                  <>
-                    不在同一局域网？
-                    <button disabled={busy} onClick={() => void request('direct')}>
-                      尝试跨网直连
-                    </button>
-                    <Explain label="跨网直连">
-                      <b>在两台电脑上都点击</b>
-                      <span>
-                        通过 PeerJS 信令和 Cloudflare、Google STUN
-                        尝试直连。双方会交换网络地址，配对码和终端内容不会交给信令服务。
-                      </span>
-                    </Explain>
-                  </>
-                ) : (
-                  <>
-                    请在另一台电脑也开启跨网直连。
-                    {!stations.snapshot?.network?.installed && clock - started > 10000 && (
-                      <>
-                        仍然连不上？双方可安装
-                        <button
-                          onClick={() => {
-                            m.showView('plugins')
-                            m.setPluginPage('network')
-                          }}
-                        >
-                          网络增强
-                        </button>
-                      </>
-                    )}
-                  </>
-                )}
-              </p>
-            )}
+          {notice && <InlineError message={notice} />}
+          {missedDirect && (
+            <p className="pair-direct">
+              <span>当前网络可能限制直连。</span>
+              <button onClick={openNetwork}>
+                尝试中继服务 <ChevronRight size={14} />
+              </button>
+            </p>
+          )}
+          {!network?.installed && !stations.snapshot?.privateNetwork && looking && (
+            <p className="pair-direct">
+              {!pairing.direct ? (
+                <>
+                  <span>不在同一局域网？</span>
+                  <button disabled={busy} onClick={() => void request('direct')}>
+                    尝试跨网直连
+                  </button>
+                  <Explain label="跨网直连">
+                    <b>未启用网络增强的设备需点击直连</b>
+                    <span>在插件管理中启用「网络增强」，可自动尝试更多直连方式。</span>
+                  </Explain>
+                </>
+              ) : (
+                <>
+                  <span>正在尝试跨网直连。另一台设备未启用网络增强时，也需点击直连。</span>
+                  {clock - started > 10000 && (
+                    <>
+                      <span>仍连不上？可在两端启用</span>
+                      <button onClick={openNetwork}>网络增强</button>
+                    </>
+                  )}
+                </>
+              )}
+            </p>
+          )}
         </div>
       )}
     </>

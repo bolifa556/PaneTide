@@ -30,7 +30,14 @@ import {
   X,
 } from 'lucide-react'
 import type { Model } from './useWorkspace'
-import { childPath as join, parentPath as parent, partsOf, driveRoot, inside } from './devicePath'
+import {
+  displayPath,
+  childPath as join,
+  parentPath as parent,
+  partsOf,
+  driveRoot,
+  inside,
+} from './devicePath'
 import './folders.css'
 
 type ProgramMatch = { path: string; native?: boolean }
@@ -248,14 +255,14 @@ export function FolderPicker({
     setFilter('')
     setHidden(false)
     results([])
-    void load({ path: initial, hidden: false, filter: '' }, 'replace')
+    void load({ path: initial, initial: !boundary, hidden: false, filter: '' }, 'replace')
     return () => {
       seq.current++
       clearTimeout(timer.current)
     }
   }, [session])
   function editPath() {
-    setAddress(path)
+    setAddress(displayPath(path))
     setEditing(true)
     setDraft(null)
   }
@@ -586,7 +593,7 @@ export function FolderPicker({
                 </button>
               </form>
             ) : (
-              <div className="folder-path" title={path} onClick={editPath}>
+              <div className="folder-path" title={displayPath(path)} onClick={editPath}>
                 <div
                   ref={(node) => {
                     if (node) node.scrollLeft = node.scrollWidth

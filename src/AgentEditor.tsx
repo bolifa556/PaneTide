@@ -1,3 +1,4 @@
+import { displayPath } from './devicePath'
 import { cleanFailure } from './feedbackText'
 import { InlineError } from './Feedback'
 import {
@@ -213,7 +214,8 @@ export function AgentEditor({
   const [signin, login] = useState(false)
   const [error, fail] = useState('')
   // Peers advertise only the installation key. They may omit the path entirely.
-  const { kind, path = '' } = candidate
+  const { kind } = candidate
+  const path = displayPath(candidate.path ?? '')
   const split = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'), path.length - 18, 0)
   const server = instance ? m : undefined
   const program = instance ?? device?.key

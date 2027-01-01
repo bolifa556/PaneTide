@@ -135,3 +135,54 @@ test('personal history location follows a verified move', async ({ page }) => {
       path: process.env.PT_REVIEW + '/moved-' + test.info().project.name + '.png',
     })
 })
+
+test('storage aligns paths from Windows even when opened on a Mac', async ({ page }) => {
+  await mockIpc(page)
+  await page.goto('/')
+  await expect(page.locator('.welcome-add')).toBeVisible()
+  await page.evaluate(() => {
+    const w = window as any
+    const original = w.__TAURI_INTERNALS__.invoke
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any, opts: any) => {
+      const v = await original(cmd, args, opts)
+      const path = 'C:\\Users\\Example\\.panetide/desktop'
+      if (cmd === 'usage_local')
+        Object.assign(v, {
+          path,
+          historyPath:
+            path +
+            '/a-very-long-directory-for-projects-and-archived-data/long-name/another-long-name/conversations',
+        })
+      if (cmd === 'station_snapshot')
+        Object.assign(v, { directory: 'E:\\agent/workspace', runtimeDirectory: path + '/environment' })
+      return v
+    }
+  })
+  await page.getByText('外观设置', { exact: true }).first().click()
+  await page.getByText('设备管理', { exact: true }).first().click()
+  await page.evaluate(() => (window as any).emitPane('station-change', {}))
+  await page.locator('.station-row').first().click()
+  const card = page.locator('.storage')
+  await card.scrollIntoViewIfNeeded()
+  await expect(card.locator('.history-path')).toContainText('\\conversations')
+  await expect(card).not.toContainText('/desktop')
+  await expect(page.locator('.directory-row').filter({ hasText: '默认工作目录' })).toContainText(
+    'E:\\agent\\workspace',
+  )
+  const rows = await card.locator('.storage-location').evaluateAll((rows) =>
+    rows.map((row) => {
+      const x = row.querySelector('.storage-path')!.getBoundingClientRect()
+      const name = row.firstElementChild!.getBoundingClientRect()
+      return { left: x.left, inline: Math.abs(name.top + name.bottom - (x.top + x.bottom)) < 4 }
+    }),
+  )
+  expect(rows).toHaveLength(2)
+  expect(rows[0].left).toBe(rows[1].left)
+  expect(rows.every((r) => r.inline)).toBe(true)
+  if (process.env.PT_REVIEW)
+    await page.screenshot({
+      path: process.env.PT_REVIEW + '/storage-' + test.info().project.name + '.png',
+    })
+  await page.setViewportSize({ width: 680, height: 730 })
+  await expect.poll(() => card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+})

@@ -16,6 +16,7 @@ export type Page = {
 }
 export type Request = {
   path: string
+  initial?: boolean
   project?: string
   create?: string
   includeFiles?: boolean
@@ -60,7 +61,12 @@ export function directorySession(
             ? localInvoke<Page>('device_folders', { device, request })
             : invoke<Page>('browse_directory', { route, picker, request })
     if (request.offset || request.filter || request.create || request.project) return run()
-    const key = JSON.stringify([request.path, !!request.hidden, !!request.includeFiles])
+    const key = JSON.stringify([
+      request.path,
+      !!request.initial,
+      !!request.hidden,
+      !!request.includeFiles,
+    ])
     const cached = pages.get(key)
     if (!refresh && cached && cached.until > performance.now()) return cached.result
     const result = run()

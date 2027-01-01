@@ -140,21 +140,15 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
         <SettingLine
           name={
             <span className="check-name">
-              增强直连
-              <Explain disabled={!info?.installed} label="增强直连">
-                <b>通过互联网直连</b>
-                <span>双方安装后可通过公共服务发现地址，直连时业务数据不经过中继。</span>
+              跨网直连
+              <Explain disabled={!info?.installed} label="跨网直连">
+                <b>优先使用直连</b>
+                <span>自动尝试多种直连方式。双方会通过公共服务发现地址，直连时数据不经过中继。</span>
               </Explain>
             </span>
           }
         >
-          {restricted
-            ? '已限制'
-            : info?.installed
-              ? info.running
-                ? '运行中'
-                : '按需启动'
-              : '需双方安装'}
+          {restricted ? '已限制' : info?.installed ? '自动' : '需双方安装'}
         </SettingLine>
         <SettingLine
           name={
@@ -162,7 +156,7 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
               中继服务
               <Explain disabled={!info?.installed} label="中继服务">
                 <b>备用线路</b>
-                <span>直连和自有线路不可用时，双方均需允许中继。关闭中继仍可通过公共服务配对。</span>
+                <span>直连不可用时，通过中继服务器建立加密连接。两台设备都需要开启。</span>
               </Explain>
             </span>
           }
@@ -285,6 +279,7 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
                     (hosts.find((h) => h.c.device.route === d.viaServer)?.c.target.host || '服务器') +
                     ' 中转'
                   : d.path}
+                {d.transport && !d.viaServer ? ' · ' + d.transport : ''}
                 {d.latency != null ? ' · ' + d.latency + ' ms' : ''}
               </SettingLine>
             ))}

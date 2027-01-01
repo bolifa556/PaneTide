@@ -161,7 +161,11 @@ pub(crate) fn folders(req: &Value, peer: bool) -> Result<Value, String> {
     if !root.is_absolute() {
         return Err("请输入绝对路径".into());
     }
-    let dir = root.canonicalize().map_err(|e| e.to_string())?;
+    let dir = if req["initial"] == true && req["create"].is_null() {
+        crate::platform::initial_directory(&root, &home, peer)
+    } else {
+        root.canonicalize().map_err(|e| e.to_string())?
+    };
     if peer && !dir.starts_with(&home) {
         return Err("仅允许浏览已关联设备的用户目录".into());
     }

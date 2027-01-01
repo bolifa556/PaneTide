@@ -1,3 +1,4 @@
+import { displayPath } from './devicePath'
 import { InlineError } from './Feedback'
 import { shortLocation } from './agents'
 import { LocalRuntime } from './RuntimeDirectory'
@@ -188,17 +189,14 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
               </span>
             </SettingLine>
           )}
-          {!self && (
+          {!self && !info.network?.installed && (
             <SettingLine
               name={
                 <span className="check-name">
                   跨网直连
                   <Explain label="设备跨网直连">
                     <b>两台设备都开启后生效</b>
-                    <span>
-                      局域网和 SSH 都无法连接时，使用 PeerJS 和 Google STUN
-                      寻找对方。两台电脑会交换网络地址。
-                    </span>
+                    <span>启用「插件管理」中的「网络增强」后，会自动尝试多种直连方式。</span>
                   </Explain>
                 </span>
               }
@@ -308,7 +306,7 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
               className="directory-row"
               onClick={() => pick(directorySession(d.id, '@device', d.id))}
             >
-              默认工作目录<span>{info.directory}</span>
+              默认工作目录<span title={displayPath(info.directory)}>{displayPath(info.directory)}</span>
               <ChevronRight />
             </button>
             {folders && (
