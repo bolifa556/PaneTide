@@ -2,8 +2,8 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { Peer, type DataConnection } from 'peerjs'
 import type { DirectPlan } from './useStations'
 
-// Only an enabled network plugin or an explicit direct request loads this
-// module. Supplying our own ICE list prevents the PeerJS default TURN fallback.
+// Only load this transport for an active direct plan. An explicit ICE list
+// prevents the PeerJS default TURN fallback.
 const stunOnly: RTCConfiguration = {
   iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }, { urls: 'stun:stun.l.google.com:19302' }],
 }
@@ -49,7 +49,7 @@ function connect(plan: DirectPlan) {
       label: 'ptd1',
       serialization: 'raw',
       reliable: true,
-      metadata: plan.automatic ? { reverse } : undefined,
+      metadata: { reverse },
     })
   const bind = (conn: DataConnection, owner: Peer) => {
     if (owner !== peer || connection || conn.serialization !== 'raw' || conn.label !== 'ptd1') {
@@ -60,7 +60,7 @@ function connect(plan: DirectPlan) {
     clearTimeout(timer)
     // A stalled ICE negotiation can retry in the other direction on the
     // same signaling socket. Never change the authenticated pairing roles.
-    if (!dial && plan.automatic && conn.metadata?.reverse === false) {
+    if (!dial && conn.metadata?.reverse === false) {
       timer = window.setTimeout(() => {
         if (connection !== conn || entry.active || peer !== owner) return
         connection = undefined
@@ -152,7 +152,7 @@ function connect(plan: DirectPlan) {
       owner.on('error', (error) => {
         // A candidate can arrive before the answer. Keep the signaling
         // socket available for a reverse offer until the handshake deadline.
-        if (plan.automatic && connection && error.type === 'webrtc') return
+        if (connection && error.type === 'webrtc') return
         if (peer === owner && !entry.active) retry()
       })
       owner.on('disconnected', () => {
@@ -161,7 +161,6 @@ function connect(plan: DirectPlan) {
       owner.on('connection', (conn) => {
         if (dial) {
           if (
-            !plan.automatic ||
             peer !== owner ||
             entry.active ||
             !connection ||
@@ -189,7 +188,7 @@ function connect(plan: DirectPlan) {
       retry()
     }
   }
-  timer = window.setTimeout(start, invitation && !plan.automatic ? 10 : 2800)
+  timer = window.setTimeout(start, 2800)
 }
 
 // Recreate pending ICE candidates after a route change. Healthy streams

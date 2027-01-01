@@ -69,21 +69,32 @@ function snapshot(item: Entry, group: string, i: number): Entry | undefined {
   }
 }
 // Only the current display choices. Never restore these as live permissions.
-function labels(fields?: Controls['fields']): Controls | undefined {
+export function displayFields(fields?: Controls['fields']): Controls | undefined {
   if (!Array.isArray(fields)) return
   const selected = fields.slice(0, 8).flatMap((f) => {
     if (
+      !f ||
       !['model', 'mode', 'permission', 'effort', 'speed'].includes(f.field) ||
       !Array.isArray(f.choices)
     )
       return []
-    const choice = f.choices.find((c) => c.value === f.value)
+    const choice = f.choices.find((c) => c?.value === f.value)
     const value = clean(f.value),
       label = clean(choice?.label)
     if (!value || !label || value.length > 128 || label.length > 128) return []
     return [{ field: f.field, value, choices: [{ value, label }] }]
   })
   if (selected.length) return { fields: selected, saving: false }
+}
+export function displaySelection(info?: { settings?: Settings; controls?: Controls }) {
+  const fields = info?.settings ? codexFields(info.settings) : info?.controls?.fields
+  if (info?.settings && fields) {
+    for (const field of ['model', 'effort', 'speed'] as const) {
+      const value = info.settings[field]
+      if (value) fields.push({ field, value, choices: [{ value, label: value }] })
+    }
+  }
+  return displayFields(fields)
 }
 export function previewText(
   log: TurnLog,
@@ -104,14 +115,7 @@ export function previewText(
     budget -= encoded.length
     groups.push(rows)
   }
-  const fields = info?.settings ? codexFields(info.settings) : info?.controls?.fields
-  if (info?.settings && fields) {
-    for (const field of ['model', 'effort', 'speed'] as const) {
-      const value = info.settings[field]
-      if (value) fields.push({ field, value, choices: [{ value, label: value }] })
-    }
-  }
-  const view = labels(fields)
+  const view = displaySelection(info)
   return groups.length ? JSON.stringify([identity, groups.reverse(), 2, view?.fields]) : ''
 }
 
@@ -140,7 +144,7 @@ export function readPreview(raw: string, identity: string) {
         }
       }
       const result = new TurnLog(text)
-      result.previewFields = labels(fields)
+      result.previewFields = displayFields(fields)
       return result
     }
     for (const row of rows) {

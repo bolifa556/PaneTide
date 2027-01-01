@@ -17,9 +17,10 @@ const activities = {
   chat_send: [Send, '发送消息'],
   chat_wait: [Hourglass, '等待对话回复'],
   transfer: [ArrowLeftRight, '传输文件'],
+  read: [BookOpenText, '读取文件'],
   devices: [MonitorSmartphone, '查看设备'],
-  browser: [Globe, '操作浏览器'],
-  desktop: [Monitor, '操作电脑'],
+  browser: [Globe, '控制浏览器'],
+  desktop: [Monitor, '控制电脑'],
   remote: [TerminalSquare, '运行命令'],
 } as const
 type Kind = keyof typeof activities
@@ -33,6 +34,8 @@ const names: Record<string, Kind> = {
   devices: 'devices',
   server_ssh: 'remote',
   file_transfer: 'transfer',
+  file_read: 'read',
+  read_file: 'read',
 }
 function structured(name: string): Kind | undefined {
   if (Object.hasOwn(names, name)) return names[name]
@@ -51,25 +54,45 @@ export function toolKind(e: Entry): Kind | undefined {
   }
   const name = /^(?:panetide|pt)\s*[·.:/]\s*([a-z_]+)$/i.exec(e.text)
   if (name) return structured(name[1])
-  const cmd = invocation.exec(e.text)
-  if (!cmd) return
-  switch (cmd[2]) {
-    case 'chat': {
-      const action = /^\s+\S+\s+--(send|wait)\b/.exec(e.text.slice(cmd[0].length))?.[1]
+  return commandKind(e.text.slice(0, 8192))
+}
+// Replayed tools may contain a complete shell line. Inspect command positions
+// only. Quoted text, comments and here-doc bodies are never operations.
+function commandKind(source: string): Kind | undefined {
+  if (!source.includes('pt')) return
+  const wrapped = /^\s*(?:\S*[\\/])?(?:ba|z|fi)?sh\s+-[il]*c\s+(['"])([\s\S]*)\1\s*$/.exec(source)
+  const text = wrapped?.[2] ?? source
+  let start = 0,
+    quote = ''
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i]
+    if (c === '\\' && quote !== "'") {
+      i++
+      continue
+    }
+    if (quote) {
+      if (c === quote) quote = ''
+      continue
+    }
+    if (c === '"' || c === "'" || c === '\x60') {
+      quote = c
+      continue
+    }
+    if ((c === '#' && (!i || /\s/.test(text[i - 1]))) || (c === '<' && text[i + 1] === '<')) return
+    if (c !== undefined && c !== ';' && c !== '&' && c !== '|' && c !== '\n') continue
+    const part = text.slice(start, i).replace(/^\s*(?:[A-Za-z_]\w*=\S+\s+)*(?:command\s+|exec\s+)?/, '')
+    start = i + 1
+    const match = invocation.exec(part)
+    if (!match) continue
+    const verb = match[2]
+    if (verb === 'chat') {
+      const action = /^\s+\S+\s+--(send|wait)\b/.exec(part.slice(match[0].length))?.[1]
       return action === 'send' ? 'chat_send' : action === 'wait' ? 'chat_wait' : 'chat'
     }
-    case 'help':
-    case 'list':
-    case 'info':
-      return 'devices'
-    case 'cp':
-      return 'transfer'
-    case 'browser':
-      return 'browser'
-    case 'desktop':
-      return 'desktop'
-    default:
-      return 'remote'
+    if (verb === 'help' || verb === 'list' || verb === 'info') return 'devices'
+    if (verb === 'cp') return 'transfer'
+    if (verb === 'browser' || verb === 'desktop') return verb
+    return 'remote'
   }
 }
 const outcomes: Record<string, string> = {

@@ -155,7 +155,7 @@
     await until(()=> q('.remote-detail .agent-entry'),'agent registered')
     click('.settings-title .back')
     await until(()=>q('.server-row'),'device list')
-    click('.settings-title .back')
+    click('.nav-actions.tools button[aria-pressed=true]')
     await until(() => q('.empty h1'), 'welcome')
     if (q('.termhost,.compose-input')) throw Error('unexpected terminal on landing page')
     if (!window.perf) {

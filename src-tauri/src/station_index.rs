@@ -15,11 +15,22 @@ pub(crate) fn db(st: &Station) -> Result<Connection, String> {
  CREATE TABLE IF NOT EXISTS removed_chats(owner TEXT,program TEXT,id TEXT,native INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS transfers(owner TEXT,program TEXT,id TEXT,body TEXT,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS branches(owner TEXT,program TEXT,id TEXT,source TEXT,turn TEXT,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;
- CREATE TABLE IF NOT EXISTS sessions(owner TEXT,program TEXT,id TEXT,title TEXT,created INTEGER,updated INTEGER,pinned INTEGER,archived INTEGER,native TEXT UNIQUE,started INTEGER DEFAULT 0,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;").map_err(|e|e.to_string())?;
+ CREATE TABLE IF NOT EXISTS sessions(owner TEXT,program TEXT,id TEXT,title TEXT,created INTEGER,updated INTEGER,pinned INTEGER,archived INTEGER,native TEXT UNIQUE,started INTEGER DEFAULT 0,custom_title INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;").map_err(|e|e.to_string())?;
     if c.prepare("SELECT native FROM removed_chats LIMIT 0")
         .is_err()
     {
         c.execute_batch("ALTER TABLE removed_chats ADD COLUMN native INTEGER NOT NULL DEFAULT 0")
+            .map_err(|e| e.to_string())?;
+    }
+    if c.prepare("SELECT custom_title FROM sessions LIMIT 0")
+        .is_err()
+    {
+        c.execute_batch("ALTER TABLE sessions ADD COLUMN custom_title INTEGER NOT NULL DEFAULT 0")
+            .or_else(|err| {
+                c.prepare("SELECT custom_title FROM sessions LIMIT 0")
+                    .map(|_| ())
+                    .map_err(|_| err)
+            })
             .map_err(|e| e.to_string())?;
     }
     crate::native::schema(&c).map_err(|e| e.to_string())?;
@@ -179,9 +190,9 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
         );
     }
     if op == "list" {
-        let mut query=conn.prepare("SELECT s.id,s.title,s.created,s.updated,s.pinned,s.archived,o.cwd,CASE WHEN i.program IS NOT NULL THEN coalesce(o.project,(SELECT min(project) FROM roots WHERE owner=s.owner AND path=o.cwd HAVING count(*)=1)) END,o.imported,b.source,b.turn,x.body FROM sessions s LEFT JOIN transfers x ON x.owner=s.owner AND x.program=s.program AND x.id=s.id LEFT JOIN branches b ON b.owner=s.owner AND b.program=s.program AND b.id=s.id LEFT JOIN origins o ON o.owner=s.owner AND o.native=s.native LEFT JOIN imports i ON i.owner=s.owner AND i.program=s.program WHERE s.owner=? AND s.program=? AND s.id>? AND (coalesce(o.imported,0)=0 OR i.program IS NOT NULL) ORDER BY s.id LIMIT 200").map_err(|e|e.to_string())?;
+        let mut query=conn.prepare("SELECT s.id,s.title,s.created,s.updated,s.pinned,s.archived,o.cwd,CASE WHEN i.program IS NOT NULL THEN coalesce(o.project,(SELECT min(project) FROM roots WHERE owner=s.owner AND path=o.cwd HAVING count(*)=1)) END,o.imported,b.source,b.turn,x.body,s.custom_title FROM sessions s LEFT JOIN transfers x ON x.owner=s.owner AND x.program=s.program AND x.id=s.id LEFT JOIN branches b ON b.owner=s.owner AND b.program=s.program AND b.id=s.id LEFT JOIN origins o ON o.owner=s.owner AND o.native=s.native LEFT JOIN imports i ON i.owner=s.owner AND i.program=s.program WHERE s.owner=? AND s.program=? AND s.id>? AND (coalesce(o.imported,0)=0 OR i.program IS NOT NULL) ORDER BY s.id LIMIT 200").map_err(|e|e.to_string())?;
         let rows=query.query_map(params![owner,program,input["after"].as_str().unwrap_or("")],|r|Ok(json!({
-      "id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"created":r.get::<_,u64>(2)?,"updated":r.get::<_,u64>(3)?,"pinned":r.get::<_,bool>(4)?,"archived":r.get::<_,bool>(5)?,"agent":p.kind,"direct":true,"projectId":null,"cwd":r.get::<_,Option<String>>(6)?,"sourceProject":r.get::<_,Option<String>>(7)?,"imported":r.get::<_,Option<bool>>(8)?.unwrap_or_default(),"transfer":r.get::<_,Option<String>>(11)?.and_then(|v|serde_json::from_str::<Value>(&v).ok()),"branch":r.get::<_,Option<String>>(9)?.map(|source|json!({"source":source,"turn":r.get::<_,Option<String>>(10).unwrap_or_default()}))
+      "id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"customName":r.get::<_,bool>(12)?,"created":r.get::<_,u64>(2)?,"updated":r.get::<_,u64>(3)?,"pinned":r.get::<_,bool>(4)?,"archived":r.get::<_,bool>(5)?,"agent":p.kind,"direct":true,"projectId":null,"cwd":r.get::<_,Option<String>>(6)?,"sourceProject":r.get::<_,Option<String>>(7)?,"imported":r.get::<_,Option<bool>>(8)?.unwrap_or_default(),"transfer":r.get::<_,Option<String>>(11)?.and_then(|v|serde_json::from_str::<Value>(&v).ok()),"branch":r.get::<_,Option<String>>(9)?.map(|source|json!({"source":source,"turn":r.get::<_,Option<String>>(10).unwrap_or_default()}))
     }))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
         return Ok(Value::Array(rows));
     }
@@ -456,7 +467,14 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
             )
             .map_err(|e| e.to_string())?;
         }
-        tx.execute("INSERT INTO sessions(owner,program,id,title,created,updated,pinned,archived) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(owner,program,id) DO UPDATE SET title=excluded.title,updated=excluded.updated,pinned=excluded.pinned,archived=excluded.archived",params![owner,program,id,title,now,now,input["pinned"]==true,input["archived"]==true]).map_err(|e|e.to_string())?;
+        tx.execute(
+            "INSERT INTO sessions(owner,program,id,title,created,updated,pinned,archived,custom_title)
+             VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner,program,id) DO UPDATE SET
+             title=CASE WHEN sessions.custom_title AND NOT excluded.custom_title THEN sessions.title ELSE excluded.title END,
+             custom_title=sessions.custom_title OR excluded.custom_title,
+             updated=excluded.updated,pinned=excluded.pinned,archived=excluded.archived",
+            params![owner,program,id,title,now,now,input["pinned"]==true,input["archived"]==true,input["customName"]==true]
+        ).map_err(|e|e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     } else {
         return Err("无效的索引操作".into());
@@ -491,6 +509,7 @@ pub async fn station_index(
 // same station row. The guard lives as long as the protocol output reader.
 #[derive(Clone)]
 struct Lease {
+    caller: String,
     generation: Uuid,
     path: PathBuf,
     program: String,
@@ -546,7 +565,7 @@ fn handoff(id: Uuid, program: &str, expected: Option<&str>) -> Result<Value, Str
         }
         _ => "unsupported",
     };
-    Ok(json!({"state":state,"generation":lease.generation}))
+    Ok(json!({"state":state,"generation":lease.generation,"ownerDevice":lease.caller}))
 }
 struct Writer(Uuid);
 static WRITERS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<Uuid>>> =
@@ -637,6 +656,7 @@ pub fn transport(
         LEASES.lock().unwrap().insert(
             chat,
             Lease {
+                caller: caller.into(),
                 path,
                 generation: Uuid::new_v4(),
                 program: program.into(),
@@ -1007,6 +1027,7 @@ mod tests {
         LEASES.lock().unwrap().insert(
             id,
             Lease {
+                caller: "local".into(),
                 generation,
                 path: path.clone(),
                 program: program.into(),
@@ -1057,6 +1078,36 @@ mod tests {
         assert!(resolve_title(&path, "*...").is_err());
         drop(index);
         std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn legacy_titles_migrate_and_an_automatic_label_cannot_overwrite_a_rename() {
+        let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let st = Station::load(path.clone()).unwrap();
+        let key = st.test_program();
+        let id = Uuid::new_v4().to_string();
+        {
+            let old = Connection::open(path.join("index.db")).unwrap();
+            old.execute_batch("CREATE TABLE sessions(owner TEXT,program TEXT,id TEXT,title TEXT,created INTEGER,updated INTEGER,pinned INTEGER,archived INTEGER,native TEXT UNIQUE,started INTEGER DEFAULT 0,PRIMARY KEY(owner,program,id)) WITHOUT ROWID;").unwrap();
+            old.execute(
+                "INSERT INTO sessions VALUES(?,?,?,'original',20,21,0,0,NULL,0)",
+                params![st.id, key, id],
+            )
+            .unwrap();
+        }
+        let list = || query(&st, &st.id, json!({"op":"list","program":key})).unwrap();
+        assert_eq!(list()[0]["name"], "original");
+        for (title, manual) in [("renamed", true), ("stale title", false)] {
+            query(
+                &st,
+                &st.id,
+                json!({"op":"save","program":key,"id":id,"name":title,"customName":manual}),
+            )
+            .unwrap();
+        }
+        let rows = list();
+        assert_eq!(rows[0]["name"], "renamed");
+        assert_eq!(rows[0]["customName"], true);
+        std::fs::remove_dir_all(path).unwrap()
     }
     #[test]
     fn verified_members_see_the_host_index_only_while_linked() {

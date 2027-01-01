@@ -529,7 +529,7 @@
   padding: 0;
   touch-action: none;
 }
-.effort-slider:has(input:focus-visible) .effort-handle {
+:root:not([data-pointer-focus]) .effort-slider:has(input:focus-visible) .effort-handle {
   outline: 2px solid var(--picker-color);
   outline-offset: 2px;
 }
@@ -539,13 +539,8 @@
       transform 105ms ease-out,
       filter 105ms ease-out;
   }
-  .effort-slider:not([data-dragging]) .effort-track > div {
-    transition: width 140ms var(--settle);
-  }
   .effort-slider:not([data-dragging]) .effort-handle {
-    transition:
-      transform 135ms var(--settle),
-      left 140ms var(--settle);
+    transition: transform 135ms var(--settle);
   }
 }
 .model-flyout .persistent {

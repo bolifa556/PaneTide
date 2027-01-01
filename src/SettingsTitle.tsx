@@ -6,8 +6,8 @@ export function SettingsTitle({
   back,
   children,
 }: {
-  label: string
-  back: () => void
+  label?: string
+  back?: () => void
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -22,9 +22,11 @@ export function SettingsTitle({
   return (
     <div ref={ref} className="settings-title" data-tauri-drag-region>
       {children}
-      <button className="icon back" aria-label={label} onClick={back}>
-        <ArrowLeft />
-      </button>
+      {back && (
+        <button className="icon back" aria-label={label} onClick={back}>
+          <ArrowLeft />
+        </button>
+      )}
     </div>
   )
 }

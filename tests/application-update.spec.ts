@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import manifest from '../package.json' with { type: 'json' }
-import { mockIpc } from './ipc'
+import { leaveSettings, mockIpc } from './ipc'
 const profile = (p: Page) => p.locator('.profile-nav>button').first().click()
 const shot = async (p: Page, id: string) => {
   if (!process.env.PT_REVIEW) return
@@ -13,7 +13,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.evaluate(() => {
     const w = window as any
     w.appRelease = {

@@ -4,7 +4,7 @@
   box-shadow: 0 5px 16px #0002;
   padding: 7px 13px;
   border-radius: 11px;
-  font: 12.5px/1.45 system-ui;
+  font: 12.5px/1.45 var(--ui);
   letter-spacing: 0;
   width: max-content;
   max-width: min(420px, 75vw);

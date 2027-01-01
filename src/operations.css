@@ -136,10 +136,7 @@
 }
 .operation-summary .op-command,
 .op-code pre {
-  font:
-    12.5px/1.55 ui-monospace,
-    Menlo,
-    monospace;
+  font: 12.5px/1.55 var(--mono);
 }
 .op-details {
   padding: 5px 0 16px 26px;

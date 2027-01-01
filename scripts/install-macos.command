@@ -115,10 +115,10 @@ for scope in "$state" "$state"/accounts/*; do
   [[ ! -L "$scope/network-v1" && ! -L "$path" ]] || fail '网络组件目录异常，未更新。'
   [[ -f "$path" ]] || continue
   if [[ ! -f "$work/network" ]]; then
-    gzip -dc "$module" > "$work/network" || fail '网络增强解压失败。'
+    gzip -dc "$module" > "$work/network" || fail '网络组件解压失败。'
     chmod 700 "$work/network"
     leaf="$(shasum -a 1 "$work/new-cert0")"
-    codesign --verify --strict -R "=identifier \"dev.panetide.desktop.network\" and certificate leaf = H\"${leaf%% *}\"" "$work/network" || fail '网络增强签名不匹配，未更新。'
+    codesign --verify --strict -R "=identifier \"dev.panetide.desktop.network\" and certificate leaf = H\"${leaf%% *}\"" "$work/network" || fail '网络组件签名不匹配，未更新。'
   fi
   if ! cmp -s "$path" "$work/network"; then
     index=${#installed[@]}

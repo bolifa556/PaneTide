@@ -51,6 +51,22 @@ function Mark({ text, q }: { text: string; q: string }) {
     </>
   )
 }
+const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+function relativeDate(updated: number, today: Date) {
+  const date = new Date(updated * (updated < 1e12 ? 1000 : 1))
+  if (!Number.isFinite(date.valueOf())) return ''
+  const day = (v: Date) => Date.UTC(v.getFullYear(), v.getMonth(), v.getDate())
+  const days = (day(today) - day(date)) / 86400000
+  if (!days) return date.getHours() + ':' + String(date.getMinutes()).padStart(2, '0')
+  if (days === 1) return '昨天'
+  if (days > 1 && days < 7) return weekday[date.getDay()]
+  return (
+    (date.getFullYear() === today.getFullYear() ? '' : date.getFullYear() + '/') +
+    (date.getMonth() + 1) +
+    '/' +
+    date.getDate()
+  )
+}
 export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
   const state = m.searchState.current
   const scope = project?.id ?? ''
@@ -61,7 +77,6 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
     [device, choose] = useState(state.device)
   const [hits, update] = useState(new Map<string, Hit[]>())
   const [busy, loading] = useState(false)
-  const [searched, report] = useState(false)
   const [partial, warn] = useState(false)
   const [nextRemote, setNextRemote] = useState<(() => void) | undefined>()
   const [expanded, toggle] = useState(state.expanded)
@@ -79,15 +94,21 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
     const slots = new Map<string, string>()
     for (const s of m.servers.saved) {
       const d = m.servers.get(s.id)?.c.station?.device ?? s.binding?.device
-      const id = d ? '@' + d : 'server:' + s.id
+      const server = m.servers.locations.get(s.id)
+      const id = server !== undefined ? 'server:' + server : d ? '@' + d : 'server:' + s.id
       slots.set(s.id, id)
       options.set(id, {
-        label: m.stations.list.find((p) => p.id === d)?.name || m.servers.name(s.id),
-        personal: !!d,
+        label:
+          server !== undefined
+            ? m.servers.name(s.id)
+            : m.stations.list.find((p) => p.id === d)?.name || m.servers.name(s.id),
+        personal: !!d && server === undefined,
       })
     }
+    for (const [id] of m.servers.records)
+      options.set('server:' + id, { label: m.servers.name(id), personal: false })
     return { options, slots }
-  }, [m.servers.saved, m.servers.list, m.stations.list])
+  }, [m.servers.saved, m.servers.list, m.stations.list, m.servers.records])
   const names = useMemo(
     () => new Map(m.profile.projects.map((p) => [p.id, p.name])),
     [m.profile.projects],
@@ -115,13 +136,12 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
     let cancelled = false
     setNextRemote(undefined)
     warn(false)
-    if (!query || tab === '标题') {
+    if (!query) {
       current.current = ''
       loading(false)
       update(new Map())
       return
     }
-    report(false)
     loading(true)
     const timer = setTimeout(async () => {
       const next = new Map<string, Hit[]>()
@@ -194,7 +214,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
               const batch = rows.slice(i, i + 80)
               queue.push({ slot, route: conn.device.route, batch, offset: 0 })
             }
-        } else if (!conn) warn(true)
+        } else if (!conn && !slot.startsWith('server:') && !slot.startsWith('legacy:')) warn(true)
       }
       const readNext = async () => {
         if (cancelled) return
@@ -216,7 +236,6 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
             warn(true)
             continue
           }
-          report(true)
           if (result.partial) warn(true)
           for (const h of batch) {
             const matches = result[rawId(h.runtimeId ?? h.id)]
@@ -305,21 +324,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
   for (const h of all) {
     const title = h.name.toLowerCase().includes(query),
       matches = current.current === key && hits.has(h.id)
-    const label = !query
-      ? archives
-        ? '已归档'
-        : '最近对话'
-      : tab !== '消息' && title
-        ? '标题匹配'
-        : matches
-          ? '消息匹配'
-          : tab === '全部' &&
-              names
-                .get(h.projectId ?? '')
-                ?.toLowerCase()
-                .includes(query)
-            ? '项目内对话'
-            : ''
+    const label = !query ? (archives ? '已归档' : '最近对话') : title ? '对话' : matches ? '消息' : ''
     if (!label) continue
     if (!groups.has(label)) groups.set(label, [])
     groups.get(label)!.push(h)
@@ -327,6 +332,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
   function renderList(rows: Chat[], render: (h: Chat) => React.ReactNode) {
     return query ? rows.map(render) : <RecentChats items={rows}>{render}</RecentChats>
   }
+  const today = new Date()
   let left = limit
   return (
     <>
@@ -336,7 +342,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
           ref={input}
           autoFocus
           value={raw}
-          placeholder={project ? '搜索此项目的聊天' : '搜索对话标题、消息或项目'}
+          placeholder={project ? '搜索此项目的聊天' : '搜索对话、消息或项目'}
           onChange={(e) => set(e.target.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
@@ -362,7 +368,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
         )}
       </label>
       <div className="search-tabs">
-        {['全部', '标题', '消息', '已归档'].map((t) => (
+        {['全部', '已归档'].map((t) => (
           <button
             key={t}
             aria-pressed={tab === t}
@@ -412,25 +418,29 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
           else buttons[i]?.focus()
         }}
       >
-        {['最近对话', '已归档', '标题匹配', '消息匹配', '项目内对话'].map((label) => {
+        {['最近对话', '已归档', '对话', '消息'].map((label) => {
           const group = groups.get(label)
           if (!group || left <= 0) return null
           const rows = query ? group.slice(0, left) : group
           left -= rows.length
           return (
             <div key={label}>
-              <h4>
-                {label} · {group.length} 个对话
-              </h4>
+              <h4>{label}</h4>
               {renderList(rows, (h) => {
                 const found = current.current === key ? hits.get(h.id) : undefined
                 const open = expanded.has(h.id),
                   n = depth[h.id] ?? 4
                 const agent = agentTitle(h.agent)
+                const preview = label === '消息' ? found?.[0] : undefined
+                const projectName = names.get(h.projectId ?? '')
                 return (
                   <div key={h.id}>
                     <ChatContext chat={h} m={m}>
-                      <div className="hit-row" onPointerLeave={peek.leave}>
+                      <div
+                        className="hit-row"
+                        data-preview={(!!preview && !open) || undefined}
+                        onPointerLeave={peek.leave}
+                      >
                         <AgentIcon kind={h.agent} />
                         <button
                           className="hit-title"
@@ -450,29 +460,36 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
                                       </span>
                                     </div>
                                   )}
-                                  <Location m={m} chat={h} id={h.id} path={h.workspace?.path || h.cwd} />
+                                  {projectName && (
+                                    <div>
+                                      <FolderClosed />
+                                      <span>{projectName}</span>
+                                    </div>
+                                  )}
+                                  <Location
+                                    m={m}
+                                    chat={h}
+                                    id={h.runtimeId ?? h.id}
+                                    path={h.workspace?.path || h.cwd}
+                                  />
                                 </>
                               ),
                               'project-info search-tip',
                             )
                           }
-                          onClick={() => visit(h)}
+                          title={archives ? '恢复并打开' : undefined}
+                          onClick={() => visit(h, preview)}
                         >
                           <span>
                             <Mark text={h.name} q={query} />
                           </span>
-                          <small>
-                            {[
-                              names.get(h.projectId ?? '') || agent,
-                              m.servers.name(slotOf(h.runtimeId ?? h.id)),
-                              new Date(h.updated * (h.updated < 1e12 ? 1000 : 1)).toLocaleDateString(
-                                'zh-CN',
-                              ),
-                              archives ? '恢复并打开' : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </small>
+                          {preview && !open && (
+                            <small>
+                              {preview.before ? '…' : ''}
+                              <Mark text={preview.snippet} q={query} />
+                              {preview.after ? '…' : ''}
+                            </small>
+                          )}
                         </button>
                         {found && (
                           <button
@@ -487,10 +504,11 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
                               toggle((state.expanded = next))
                             }}
                           >
-                            {found.length} 条消息
+                            {found.reduce((total, v) => total + (v.count || 1), 0)} 处匹配
                             <ChevronRight size={15} />
                           </button>
                         )}
+                        <time>{relativeDate(h.updated, today)}</time>
                       </div>
                     </ChatContext>
                     {open && found && (
@@ -527,7 +545,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
           )}
         {!!projects.length && (
           <>
-            <h4>项目 · {projects.length}</h4>
+            <h4>项目</h4>
             {projects.map((p) => (
               <button
                 className="hit-row hit-project"
@@ -551,15 +569,9 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
           <p className="quiet">没有匹配的对话</p>
         )}
       </div>
-      {query && tab !== '标题' && (
-        <small className="search-note">
-          {busy
-            ? '正在查找消息…'
-            : partial
-              ? '部分记录暂时无法读取，已显示可用结果'
-              : searched
-                ? '已搜索本机记录和服务器上可读取的近期 Codex 消息'
-                : '已搜索本机聊天记录'}
+      {query && (busy || partial) && (
+        <small className="search-note" role="status">
+          {busy ? '正在查找消息…' : '部分记录暂时无法读取，已显示可用结果'}
         </small>
       )}
     </>

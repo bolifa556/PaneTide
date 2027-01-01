@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 
 // Opt-in. Compare the released build and the current one with identical
 // viewports, input, decode and scrolling. Report only private test renderers.
@@ -41,7 +41,7 @@ test('long image transcript allocation and release', async ({ page, browser, bro
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('.choose-agent').click()
   await page.locator('.agent-options [role=group] [role=menuitem]').last().click()
   await startChat(page)

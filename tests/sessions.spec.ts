@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 const field = (page: Page) => page.locator('.pane.active .thread-main textarea').last()
 async function photo(page: Page, name: string, selector?: string) {
   if (!process.env.PT_REVIEW) return
@@ -14,7 +14,7 @@ async function enter(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await expect(page.locator('.app')).toBeVisible()
 }
 const appearance = async (page: Page, title: string) => {
@@ -311,7 +311,8 @@ test('cold start shows only the local preview and draft offline, then prefers na
   await expect(page.locator('.thread-send')).toBeEnabled()
   await page.locator('[data-chat="chat0"]').first().click({ button: 'right' })
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-  await page.locator('.dialog').getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.locator('[data-chat="chat0"]')).toHaveCount(0)
+  await expect(page.locator('.dialog')).toHaveCount(0)
   await expect.poll(readKeys).not.toContainEqual(expect.stringContaining('chat0'))
 })
 
@@ -396,7 +397,7 @@ test('search groups matching messages, jumps and preserves device filters', asyn
   const device = page.getByLabel('筛选设备')
   await device.selectOption({ label: 'devbox' })
   await page.locator('.dialog.search input').fill('工作区')
-  await page.getByRole('button', { name: '2 条消息' }).click()
+  await page.getByRole('button', { name: '2 处匹配' }).click()
   await expect(page.locator('.hit-lines mark')).toHaveCount(2)
   await photo(page, 'search', '.dialog')
   await page.locator('.hit-title').first().hover()
@@ -488,7 +489,7 @@ test('offline archive pages, finds and copies older turns without touching the a
   await expect(page.getByRole('button', { name: '查看更早的消息' })).toBeEnabled()
   await page.getByLabel('搜索聊天', { exact: true }).click()
   await page.locator('.dialog.search input').fill('最早决定')
-  await page.getByRole('button', { name: '1 条消息' }).first().click()
+  await page.getByRole('button', { name: '1 处匹配' }).first().click()
   await page.locator('.hit-lines button').first().click()
   await expect(page.locator('[data-message="a1"]')).toHaveAttribute('data-found', 'true')
   await page.locator('[data-chat="chat0"]').first().click({ button: 'right' })
@@ -598,7 +599,7 @@ test('a live ACP replay keeps earlier journal pages searchable and copyable', as
   await expect(main.getByRole('button', { name: '查看更早的消息' })).toBeEnabled()
   await page.getByLabel('搜索聊天', { exact: true }).click()
   await page.locator('.dialog.search input').fill('首条特殊决定')
-  await page.getByRole('button', { name: '1 条消息' }).first().click()
+  await page.getByRole('button', { name: '1 处匹配' }).first().click()
   await page.locator('.hit-lines button').first().click()
   await expect(main.locator('[data-message="a0"]')).toHaveAttribute('data-found', 'true')
   await page.locator('[data-chat=chat0]').first().click({ button: 'right' })
@@ -646,7 +647,7 @@ test('an offline side conversation remains readable without mutation, terminal o
   await page.reload()
   await page.getByLabel('搜索聊天', { exact: true }).click()
   await page.locator('.dialog.search input').fill('浅蓝色')
-  await page.getByRole('button', { name: '1 条消息' }).first().click()
+  await page.getByRole('button', { name: '1 处匹配' }).first().click()
   await expect(page.locator('.hit-lines button')).toContainText('侧聊')
   await page.locator('.hit-lines button').click()
   await expect(page.locator('.thread-companion [data-message="a-side"]')).toHaveAttribute(
@@ -780,7 +781,7 @@ test('reused assistant item IDs jump to the right turn from both search surfaces
   await page.getByLabel('关闭查找').click()
   await page.getByLabel('搜索聊天', { exact: true }).click()
   await page.locator('.dialog.search input').fill('识别符号')
-  await page.getByRole('button', { name: '2 条消息' }).first().click()
+  await page.getByRole('button', { name: '2 处匹配' }).first().click()
   await page.locator('.hit-lines button').filter({ hasText: 'two' }).click()
   await expect(responses.last()).toHaveAttribute('data-found', 'true')
 })

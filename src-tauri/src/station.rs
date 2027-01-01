@@ -38,6 +38,7 @@ pub struct Settings {
     pub directory: String,
     pub share_agents: bool,
     pub private_network: bool,
+    pub network_defaults: bool,
     pub transit: bool,
     pub no_relay: Vec<Uuid>,
     pub username: Option<String>,
@@ -562,7 +563,11 @@ fn program(kind: &str, name: &str, path: &str, version: &str) -> Program {
 impl Station {
     pub fn load(dir: PathBuf) -> Result<Self, String> {
         let id = profile::device_id(&dir)?.to_string();
-        let settings = read(&dir.join("personal.json"))?;
+        let path = dir.join("personal.json");
+        let mut settings: Settings = read(&path)?;
+        if !path.exists() {
+            settings.network_defaults = true;
+        }
         Ok(Self {
             dir,
             id,
@@ -787,6 +792,10 @@ pub enum Edit {
         id: String,
         data: Option<crate::network::personal::Item>,
     },
+    ServerAlias {
+        id: String,
+        alias: String,
+    },
     ServerRelay {
         id: Uuid,
         enabled: bool,
@@ -811,6 +820,7 @@ pub enum Edit {
 #[tauri::command]
 pub async fn station_edit(app: tauri::AppHandle, change: Edit) -> Result<(), String> {
     let node = app.state::<Desktop>().node()?;
+    let start = matches!(change, Edit::Network { private: false }).then(|| node.clone());
     blocking(move || {
         let st = &node.station;
         let prompt = matches!(change, Edit::Instructions { .. });
@@ -841,7 +851,11 @@ pub async fn station_edit(app: tauri::AppHandle, change: Edit) -> Result<(), Str
                 })?;
                 node.apply_policy();
             }
+            Edit::ServerAlias { id, alias } => return node.rename_server(id, alias),
             Edit::Reference { id, data } => {
+                if id.starts_with("server:") && data.is_some() {
+                    return Err("服务器信息需从已验证的连接读取".into());
+                }
                 node.personal_change(id, data)?;
                 node.changed();
                 return Ok(());
@@ -982,7 +996,11 @@ pub async fn station_edit(app: tauri::AppHandle, change: Edit) -> Result<(), Str
         }
         Ok(())
     })
-    .await
+    .await?;
+    if let Some(node) = start {
+        node.start_internet();
+    }
+    Ok(())
 }
 
 #[tauri::command]

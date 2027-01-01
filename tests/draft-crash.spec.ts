@@ -1,5 +1,5 @@
 import { test, expect, chromium } from '@playwright/test'
-import { mockIpc } from './ipc'
+import { leaveSettings, mockIpc } from './ipc'
 
 test('pending text and attachments survive a browser process crash', async ({
   browserName,
@@ -24,7 +24,7 @@ test('pending text and attachments survive a browser process crash', async ({
   try {
     await page.locator('.welcome-add').click()
     await page.locator('.quick-host:enabled').first().click()
-    await page.getByLabel('返回工作区', { exact: true }).click()
+    await leaveSettings(page)
     await page.locator('[data-chat=chat0]').first().click()
     session = await page.evaluate(() => sessionStorage.getItem('mockConnection'))
     expect(session).toBeTruthy()

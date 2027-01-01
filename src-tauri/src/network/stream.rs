@@ -17,7 +17,7 @@ impl PathKind {
             Self::Lan => "局域网直连",
             Self::Server(_) => "SSH 中转",
             Self::Direct => "P2P 直连",
-            Self::Internet => "网络增强",
+            Self::Internet => "跨网直连",
         }
     }
     fn cost(self) -> u64 {
@@ -38,6 +38,7 @@ pub struct Link {
     pub(super) session_flow: bool,
     pub(super) control_cards: bool,
     pub(super) choices: bool,
+    pub(super) server_directory: bool,
     tx: mpsc::Sender<Vec<u8>>,
     stop: watch::Sender<bool>,
     rtt: Arc<AtomicU64>,
@@ -370,6 +371,9 @@ impl Node {
             secure::Auth::Pair { token, attempt, .. } => Some((*token, *attempt)),
             _ => None,
         };
+        if let Some((token, _)) = pending {
+            self.begin_check(token)?;
+        }
         let res = self
             .open_link(reader, writer, outgoing, kind, auth, expected)
             .await;
@@ -417,7 +421,7 @@ impl Node {
         }
         let mut intro = self.intro();
         // The remote name is needed to confirm a new pair; capabilities are only
-        // exchanged after both sides explicitly agree.
+        // exchanged after the invitation and account checks succeed.
         if matches!(auth, Auth::Pair { .. }) {
             intro.info.targets.clear();
             intro.info.agents.clear();
@@ -431,6 +435,7 @@ impl Node {
         let session_flow = incoming.session_flow;
         let control_cards = incoming.control_cards;
         let choices = incoming.choices;
+        let server_directory = incoming.server_directory;
         let peer = incoming.info.id.clone();
         if expected.is_some_and(|id| id != peer) {
             return Err("目标设备不匹配".into());
@@ -438,7 +443,6 @@ impl Node {
         // The two transports can finish authentication together. Do not
         // start another session or modify saved permissions for a late path.
         if matches!(auth, Auth::Known)
-            && self.internet.id().is_some()
             && matches!(kind, PathKind::Direct | PathKind::Internet)
             && self.best(&peer).is_some()
         {
@@ -459,25 +463,9 @@ impl Node {
                 }
             }
             Auth::Pair { token, attempt, .. } => {
-                self.confirm(*token, *attempt, &mut io, &incoming.info.name)
+                enrollment = self
+                    .enroll(*token, *attempt, &mut io, &incoming.info.name)
                     .await?;
-                let allow = self
-                    .pair
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|p| p.token == *token && p.personal);
-                let s = self.station.config();
-                let offer = allow.then_some(s.username).flatten();
-                let theirs = tokio::time::timeout(Duration::from_secs(5), io.exchange(&offer))
-                    .await
-                    .map_err(|_| "关联确认超时")??;
-                if let (Some(ours), Some(other)) = (offer, theirs) {
-                    if ours != other {
-                        return Err("请在两台设备上使用相同的用户名".into());
-                    }
-                    enrollment = Some(ours)
-                }
             }
             Auth::Account { device, owner, .. } => {
                 if *device != peer || kind != PathKind::Server(*owner) {
@@ -488,10 +476,22 @@ impl Node {
         if self.closing.load(Ordering::Acquire) {
             return Err("应用正在退出".into());
         }
+        // Consume exactly the attempt we verified. Cancellation, replacement
+        // and late replies cannot authorize a different invitation.
+        if let Auth::Pair { token, attempt, .. } = &auth {
+            let mut pair = self.pair.lock().unwrap();
+            if !pair
+                .as_ref()
+                .is_some_and(|p| p.token == *token && p.active == Some(*attempt))
+                || self.station.config().username != enrollment
+            {
+                return Err("关联已取消或账户已切换".into());
+            }
+            pair.take();
+        }
         self.remember(
             Known {
-                // Do not turn an automatic connection into permanent manual consent.
-                direct: kind == PathKind::Direct && self.internet.id().is_none(),
+                direct: false,
                 info: incoming.info,
                 pin: io.pin,
                 wan: incoming.wan,
@@ -526,12 +526,6 @@ impl Node {
                 }
             }
         }
-        if let Auth::Pair { token, .. } = &auth {
-            let mut p = self.pair.lock().unwrap();
-            if p.as_ref().is_some_and(|p| p.token == *token) {
-                p.take();
-            }
-        }
         drop(ticket);
         let (tx, rx) = mpsc::channel(128);
         let (stop, done) = watch::channel(false);
@@ -543,6 +537,7 @@ impl Node {
             session_flow,
             control_cards,
             choices,
+            server_directory,
             tx,
             stop,
             rtt: Default::default(),
@@ -550,10 +545,7 @@ impl Node {
         };
         {
             let book = self.book.lock().unwrap();
-            if !book.peers.get(&peer).is_some_and(|p| {
-                p.pin == io.pin
-                    && (kind != PathKind::Direct || p.direct || self.internet.id().is_some())
-            }) {
+            if !book.peers.get(&peer).is_some_and(|p| p.pin == io.pin) {
                 return Err("设备已解除关联".into());
             }
             let mut all = self.links.lock().unwrap();
@@ -782,6 +774,7 @@ mod selection_tests {
             session_flow: true,
             control_cards: true,
             choices: true,
+            server_directory: true,
             tx,
             stop,
             rtt: Arc::new(AtomicU64::new(milliseconds)),

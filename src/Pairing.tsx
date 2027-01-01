@@ -1,82 +1,107 @@
 import { InlineError } from './Feedback'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Check, ChevronRight, Copy, Link2, LoaderCircle, Plus, X } from 'lucide-react'
+import { Check, ChevronRight, Copy, LoaderCircle, Plus, X } from 'lucide-react'
 import type { Model } from './useWorkspace'
 import type { Machine } from './useStations'
-import { Explain } from './RuntimeChecks'
 
 export function Pairing({ m }: { m: Model }) {
   const { stations } = m
-  const pairing = stations.snapshot?.pairing
+  const session = useRef<string | undefined>(undefined)
+  const current = stations.snapshot?.pairing
+  const pairing = current?.session === session.current ? current : undefined
   const network = stations.snapshot?.network
-  const [open, show] = useState(false)
   const [code, type] = useState('')
-  const [copied, copy] = useState(false)
+  const [copied, copy] = useState('')
   const [error, fail] = useState('')
   const [busy, work] = useState(false)
   const [clock, tick] = useState(Date.now)
-  const [started, setStart] = useState(0)
+  const [renewFailed, setRenewFailed] = useState(false)
+  const remain = pairing ? Math.max(0, Math.ceil((pairing.expires - clock) / 1000)) : 0
+  const looking = pairing && remain > 0 && !pairing.checking
+  const automatic = network && !stations.snapshot?.privateNetwork
+  const relayOff = automatic && !network.public && !network.relay
+  const missedDirect = looking && relayOff && pairing.dialFailed
+  const notice = error || (!missedDirect && pairing?.notice)
+  useEffect(
+    () => () => {
+      if (session.current)
+        void invoke('station_pair', { action: 'cancel', session: session.current }).catch(() => {})
+      session.current = undefined
+    },
+    [],
+  )
   useEffect(() => {
     if (!pairing) return
-    show(false)
     const id = window.setInterval(() => tick(Date.now()), 1000)
     return () => clearInterval(id)
-  }, [pairing?.code])
+  }, [pairing?.session])
+  useEffect(() => {
+    if (renewFailed || !pairing || pairing.mode !== 'offer' || pairing.checking || remain > 0 || busy)
+      return
+    const timer = setTimeout(() => void request('renew'), 250)
+    return () => clearTimeout(timer)
+  }, [remain, pairing?.session, pairing?.mode, pairing?.checking, busy, renewFailed])
   async function request(action: string) {
     if (busy) return
+    if (action === 'offer') session.current = crypto.randomUUID()
+    const id = session.current
+    const value = code.replace(/[\s-]/g, '').toUpperCase()
+    if (action === 'join' && value === pairing?.code.replaceAll('-', '')) {
+      fail('请输入另一台设备的配对码')
+      return
+    }
     fail('')
     work(true)
     try {
-      await invoke('station_pair', { action, code: action === 'join' ? code : undefined })
-      if (action === 'direct') setStart(Date.now())
-      show(false)
-      type('')
-      copy(false)
+      await invoke('station_pair', {
+        action,
+        session: id,
+        code: action === 'join' ? value : undefined,
+      })
+      if (id !== session.current) {
+        if (action !== 'cancel')
+          void invoke('station_pair', { action: 'cancel', session: id }).catch(() => {})
+        return
+      }
+      if (action !== 'renew') type('')
+      setRenewFailed(false)
+      copy('')
       tick(Date.now())
       await stations.refresh()
     } catch (e) {
+      if (action === 'renew') setRenewFailed(true)
       fail(String(e))
     } finally {
       work(false)
     }
   }
-  const remain = pairing ? Math.max(0, Math.ceil((pairing.expires - clock) / 1000)) : 0
-  const pending = !!pairing || open
-  const looking = pairing && remain > 0 && !pairing.name && !pairing.waiting
-  const automatic = network?.installed && !stations.snapshot?.privateNetwork
-  const relayOff = automatic && !network.public && !network.relay
-  const missedDirect = looking && relayOff && pairing.dialFailed
-  const notice = error || (!missedDirect && pairing?.notice)
+  const cancel = () => void request('cancel')
   function openNetwork() {
-    m.showView('plugins')
-    m.setPluginPage('network')
-  }
-  function cancel() {
-    if (pairing) void request('cancel')
-    else {
-      show(false)
-      type('')
-      fail('')
-    }
+    const button = document.querySelector<HTMLButtonElement>(
+      automatic ? '.network-settings .setting-choice' : '.network-settings [role=switch]',
+    )
+    button?.scrollIntoView({ block: 'center', behavior: m.look.motion ? 'smooth' : 'instant' })
+    button?.focus({ preventScroll: true })
   }
   return (
     <>
       <div className="server-heading">
         <h3>个人设备</h3>
-        {pending ? (
+        {pairing ? (
           <button className="remote-action" disabled={busy} onClick={cancel}>
             <X />
             取消关联
           </button>
         ) : (
-          <button className="remote-action" onClick={() => show(true)}>
+          <button className="remote-action" disabled={busy} onClick={() => void request('offer')}>
             <Plus />
             关联设备
           </button>
         )}
       </div>
-      {pending && (
+      {!pairing && error && <InlineError message={error} />}
+      {pairing && (
         <div
           className="pair-panel"
           onKeyDown={(e) => {
@@ -86,97 +111,102 @@ export function Pairing({ m }: { m: Model }) {
             }
           }}
         >
-          {!pairing ? (
-            <form
-              className="pair-content"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void request('join')
-              }}
-            >
-              <input
-                aria-label="配对码"
-                autoFocus
-                placeholder="输入另一台电脑的配对码"
-                spellCheck={false}
-                autoComplete="off"
-                value={code}
-                maxLength={24}
-                onChange={(e) => {
-                  fail('')
-                  type(e.target.value.toUpperCase())
-                }}
-              />
-              <button className="primary" disabled={!code.trim() || busy}>
-                {busy && <LoaderCircle className="spin" />}连接
-              </button>
-              <span>或</span>
-              <button
-                className="secondary"
-                type="button"
-                disabled={busy}
-                onClick={() => void request('offer')}
-              >
-                生成配对码
-              </button>
-            </form>
-          ) : remain === 0 ? (
-            <div className="pair-content">
-              <span>配对码已过期</span>
-              <button className="secondary" disabled={busy} onClick={() => void request('offer')}>
-                重新生成
-              </button>
-            </div>
-          ) : pairing.name ? (
-            <div className="pair-content">
-              <Link2 />
-              <div className="pair-text">
-                <b>关联「{pairing.name}」？</b>
-                <small>仅关联自己的设备。双方确认后共享个人指令、项目和已共享 Agent 的对话列表。</small>
+          {pairing.checking || (pairing.mode === 'join' && remain > 0) ? (
+            <div role="status" className="pair-progress">
+              <div className="pair-content">
+                <LoaderCircle className="spin" />
+                <div className="pair-text">
+                  {pairing.name
+                    ? '正在关联 ' + pairing.name
+                    : pairing.checking
+                      ? '正在验证设备'
+                      : missedDirect
+                        ? '正在尝试其他连接方式'
+                        : pairing.connecting
+                          ? '正在建立连接'
+                          : '正在查找设备'}
+                </div>
+                {remain > 0 && (
+                  <time>
+                    {Math.floor(remain / 60)}:{String(remain % 60).padStart(2, '0')}
+                  </time>
+                )}
               </div>
-              <button className="primary" disabled={busy} onClick={() => void request('accept')}>
-                确认关联
-              </button>
+              <div className="pair-track" aria-hidden>
+                <i
+                  style={{
+                    width: pairing.name
+                      ? '90%'
+                      : pairing.checking
+                        ? '65%'
+                        : pairing.connecting
+                          ? '45%'
+                          : '25%',
+                  }}
+                />
+              </div>
             </div>
-          ) : pairing.waiting ? (
+          ) : pairing.mode === 'join' ? (
             <div className="pair-content">
-              <LoaderCircle className="spin" />
-              等待对方确认
+              <span>请使用对方当前的配对码</span>
+              <button className="secondary" disabled={busy} onClick={() => void request('offer')}>
+                返回
+              </button>
             </div>
           ) : (
-            <div className="pair-content">
-              {pairing.mode === 'offer' ? (
-                <>
-                  <div className="pair-text">
-                    <small>在另一台电脑上输入</small>
-                    <button
-                      className="copy-pair"
-                      aria-label="复制配对码"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(pairing.code)
-                          copy(true)
-                          window.setTimeout(() => copy(false), 2000)
-                        } catch {
-                          fail('请选中配对码复制')
-                        }
-                      }}
-                    >
-                      {pairing.code}
-                      {copied ? <Check /> : <Copy />}
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <LoaderCircle className="spin" />
-                  <div className="pair-text">正在查找设备</div>
-                </>
-              )}
-              <time>
-                {Math.floor(remain / 60)}:{String(remain % 60).padStart(2, '0')}
-              </time>
-            </div>
+            <>
+              <div className="pair-content">
+                <div className="pair-text">
+                  <small>本机配对码</small>
+                  <button
+                    type="button"
+                    className="copy-pair"
+                    aria-label="复制配对码"
+                    disabled={!remain}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(pairing.code)
+                        copy(pairing.code)
+                        window.setTimeout(() => copy(''), 2000)
+                      } catch {
+                        fail('无法写入剪贴板，请手动输入配对码')
+                      }
+                    }}
+                  >
+                    {remain ? pairing.code : '正在刷新…'}
+                    {copied === pairing.code ? <Check /> : <Copy />}
+                  </button>
+                </div>
+                <time>
+                  {Math.floor(remain / 60)}:{String(remain % 60).padStart(2, '0')}
+                </time>
+              </div>
+              <p className="pair-privacy">仅与自己的设备配对，请勿向他人分享配对码。</p>
+              <form
+                className="pair-content pair-join"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void request('join')
+                }}
+              >
+                <input
+                  aria-label="配对码"
+                  autoFocus
+                  placeholder="输入另一台设备的配对码"
+                  spellCheck={false}
+                  autoComplete="off"
+                  value={code}
+                  maxLength={40}
+                  onChange={(e) => {
+                    fail('')
+                    type(e.target.value.toUpperCase())
+                  }}
+                />
+                <button className="primary" disabled={!code.trim() || busy}>
+                  连接
+                </button>
+              </form>
+            </>
           )}
           {notice && <InlineError message={notice} />}
           {missedDirect && (
@@ -187,31 +217,18 @@ export function Pairing({ m }: { m: Model }) {
               </button>
             </p>
           )}
-          {!network?.installed && !stations.snapshot?.privateNetwork && looking && (
+          {!automatic && looking && (
             <p className="pair-direct">
-              {!pairing.direct ? (
-                <>
-                  <span>不在同一局域网？</span>
-                  <button disabled={busy} onClick={() => void request('direct')}>
-                    尝试跨网直连
-                  </button>
-                  <Explain label="跨网直连">
-                    <b>未启用网络增强的设备需点击直连</b>
-                    <span>在插件管理中启用「网络增强」，可自动尝试更多直连方式。</span>
-                  </Explain>
-                </>
-              ) : (
-                <>
-                  <span>正在尝试跨网直连。另一台设备未启用网络增强时，也需点击直连。</span>
-                  {clock - started > 10000 && (
-                    <>
-                      <span>仍连不上？可在两端启用</span>
-                      <button onClick={openNetwork}>网络增强</button>
-                    </>
-                  )}
-                </>
-              )}
+              <span>设备不在同一局域网？</span>
+              <button onClick={openNetwork}>
+                开启跨网直连 <ChevronRight size={14} />
+              </button>
             </p>
+          )}
+          {renewFailed && (
+            <button className="text-action" onClick={() => void request('renew')}>
+              刷新配对码
+            </button>
           )}
         </div>
       )}

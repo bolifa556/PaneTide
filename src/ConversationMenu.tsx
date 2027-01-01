@@ -94,7 +94,7 @@ export function SplitMenu({
               onSelect={() => void m.create(chat.projectId, edge, chat.id)}
             >
               <Icon />
-              {'在' + label + '新建'}
+              <span>在{label}新建</span>
               <kbd className="menu-hint" aria-hidden>
                 {m.keys.mac ? '⌘⌥' : 'Ctrl+Alt+'}
                 {{ left: '←', right: '→', top: '↑', bottom: '↓' }[edge]}

@@ -95,12 +95,7 @@ export default function Workspace({
     <div
       data-parked-window={hidden || undefined}
       onPointerDown={dragBackground}
-      className={
-        'app' +
-        (!model.saved.sidebar ? ' collapsed' : '') +
-        (model.look.compact ? ' compact' : '') +
-        (model.keys.mac ? ' mac' : '')
-      }
+      className={'app' + (!model.saved.sidebar ? ' collapsed' : '') + (model.keys.mac ? ' mac' : '')}
       style={
         {
           '--rail': model.saved.width + 'px',

@@ -43,7 +43,7 @@
 .thread-view article {
   margin: 12px 0;
 }
-.thread-view :is(code, kbd, samp) {
+.thread-view :is(code, samp) {
   font-family: var(--mono);
 }
 .thread-view a,
@@ -245,11 +245,14 @@
 }
 .pt-shell,
 .pt-code {
-  border-radius: 13px;
+  border-radius: var(--code-radius);
   border: 1px solid var(--line);
   background: var(--code-bg, color-mix(in srgb, var(--fg) 4%, transparent));
   padding: 7px 12px;
   margin: 6px 0 10px;
+}
+.pt-shell {
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
 }
 .pt-shell > div,
 .pt-code > div,
@@ -341,6 +344,7 @@
   color: color-mix(in srgb, var(--fg) 68%, var(--sub));
 }
 .pt-turn article {
+  font-family: var(--chat-font);
   font-size: var(--chat-size);
   line-height: var(--chat-line);
   font-weight: var(--chat-weight);
@@ -430,10 +434,17 @@
   color: var(--sub);
 }
 .pt-turn article :not(pre) > code {
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--code-bg, color-mix(in srgb, var(--fg) 7%, transparent));
+  padding: 1px 6px;
+  border-radius: var(--inline-code-radius);
+  background: var(--inline-code-bg);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  unicode-bidi: isolate;
   font-size: 0.92em;
+  font-weight: 400;
+  letter-spacing: normal;
 }
 .pt-table {
   position: relative;
@@ -531,10 +542,11 @@
 .thread-question {
   max-width: 70%;
   padding: 10px 16px;
-  line-height: 22px;
+  font-family: var(--chat-font);
+  line-height: var(--chat-line);
   font-size: var(--chat-size);
   font-weight: var(--chat-weight);
-  border-radius: 22px;
+  border-radius: var(--message-radius);
   margin: 20px 0 18px auto;
 }
 .thread-column {
@@ -566,7 +578,7 @@
   background: var(--panel);
   padding: 11px 9px 8px;
   gap: 7px;
-  border-radius: 23px;
+  border-radius: var(--editor-radius);
   box-shadow:
     0 5px 26px #00000008,
     0 1px 5px #00000005;
@@ -578,8 +590,9 @@
   padding: 2px 4px;
   min-height: 40px;
   max-height: clamp(48px, 24cqh, 210px);
+  font-family: var(--chat-font);
   font-size: var(--chat-size);
-  line-height: 22px;
+  line-height: var(--chat-line);
   font-weight: var(--chat-weight);
 }
 .thread-editor textarea:placeholder-shown {
@@ -662,8 +675,8 @@
 }
 .pt-toolbar button:focus-visible,
 .pt-letter button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: -1px;
 }
 :root {
   --pt-full: #ff9d6a;
@@ -2511,8 +2524,9 @@
   border: 0;
   resize: none;
   font: inherit;
+  font-family: var(--chat-font);
   font-size: var(--chat-size);
-  line-height: 22px;
+  line-height: var(--chat-line);
   font-weight: var(--chat-weight);
   padding: 2px 3px;
   color: inherit;
@@ -2763,33 +2777,6 @@
 }
 .pt-saved-file:hover span {
   text-decoration: underline;
-}
-
-.pt-claim {
-  position: relative;
-  display: inline-flex;
-}
-.pt-claim button {
-  background: var(--fg);
-  color: var(--panel);
-}
-.pt-claim button:disabled {
-  pointer-events: none;
-  opacity: 0.4;
-}
-.pt-claim button:enabled:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, var(--fg) 86%, var(--panel));
-}
-.pt-claim-tip {
-  max-width: min(250px, 85vw);
-  z-index: 350;
-  color: var(--panel);
-  background: var(--fg);
-  font-size: 12px;
-  line-height: 1.5;
-  padding: 6px 10px;
-  border-radius: 9px;
-  box-shadow: var(--pt-menu-shadow);
 }
 
 .pt-provider-change {

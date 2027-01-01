@@ -768,7 +768,8 @@ impl Sessions {
         }
         if hosts.contains_key(&key)
             || hosts.iter().any(|((peer, _), h)| {
-                (peer == &link.peer || h.program == program) && h.chat == req.chat_id
+                (peer == &link.peer || (!structured || !h.structured) && h.program == program)
+                    && h.chat == req.chat_id
             })
         {
             return Err("该对话已经打开".into());

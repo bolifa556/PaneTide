@@ -1,4 +1,4 @@
-//! The network plugin or a manual opt-in enables this WebRTC transport.
+//! WebRTC runs only when direct connections are enabled and needed.
 //! PeerJS only performs rendezvous. The ICE
 //! configuration on the client contains STUN, never TURN. The webview carries
 //! opaque bytes. A data channel is not a device identity or an authorization.
@@ -14,7 +14,6 @@ pub(super) struct Plan {
     mailbox: String,
     dial: bool,
     invitation: bool,
-    automatic: bool,
     #[serde(skip)]
     device: Option<String>,
 }
@@ -45,25 +44,25 @@ impl Node {
         if self.closing.load(Ordering::Acquire) {
             return vec![];
         }
-        let automatic = self.internet.id().is_some();
         let mut plans = vec![];
-        if let Some(p) =
-            self.pair.lock().unwrap().as_ref().filter(|p| {
-                p.valid() && (automatic || p.direct) && !p.waiting && p.candidate.is_none()
-            })
+        if let Some(p) = self
+            .pair
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|p| p.valid() && p.active.is_none())
         {
             plans.push(Plan {
                 key: p.token.to_string(),
                 mailbox: format!("pt1-{}", &p.code[..4]),
                 dial: !p.offer,
                 invitation: true,
-                automatic,
                 device: None,
             })
         }
         let peers = self.book.lock().unwrap().peers.clone();
-        for (id, peer) in peers {
-            if (!automatic && !peer.direct) || self.best(&id).is_some() {
+        for id in peers.into_keys() {
+            if self.best(&id).is_some() {
                 continue;
             }
             plans.push(Plan {
@@ -71,7 +70,6 @@ impl Node {
                 dial: self.station.id > id,
                 mailbox: address(&self.station.id, &id),
                 invitation: false,
-                automatic,
                 device: Some(id),
             });
         }
@@ -184,13 +182,10 @@ mod tests {
     #[test]
     fn no_secret_or_device_name_in_discovery() {
         let n = Node::open(std::env::temp_dir().join(Uuid::new_v4().to_string())).unwrap();
-        let mut pending = pair::Pair::new(None).unwrap();
+        let pending = pair::Pair::new(None).unwrap();
         let code = pending.code.to_string();
         *n.pair.lock().unwrap() = Some(pending);
-        assert!(n.direct_plans().is_empty());
-        pending = n.pair.lock().unwrap().take().unwrap();
-        pending.direct = true;
-        *n.pair.lock().unwrap() = Some(pending);
+        assert_eq!(n.direct_plans().len(), 1);
         let packet = serde_json::to_string(&n.direct_plans()).unwrap();
         assert!(!packet.contains(&code) && !packet.contains(&n.station.id));
         assert_eq!(address("first", "second"), address("second", "first"));

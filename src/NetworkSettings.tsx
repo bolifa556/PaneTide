@@ -1,28 +1,19 @@
-import { Failure } from './InstallFeedback'
+import { sharedHost } from './Servers'
+import { InlineError } from './Feedback'
 import { Arrow, FoldPanel } from './Disclosure'
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Explain } from './RuntimeChecks'
 import { onServer } from './routes'
-import { LoaderCircle, Waypoints, ChevronRight } from 'lucide-react'
+import { LoaderCircle } from 'lucide-react'
 import type { Model } from './useWorkspace'
-import { InstallPlugin, RemovePlugin } from './PluginActions'
 import { SettingChoice, SettingLine } from './SettingLine'
 
-function Glyph() {
-  return (
-    <span className="app-icon network" aria-hidden>
-      <Waypoints />
-    </span>
-  )
-}
-
-export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolean }) {
+export function NetworkSettings({ m }: { m: Model }) {
   const info = m.stations.snapshot?.network
   const [busy, work] = useState(false)
   const [error, fail] = useState('')
   const [editing, edit] = useState(false)
-  const [removing, markRemoval] = useState(false)
   const [relay, type] = useState(info?.relay || '')
   useEffect(() => {
     if (!editing) type(info?.relay || '')
@@ -32,10 +23,13 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
   const [diagnosis, result] = useState('')
   const peers = m.stations.list.filter((d) => d.online && d.id !== m.stations.snapshot?.local.id)
   const hosts = m.servers.list.filter((s) => !s.c.station)
+  const shared = [...m.servers.records.keys()].flatMap((id) => {
+    const peer = !m.servers.get(id) && sharedHost(m, id)
+    return peer ? [{ id, name: peer.name }] : []
+  })
   async function check() {
     work(true)
     fail('')
-    markRemoval(false)
     result('')
     try {
       const [links, ssh] = await Promise.all([
@@ -59,120 +53,77 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
       work(false)
     }
   }
-  const show = () => m.setPluginPage('network')
-  async function apply(action: 'install' | 'configure' | 'uninstall', mode = 'custom') {
-    if (busy) return false
+  async function apply(mode: string) {
+    if (busy) return
     work(true)
     fail('')
     try {
-      markRemoval(action === 'uninstall')
-      await invoke('network_plugin', {
-        action,
-        url: action === 'configure' && mode === 'custom' ? relay.trim() : undefined,
-        public: mode === 'public',
-      })
-      await m.stations.refresh()
+      if (mode === 'toggle') await m.stations.change({ type: 'network', private: !restricted })
+      else {
+        await invoke('network_relay', {
+          url: mode === 'custom' ? relay.trim() : undefined,
+          public: mode === 'public',
+        })
+        await m.stations.refresh()
+      }
       edit(false)
-      if (action === 'uninstall') m.setPluginPage(null)
-      return true
     } catch (e) {
       fail(String(e))
-      return false
     } finally {
       work(false)
     }
   }
-  const actions = !info?.installed && (
-    <InstallPlugin
-      name="网络增强"
-      busy={busy}
-      progress={busy}
-      ready={!!info}
-      install={() => void apply('install')}
-    />
-  )
-  const feedback = (
-    <>
-      {(error || (detail && info?.error)) && (
-        <div className="plugin-error">
-          <Failure component="网络增强" error={error || info?.error || ''} />
-        </div>
-      )}
-    </>
-  )
-  if (!detail)
-    return (
-      <article className="plugin-entry">
-        <div className="plugin" data-plugin="network" data-installed={!!info?.installed}>
-          <button type="button" className="plugin-name" onClick={show} aria-label="网络增强详情">
-            <Glyph />
-            <span className="plugin-copy">
-              <b>网络增强</b>
-              <small>提高复杂网络下的直连成功率</small>
-            </span>
-            {info?.installed && (info.error || restricted) && (
-              <span className="install-state">{info.error ? '需检查' : '已限制'}</span>
-            )}
-            {info?.installed && <ChevronRight className="plugin-go" aria-hidden />}
-          </button>
-          {actions}
-        </div>
-        {feedback}
-      </article>
-    )
   return (
-    <div className="plugin-detail">
-      <div className="plugin-summary">
-        <Glyph />
-        <div>
-          <h1>网络增强</h1>
-          <p>提高复杂网络下的直连成功率</p>
-        </div>
-        <div className="spacer" />
-        {actions}
-      </div>
-      {!removing && feedback}
-      <section
-        className={info?.installed ? undefined : 'plugin-preview'}
-        aria-disabled={!info?.installed}
-      >
-        <h3>连接方式</h3>
+    <section className="network-settings" aria-labelledby="network-title">
+      <h3 id="network-title">网络</h3>
+      <div className="remote-card">
         <SettingLine
           name={
             <span className="check-name">
               跨网直连
-              <Explain disabled={!info?.installed} label="跨网直连">
-                <b>优先使用直连</b>
-                <span>自动尝试多种直连方式。双方会通过公共服务发现地址，直连时数据不经过中继。</span>
+              <Explain label="跨网直连">
+                <b>自动连接不同网络下的设备</b>
+                <span>
+                  优先使用局域网和已有 SSH 连接。开启后，两端还可通过公共服务发现地址并尝试直连。
+                </span>
               </Explain>
             </span>
           }
         >
-          {restricted ? '已限制' : info?.installed ? '自动' : '需双方安装'}
+          <button
+            className="switch"
+            role="switch"
+            aria-label="跨网直连"
+            disabled={busy || !info}
+            aria-checked={!!info && !restricted}
+            onClick={() => void apply('toggle')}
+          >
+            <i />
+          </button>
         </SettingLine>
         <SettingLine
           name={
             <span className="check-name">
               中继服务
-              <Explain disabled={!info?.installed} label="中继服务">
+              <Explain label="中继服务">
                 <b>备用线路</b>
-                <span>直连不可用时，通过中继服务器建立加密连接。两台设备都需要开启。</span>
+                <span>
+                  直连失败时通过中继建立加密连接，两端都要开启。公共中继由 n0
+                  提供，可看到网络地址、连接时间和流量大小。
+                </span>
               </Explain>
             </span>
           }
         >
           <SettingChoice
             label="中继服务"
-            disabled={restricted || !info?.installed || busy}
-            value={
-              restricted ? 'off' : editing || info?.relay ? 'custom' : info?.public ? 'public' : 'off'
-            }
+            disabled={restricted || !info || busy}
+            value={editing || info?.relay ? 'custom' : info?.public ? 'public' : 'off'}
             options={{ off: '关闭', public: '免费公共中继', custom: '自定义中继' }}
             onChange={(mode) => {
               fail('')
               if (mode === 'custom') edit(true)
-              else if (editing || info?.relay || !!info?.public !== (mode === 'public'))
-                void apply('configure', mode)
+              else if (editing || info?.relay || !!info?.public !== (mode === 'public')) void apply(mode)
             }}
           />
         </SettingLine>
@@ -194,7 +145,7 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
             className="scope-form"
             onSubmit={(e) => {
               e.preventDefault()
-              void apply('configure')
+              void apply('custom')
             }}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
@@ -238,16 +189,7 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
             </button>
           </form>
         )}
-        {restricted ? (
-          <p className="setting-foot">设备管理已限制外部网络服务。</p>
-        ) : (
-          info?.public && (
-            <p className="setting-foot">公共中继由 n0 提供，可看到网络地址、连接时间和流量大小。</p>
-          )
-        )}
-      </section>
-      <section>
-        <h3>网络诊断</h3>
+        {(error || (!restricted && info?.error)) && <InlineError message={error || info?.error} />}
         <FoldPanel
           open={expanded}
           className="network-connections"
@@ -259,7 +201,7 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
               onClick={() => expand(!expanded)}
             >
               <span>当前连接</span>
-              <span>{peers.length + hosts.length} 台</span>
+              <span>{peers.length + hosts.length + shared.length} 台</span>
               <Arrow open={expanded} />
             </button>
           }
@@ -270,6 +212,11 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
                 {s.c.viaDevice
                   ? '经 ' + (peers.find((p) => p.id === s.c.viaDevice)?.name ?? '个人设备') + ' 中转'
                   : 'SSH'}
+              </SettingLine>
+            ))}
+            {shared.map((s) => (
+              <SettingLine key={s.id} name={m.servers.name(s.id)}>
+                经 {s.name} 中转
               </SettingLine>
             ))}
             {peers.map((d) => (
@@ -284,20 +231,14 @@ export function NetworkPlugin({ m, detail = false }: { m: Model; detail?: boolea
               </SettingLine>
             ))}
             {!peers.length && !hosts.length && <small>暂无连接</small>}
+            <SettingLine name={diagnosis || '连接检测'}>
+              <button disabled={busy} className="text-action" onClick={() => void check()}>
+                {busy && <LoaderCircle className="spin" />}重新检测
+              </button>
+            </SettingLine>
           </div>
         </FoldPanel>
-        <SettingLine name="网络环境检测" tip={diagnosis || undefined}>
-          <button disabled={busy} className="text-action" onClick={() => void check()}>
-            开始检测
-          </button>
-        </SettingLine>
-      </section>
-      {info?.installed && (
-        <RemovePlugin busy={busy} name="网络增强" remove={() => apply('uninstall')}>
-          卸载后将断开使用网络增强的连接。局域网和 SSH 不受影响。
-        </RemovePlugin>
-      )}
-      {removing && feedback}
-    </div>
+      </div>
+    </section>
   )
 }

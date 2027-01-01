@@ -2,15 +2,15 @@
 
 把本机、其他个人设备和 SSH 服务器上的编程 Agent 放进同一个工作台。你可以在左边检查本机改动，右边让服务器跑测试，再开一条侧聊核对结果。每个面板独立保留草稿、进度和阅读位置。
 
-## 下载 0.41.3
+## 下载 0.41.4
 
 | 系统 | 下载 ZIP | 解压后打开 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.3/PaneTide-0.41.3-macOS-arm64.zip) | `PaneTide.app` |
-| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.3/PaneTide-0.41.3-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
-| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.3/PaneTide-0.41.3-Linux-x64.zip) | `PaneTide/PaneTide` |
+| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.4/PaneTide-0.41.4-macOS-arm64.zip) | `PaneTide.app` |
+| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.4/PaneTide-0.41.4-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
+| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.4/PaneTide-0.41.4-Linux-x64.zip) | `PaneTide/PaneTide` |
 
-[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.41.3) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
+[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.41.4) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
 
 将整个压缩包解压到有写入权限的本地目录。移动时保留完整文件夹，应用数据随系统账号保存。请从本仓库的 Release 下载，核对校验值并保留系统安全保护。
 
@@ -39,11 +39,13 @@
 
 [深色](docs/0.36/review/workspace-dark.png) · [晨雾](docs/0.36/review/workspace-mist.png) · [星云](docs/0.36/review/workspace-nebula.png) · [潮汐](docs/0.36/review/workspace-ocean.png)
 
-## 0.41.3 跨网直连与目录选择
+## 0.41.4 外观、设备与对话
 
-- 两台设备启用「网络增强」后，输入配对码即可自动尝试跨网直连，中继仍默认关闭。[连接说明](CONNECTION.md#个人设备间的连接)
-- 首次打开目录选择器时，如果默认目录尚未创建，会定位到可访问的上级目录。Windows 使用系统文档位置。
-- 「数据与存储」将名称、路径和容量放在同一行，长路径保留末尾目录名。
+- 外观设置提供工作区预览，悬停试色，点击应用。可以分别调整聊天字号、行距、正文宽度、侧栏密度和终端排版。
+- 分屏菜单平时只显示操作。按住 Mac 的 ⌘ 或 Windows、Ubuntu 的 Ctrl 才显示快捷键。搜索会同时查找标题、消息和项目。
+- 在「设备管理 → 网络」设置跨网直连、中继和查看当前连接。首次使用默认开启跨网直连，中继默认关闭。[了解发现服务和连接范围](CONNECTION.md#个人设备间的连接)
+- 同一账户的可信设备可同步服务器地址、SSH 用户名、默认目录和已登记的 Agent。SSH 密码、私钥和本机密钥路径保留在原设备。
+- 切换模型、思考强度、权限或工作模式后，界面立即显示选择。原设备空闲时，在另一台设备发送消息即可继续支持移交的对话。
 
 ## 0.41.2 对话删除
 
@@ -65,7 +67,7 @@
 - 在对话列表打开「… → 切换 Agent」，选择「在原对话继续」或「转换为新对话」。切回用过的 Agent 时先核对原会话，只补上离开期间新增的问答。原会话丢失或发生冲突时，可自行选择转换为新对话。
 - 「创建聊天分支」可以选择目标 Agent。从某一轮回复创建分支，只带到该轮为止，标题沿用原名并加上（2）、（3）等编号。「复制对话」按 Markdown 复制主聊天问答。
 - 输入 `@` 引用设备或其他对话。「＋ → 引用文件」可以在多台设备上选择文件和文件夹，只引用位置。要发送文件内容，请拖入或粘贴附件。
-- 在另一台设备查看同一对话时，可以接管已空闲的 PaneTide 会话。原设备仍在执行任务时可先阅读记录，等任务结束再接管。
+- 在另一台设备查看同一对话时，可以阅读历史并起草消息。原设备仍在执行任务或等待审批时，会保留正在进行的工作。
 
 ## 支持的 Agent
 
@@ -98,7 +100,7 @@
 ## 连接、权限与数据
 
 - **插件按需安装。** 终端、浏览器和电脑控制在被操作的设备上授权。控制卡片按操作刷新，隐藏后暂停预览。截图、前台键鼠和具体应用的权限分开管理。
-- **远程工作。** 关闭窗口后任务可继续运行。隐藏聊天的界面通常保留 3 小时，可恢复的会话在后台连续空闲 72 小时后释放。工作中或等待审批的会话会继续保留。[查看保活规则](CONNECTION.md#连接和进程的生命周期)。网络增强、公共中继均可选。[了解传输方式](network/README.md)
+- **远程工作。** 关闭窗口后任务可继续运行。隐藏聊天的界面通常保留 3 小时，可恢复的会话在后台连续空闲 72 小时后释放。工作中或等待审批的会话会继续保留。[查看保活规则](CONNECTION.md#连接和进程的生命周期)。跨网直连和中继可在设备管理中调整。[了解传输方式](network/README.md)
 - **数据位置。** 本机应用资料在 `~/.panetide/desktop`。服务器的用户资料在当前 SSH 账号的 `~/.panetide/users/` 下。原生记录和工作文件保留在各自设备上。0.40.0 按账号保存结构化聊天记录及已取得的附件。在「设备管理 → 本机 → 数据与存储 → 聊天记录」可查看占用和更改位置。[了解离线阅读与跨设备同步](CONNECTION.md#聊天记录与切换-agent)
 - **权限继承。** 同一 Agent 的新聊天会沿用最近新建聊天的配置，跨工作区也可能继承完全访问权限。发送前请核对执行设备、目录和权限。已有聊天保留自己的配置。
 

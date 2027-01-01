@@ -7,7 +7,7 @@ use crate::{
     Desktop,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-pub(crate) use launch::{launch_payload, stop_command};
+pub(crate) use launch::{launch_payload, peer_payload, stop_command};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Deserialize;
 use serde_json::json;
@@ -142,7 +142,7 @@ pub struct Found {
 pub(crate) enum Transport {
     Terminal(CommandBuilder, Option<Box<crate::ssh::Target>>),
     Protocol(std::process::Command),
-    Remote(crate::ssh::Target, String),
+    Remote(crate::ssh::Target, String, Option<Uuid>),
 }
 type ProcessIo = (
     Option<Box<dyn MasterPty + Send>>,
@@ -165,6 +165,7 @@ impl Input {
     }
 }
 struct Handle {
+    viewer: Option<Uuid>,
     _cli: Option<crate::bridge::local::Lease>,
     tmux: bool,
     scope: Option<Box<crate::ssh::Target>>,
@@ -471,8 +472,12 @@ impl Pool {
         ended: impl Fn(u32) + Send + 'static,
     ) -> Result<(), String> {
         let mut sessions = self.0.lock().unwrap();
+        // Distinct authenticated viewers can share the SSH carrier. The host's
+        // generation-checked lease still allows a single native writer. PTYs
+        // and multiple channels from the same viewer remain exclusive.
         if sessions.contains_key(&req.channel_id)
-            || sessions.values().any(|x| x.chat_id == req.chat_id)
+            || sessions.values().any(|x| x.chat_id == req.chat_id &&
+                !matches!((&x.writer,&transport), (Input::Routed(_), Transport::Remote(_,_,peer)) if x.viewer!=*peer))
         {
             return Err("当前会话已经打开".into());
         }
@@ -489,7 +494,7 @@ impl Pool {
                 drop(pair.slave);
                 (Some(pair.master), reader, pipe, child)
             }
-            Transport::Remote(target, payload) => {
+            Transport::Remote(target, payload, viewer) => {
                 let id = req.channel_id;
                 let owner = Arc::downgrade(&self.0);
                 let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -517,6 +522,7 @@ impl Pool {
                 sessions.insert(
                     id,
                     Handle {
+                        viewer,
                         _cli: None,
                         tmux: false,
                         scope: None,
@@ -565,6 +571,7 @@ impl Pool {
         sessions.insert(
             id,
             Handle {
+                viewer: None,
                 _cli: cli,
                 scope,
                 tmux,
@@ -668,10 +675,17 @@ pub async fn attach(
         let bridge = d.bridge.clone();
         let registry = d.network.clone();
         let owner = d.pool.owner();
+        let pool = Arc::downgrade(&d.pool.0);
         let ended = move |code| {
-            bridge.revoke_chat(chat);
-            if let Some(node) = registry.get() {
-                node.revoke_chat_tunnels(owner, chat)
+            if !pool.upgrade().is_some_and(|pool| {
+                pool.lock().unwrap().values().any(|h| {
+                    h.chat_id == chat && h.ready.load(std::sync::atomic::Ordering::Acquire)
+                })
+            }) {
+                bridge.revoke_chat(chat);
+                if let Some(node) = registry.get() {
+                    node.revoke_chat_tunnels(owner, chat)
+                }
             }
             let _ = exit.send(code);
         };
@@ -780,7 +794,7 @@ pub async fn attach(
             let c = &auth.conn;
             let cmd = launch_payload(c, request, owner, cross, true)?;
             return d.pool.start_transport(
-                Transport::Remote(c.target.clone(), cmd),
+                Transport::Remote(c.target.clone(), cmd, None),
                 None,
                 false,
                 request,

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 async function shot(page: Page, name: string) {
   if (process.env.PT_REVIEW && test.info().project.name === 'mac-webkit') {
     await page.mouse.move(12, 16)
@@ -12,7 +12,7 @@ async function login(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
 }
 const newDraft = (page: Page) => page.locator('.nav-actions > button').first().click()
 async function appearance(page: Page, name: string) {
@@ -288,22 +288,24 @@ test('setting menus stay anchored and opaque, support keyboard and avoid the win
     expect(area!.x + area!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
   }
   await button('设备管理').click()
-  await button('网络使用范围').click()
-  await expect(page.getByRole('menuitemradio', { name: '自动' })).toHaveAttribute('aria-checked', 'true')
+  await button('中继服务').click()
+  await expect(page.getByRole('menuitemradio', { name: '关闭' })).toHaveAttribute('aria-checked', 'true')
   await shot(page, 'network-menu')
-  await placement('网络使用范围')
+  await placement('中继服务')
   await page.keyboard.press('Escape')
   await expect(menu).toHaveCount(0)
-  await expect(button('网络使用范围')).toHaveText('自动')
+  await expect(button('中继服务')).toHaveText('关闭')
   await page.setViewportSize({ width: 856, height: 534 })
-  await button('网络使用范围').press('ArrowDown')
-  await expect(page.getByRole('menuitemradio', { name: '自动' })).toBeFocused()
-  await placement('网络使用范围')
+  await button('中继服务').scrollIntoViewIfNeeded()
+  await button('中继服务').press('ArrowDown')
+  await expect(page.getByRole('menuitemradio', { name: '关闭' })).toBeFocused()
+  await placement('中继服务')
   await page.keyboard.press('ArrowDown')
-  await expect(page.getByRole('menuitemradio', { name: '仅局域网和自有服务器' })).toBeFocused()
+  await expect(page.getByRole('menuitemradio', { name: '免费公共中继' })).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(button('网络使用范围')).toHaveText('仅局域网和自有服务器')
+  await expect(button('中继服务')).toHaveText('免费公共中继')
   await button('外观设置').click()
+  await button('代码与终端字体').click()
   await button('字体').click()
   await expect(menu).toBeVisible()
   await page.getByRole('menuitemradio', { name: 'Menlo' }).click()
@@ -485,7 +487,7 @@ test('a cold ACP launch applies only live defaults, model first, and drops stale
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await newDraft(page)
   await expect(composer(page)).toHaveAttribute('placeholder', '询问 OpenCode')
   await expect(page.locator('.pending-model')).toHaveText('读取模型与配置')
@@ -811,4 +813,129 @@ test('effort hover, drag, release and wheel have separate feedback and commit bo
   await expect(model(page).locator('em')).toHaveText(
     await surface.locator('.model-strength').innerText(),
   )
+})
+
+test('composer settings display immediately during delayed ACP replies and reject stale choices', async ({
+  page,
+}) => {
+  await login(page)
+  await newDraft(page)
+  await startChat(page)
+  await page.evaluate(() => {
+    const w = window as any
+    const fields = [
+      {
+        field: 'permission',
+        key: 'p',
+        value: 'default',
+        choices: [
+          { value: 'default', label: 'Default', description: 'Prompts for approval' },
+          { value: 'acceptEdits', label: 'Accept Edits', description: 'Auto-approves edit tools' },
+        ],
+      },
+      {
+        field: 'model',
+        key: 'm',
+        value: 'one',
+        choices: [
+          { value: 'one', label: 'One' },
+          { value: 'two', label: 'Two' },
+        ],
+      },
+      {
+        field: 'effort',
+        key: 'e',
+        value: 'low',
+        choices: ['low', 'medium', 'high'].map((value) => ({ value, label: value })),
+      },
+    ]
+    w.emitChat({ type: 'loaded', capabilities: {} })
+    w.emitChat({ type: 'controls', fields })
+    w.changes = []
+    w.onInput = (cmd: any, emit: any) => {
+      if (cmd.op !== 'configure') return
+      w.changes.push(cmd.value)
+      emit({ type: 'controls', saving: true, fields })
+      w.reply = (fail = false) => {
+        if (fail) {
+          emit({ type: 'notice', op: 'configure', message: '修改失败' })
+          return
+        }
+        fields.find((f) => f.key === cmd.field)!.value = cmd.value
+        emit({ type: 'controls', saving: false, fields })
+      }
+      return true
+    }
+  })
+  const ack = async (fail = false) => page.evaluate((f) => (window as any).reply(f), fail)
+  const trigger = model(page)
+  await trigger.click()
+  const slider = page.locator('.effort-slider input')
+  await slider.press('ArrowRight')
+  await expect(trigger).toContainText('中')
+  await slider.press('ArrowRight')
+  await expect(trigger).toContainText('高')
+  expect(await page.evaluate(() => (window as any).changes)).toEqual(['medium'])
+  await ack()
+  await expect.poll(() => page.evaluate(() => (window as any).changes)).toEqual(['medium', 'high'])
+  await expect(trigger).toContainText('高')
+  await ack()
+  await page.locator('.model-name').click()
+  await item(page, 'Two').click()
+  await expect(trigger).toContainText('Two')
+  await expect.poll(() => page.evaluate(() => (window as any).changes.at(-1))).toBe('two')
+  await ack(true)
+  await expect(trigger).toContainText('One')
+  await page.keyboard.press('Escape')
+  const permission = page.locator('.thread-main .permission-button')
+  await permission.click()
+  await expect(page.locator('.pt-agent-options')).not.toContainText('Auto-approves')
+  await page.locator('.pt-agent-options button').filter({ hasText: '自动接受编辑' }).click()
+  await expect(permission).toContainText('自动接受编辑')
+  await expect.poll(() => page.evaluate(() => (window as any).changes.at(-1))).toBe('acceptEdits')
+  await ack(true)
+  await expect(permission).toContainText('默认权限')
+})
+
+test('button labels resist drag selection and modifiers do not draw a pointer focus ring', async ({
+  page,
+}) => {
+  await login(page)
+  await newDraft(page)
+  const trigger = model(page)
+  await trigger.hover()
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.keyboard.press('Escape')
+  await trigger.focus()
+  const box = await trigger.boundingBox()
+  await page.keyboard.down('Shift')
+  await expect(trigger).toHaveCSS('outline-style', 'none')
+  expect(await trigger.boundingBox()).toEqual(box)
+  await page.keyboard.up('Shift')
+  await trigger.click()
+  await expect(page.locator('.model-flyout')).toBeVisible()
+  const exposed = await page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll('button,button *,[role="menuitem"],[role="option"],[role="switch"]'),
+    )
+      .filter(
+        (e) =>
+          e.textContent?.trim() &&
+          e.getClientRects().length &&
+          getComputedStyle(e).userSelect !== 'none',
+      )
+      .map((e) => e.className),
+  )
+  expect(exposed).toEqual([])
+  await expect(page.locator('.model-anchor')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.model-anchor button:focus-visible')).toHaveCount(1)
+  await expect(page.locator('html')).not.toHaveAttribute('data-pointer-focus', 'true')
+  await page.keyboard.press('Escape')
+  await composer(page).fill('保持输入框选择')
+  await composer(page).selectText()
+  expect(
+    await composer(page).evaluate((el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart),
+  ).toBe(7)
 })

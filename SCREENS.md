@@ -1,6 +1,24 @@
 # PaneTide 工作台
 
-[首页](README.md) · [设备与连接](CONNECTION.md) · [本版验收记录](docs/0.38/CHECKS.md)
+[首页](README.md) · [设备与连接](CONNECTION.md) · [0.38 验收记录](docs/0.38/CHECKS.md)
+
+## 0.41.4 外观与分屏
+
+外观页取自 macOS 原生 WebKit 测试窗口，使用临时账户和固定示例。悬停时只有顶部预览变化，点击后应用。用户选定的背景会随主题切换保留。
+
+| 浅色 | 深色 |
+| --- | --- |
+| ![浅色外观设置](docs/0.41.4/review/appearance-gpt-light.png) | ![深色外观设置](docs/0.41.4/review/appearance-gpt-dark.png) |
+
+[晨雾](docs/0.41.4/review/appearance-dawn.png) · [星云](docs/0.41.4/review/appearance-nebula.png) · [潮汐](docs/0.41.4/review/appearance-ocean.png)
+
+下图使用 Windows 键位和示例数据，在 780 像素宽的 WebKit 窗口中演示分屏菜单。macOS 按住 ⌘ 显示快捷键。
+
+| 默认状态 | 按住 Ctrl |
+| --- | --- |
+| ![隐藏快捷键时菜单收窄](docs/0.41.4/review/split-windows.png) | ![按住 Ctrl 后显示快捷键](docs/0.41.4/review/split-windows-held.png) |
+
+[设备管理中的同步服务器](docs/0.41.4/review/peer-sync-server.png) 使用示例主机。SSH 用户名和工作目录来自服务器登记。
 
 ## 0.38.0 启动与提示
 

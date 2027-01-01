@@ -58,7 +58,7 @@ fi
 out="$root/output"
 arch="$(lipo -archs "$app/Contents/MacOS/panetide")"
 if [[ "$mode" != --finish ]]; then
-  module="$out/PaneTide-Network-1.1.0-macOS-$arch.ptplugin"
+  module="$out/PaneTide-Network-1.1.1-macOS-$arch.ptplugin"
   [[ -f "$module" && ! -L "$module" ]] || { echo "请先构建适配 $arch 的网络增强组件。"; exit 1; }
   codesign --verify --strict "$module"
   panetide_check_paths "$module"
@@ -96,7 +96,7 @@ if [[ "$mode" != --prepare ]]; then
   # Verify the shipped module against the same signer, test its offline
   # startup and exercise an upgrade for two profiles before publishing.
   python3 "$root/tests/network_package.py" "$verify/unpacked/PaneTide.app" \
-    "$root/output/PaneTide-Network-1.1.0-macOS-$arch.ptplugin" "$verify/unpacked/$installer"
+    "$root/output/PaneTide-Network-1.1.1-macOS-$arch.ptplugin" "$verify/unpacked/$installer"
   if [[ "$mode" == --release ]]; then
     PANETIDE_TEST_APP="$verify/unpacked/PaneTide.app" cargo test --locked \
       --manifest-path "$work/src-tauri/Cargo.toml" signed_network_install -- --ignored

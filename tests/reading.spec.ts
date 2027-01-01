@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 
 async function setup(page: Page) {
   await mockIpc(page)
@@ -35,7 +35,7 @@ async function setup(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('.nav-actions button').first().click()
   await startChat(page)
   await page.evaluate(() => {

@@ -1,7 +1,7 @@
 import { partsOf, windowsPath } from './devicePath'
 import registry from '../src-tauri/src/agent-registry.json'
 export { registry }
-import type { Connection } from './types'
+import type { Connection, ServerRegistration } from './types'
 // Display, launch and install metadata share one versioned source with the
 // embedded providers. A custom executable is only offered for direct SSH.
 type Managed = keyof typeof registry
@@ -23,10 +23,20 @@ export function protocol(kind: AgentKind): Protocol {
 export function agentTitle(kind: AgentKind) {
   return agentNames[kind] ?? 'Agent'
 }
-export function programLocation(device: string, program: { key: string; name: string }) {
+export const serverKey = (r: ServerRegistration) =>
+  JSON.stringify([r.account, 'ssh', r.host.toLowerCase(), r.port, r.user])
+export const serverAddress = (r: ServerRegistration) =>
+  (r.host.includes(':') ? '[' + r.host + ']' : r.host) + (r.port === 22 ? '' : ':' + r.port)
+export const serverLabel = (r: ServerRegistration) => r.alias || serverAddress(r)
+
+export function programLocation(
+  device: string,
+  program: { key: string; name: string; server?: ServerRegistration },
+) {
   if (!program.key.startsWith('ssh:')) return device
-  const server = program.name.split(' · ').slice(1).join(' · ')
-  return [server || '服务器', '经 ' + device].join(' · ')
+  const r = program.server
+  if (r) return serverLabel(r)
+  return program.name.split(' · ').slice(1).join(' · ') || '服务器'
 }
 
 export const environmentName = (runtime: string | undefined, native?: boolean) =>

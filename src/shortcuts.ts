@@ -50,6 +50,13 @@ export function tabInPopover(e: React.KeyboardEvent<HTMLElement>) {
 // re-render the conversation list, move focus, or start a terminal.
 export function watchHints(rail: HTMLElement, keys: ReturnType<typeof shortcutsFor>) {
   let timer = 0
+  // Split commands use Command/Control + Alt, independent of rail shortcuts.
+  const showSplit = (e?: KeyboardEvent) => {
+    document.documentElement.toggleAttribute(
+      'data-split-hints',
+      !!e && !e.isComposing && (keys.mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey),
+    )
+  }
   const hide = () => {
     clearTimeout(timer)
     timer = 0
@@ -57,6 +64,7 @@ export function watchHints(rail: HTMLElement, keys: ReturnType<typeof shortcutsF
     document.documentElement.removeAttribute('data-menu-hints')
   }
   const down = (e: KeyboardEvent) => {
+    showSplit(e)
     if (!keys.held(e)) return hide()
     if (!['Meta', 'Control', 'Shift'].includes(e.key)) {
       if (timer) hide()
@@ -70,18 +78,23 @@ export function watchHints(rail: HTMLElement, keys: ReturnType<typeof shortcutsF
     }, 160)
   }
   const up = (e: KeyboardEvent) => {
+    showSplit(e)
     if (!keys.held(e) || e.key === 'Meta' || (!keys.mac && (e.key === 'Control' || e.key === 'Shift')))
       hide()
   }
+  const clear = () => {
+    showSplit()
+    hide()
+  }
   window.addEventListener('keydown', down, true)
   window.addEventListener('keyup', up, true)
-  window.addEventListener('blur', hide)
-  document.addEventListener('visibilitychange', hide)
+  window.addEventListener('blur', clear)
+  document.addEventListener('visibilitychange', clear)
   return () => {
-    hide()
+    clear()
     window.removeEventListener('keydown', down, true)
     window.removeEventListener('keyup', up, true)
-    window.removeEventListener('blur', hide)
-    document.removeEventListener('visibilitychange', hide)
+    window.removeEventListener('blur', clear)
+    document.removeEventListener('visibilitychange', clear)
   }
 }

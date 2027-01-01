@@ -5,10 +5,18 @@ import { invoke } from '@tauri-apps/api/core'
 import { onServer, raw, slotOf } from './routes'
 import type { Capabilities } from './chat/room'
 import { useMemo, useSyncExternalStore, useEffect } from 'react'
-import type { Machine, Program } from './useStations'
+import { serverKey, type Machine, type Program } from './useStations'
 import type { AgentKind } from './agents'
 import { ModelCatalog } from './catalog'
-import { protocol, deviceChoice, distinctPrograms, serverChoice, serverPrograms } from './agents'
+import {
+  protocol,
+  deviceChoice,
+  programLocation,
+  agentTitle,
+  distinctPrograms,
+  serverChoice,
+  serverPrograms,
+} from './agents'
 import { preferences } from './desktopStore'
 
 // No transient route, connection or prompt is part of the layout record.
@@ -61,27 +69,35 @@ export function availablePrograms(
   for (const d of machines) {
     if (
       !d.online ||
-      (project && d.id !== localId && project.device !== localId && project.device !== d.id)
+      (project &&
+        !project.remoteServer &&
+        d.id !== localId &&
+        project.device !== localId &&
+        project.device !== d.id)
     )
       continue
     for (const a of distinctPrograms(d.agents.filter((a) => !a.problem))) {
+      const ssh = a.key.startsWith('ssh:')
+      if (project?.remoteServer && (!a.server || serverKey(a.server) !== project.remoteServer)) continue
       const owner = servers.find((s) => s.c.station?.device === d.id && s.c.station.program === a.key)
       all.push({
         type: 'device',
         device: d,
         program: a,
-        group: 'device:' + d.id,
-        host: d.id === localId ? '本机' : d.name,
+        group: ssh
+          ? 'shared:' + (a.server ? serverKey(a.server) : programLocation(d.name, a))
+          : 'device:' + d.id,
+        host: ssh ? programLocation(d.name, a) : d.id === localId ? '本机' : d.name,
         key: deviceChoice(d.id, a.key),
         kind: a.kind,
-        name: a.name,
+        name: ssh ? agentTitle(a.kind) : a.name,
         path: a.path,
         catalog: owner?.catalog,
       })
     }
   }
   for (const s of servers) {
-    if (s.c.station || (s.c.direct && project)) continue
+    if (s.c.station || project?.remoteServer || (s.c.direct && project)) continue
     const stored = inventory?.find((row) => row.id === s.id)?.details?.agents
     for (const a of distinctPrograms(
       serverPrograms(s.c).filter((p) => !p.instance || !s.c.unavailable?.includes(p.instance)),
@@ -194,10 +210,22 @@ const subscribe = (cb: () => void) => {
 }
 const snapshot = () => revision
 const inactive = () => () => {}
-export function useKnown(p: CacheScope) {
+export function useKnown(p: CacheScope, offline = false) {
   const change = useSyncExternalStore(p.choice ? subscribe : inactive, snapshot)
   return useMemo(() => {
     if (!p.choice) return {} as Known
+    if (offline) {
+      // No version can be probed. Use only labels/options from the same
+      // account and installation, never tools or an executable policy.
+      const rows = read().filter(
+        (row) =>
+          row.choice === p.choice &&
+          row.account === p.account &&
+          (row.value.settings || row.value.controls),
+      )
+      const value = rows.at(-1)?.value
+      return { settings: value?.settings, controls: value?.controls } as Known
+    }
     const own = known(p)
     if (own.settings || own.controls?.perModel) return own
     // Choices from this installation can cross workspaces. Commands and skills stay local.
@@ -211,7 +239,7 @@ export function useKnown(p: CacheScope) {
       settings: recent.settings,
       controls: controls && perModel ? { ...controls, perModel } : controls,
     }
-  }, [p.choice, p.scope, p.version, p.account, change])
+  }, [p.choice, p.scope, p.version, p.account, change, offline])
 }
 const match = (r: ProgramKey, p: ProgramKey) =>
   r.choice === p.choice && r.account === p.account && r.version === p.version
@@ -289,11 +317,16 @@ export function rememberProgram(p: CacheScope, next: Known) {
 
 const draftMenus = new Map<string, { account: string; version: string; menu: ModelCatalog }>()
 export function draftMenu(p: CacheScope, program?: ProgramOption) {
-  if (program?.catalog) return program.catalog
   const cached = draftMenus.get(p.choice)
-  if (cached && cached.account === p.account && cached.version === p.version) return cached.menu
-  const menu = new ModelCatalog()
+  if (
+    cached &&
+    cached.account === p.account &&
+    (!program || (cached.version === p.version && (!program.catalog || program.catalog === cached.menu)))
+  )
+    return cached.menu
+  const menu = program?.catalog ?? new ModelCatalog()
   if (p.choice && program?.kind === 'codex') {
+    draftMenus.delete(p.choice)
     if (draftMenus.size >= 12) draftMenus.delete(draftMenus.keys().next().value!)
     draftMenus.set(p.choice, { account: p.account, version: p.version, menu })
   }

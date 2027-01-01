@@ -1,7 +1,7 @@
 import { dockRight } from './dockRight'
 import { readFileSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 test.beforeEach(async ({ page }) => {
   await mockIpc(page)
   await page.goto('/')
@@ -20,7 +20,7 @@ async function account(page: Page, first: boolean) {
     await page.getByText('添加服务器').click()
   }
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await expect(page.locator('.agent-picker')).toHaveCount(0)
 }
 test('local workspace is useful without SSH and survives a reload', async ({ page }) => {
@@ -55,7 +55,7 @@ test('disconnecting the first server preserves the second and its board on resta
   await page.getByLabel('服务器名称').press('Enter')
   await page.getByRole('button', { name: '断开连接' }).click()
   await expect(page.locator('.server-row').first()).toContainText('未连接')
-  await page.getByLabel('返回工作区').click()
+  await leaveSettings(page)
   await expect(page.locator('#pane-chat0 .recovery-note')).toContainText('连接已断开')
   await expect(page.locator('.pane .termhost')).toHaveCount(2)
   await expect(page.locator('[data-chat=chat0]').first()).toBeVisible()
@@ -155,7 +155,7 @@ test('temporary badge routes to the right server and setup needs confirmation', 
   await page.getByLabel('程序路径').fill('/usr/bin/codex')
   await page.locator('.path-editor').getByRole('button', { name: '添加', exact: true }).click()
   await page.getByLabel('返回服务器列表').click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page
     .locator('[data-chat]')
     .filter({ hasText: /^Codex$/ })
@@ -198,7 +198,7 @@ test('temporary badge routes to the right server and setup needs confirmation', 
     page.locator('.server-row').filter({ hasText: 'work' }).filter({ hasText: '已连接' }),
   ).toHaveCount(1)
   await expect(page.locator('.server-entry')).toHaveCount(0)
-  await page.getByLabel('返回工作区').click()
+  await leaveSettings(page)
   await expect(badge).toBeVisible()
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(2)
 })
@@ -206,7 +206,7 @@ test('temporary mode on narrow light splits and password-only sudo', async ({ pa
   await account(page, true)
   await page.getByText('外观设置').click()
   await page.getByText('浅色', { exact: true }).click()
-  await page.getByLabel('返回工作区').click()
+  await leaveSettings(page)
   await page.locator('[data-chat=chat0]').first().click()
   await page.getByRole('button', { name: '设备管理', exact: true }).click()
   await page.getByRole('button', { name: '添加服务器' }).click()
@@ -220,7 +220,7 @@ test('temporary mode on narrow light splits and password-only sudo', async ({ pa
   await page.getByLabel('程序路径').fill('/usr/bin/codex')
   await page.locator('.path-editor').getByRole('button', { name: '添加', exact: true }).click()
   await page.getByLabel('返回服务器列表').click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page
     .locator('[data-chat]')
     .filter({ hasText: /^Codex$/ })
@@ -344,7 +344,7 @@ test('one personal prompt is editable offline, preserves a draft on cancel and s
     .locator('.personal textarea')
     .fill('默认使用中文回复。\n修改项目后运行测试，并简要说明结果。')
   await page.locator('.instructions .primary').click()
-  await page.getByLabel('返回工作区').click()
+  await leaveSettings(page)
   await account(page, true)
   await account(page, false)
   await page.locator('.profile-nav>button').first().click()
@@ -520,7 +520,7 @@ test('local agent is available without SSH and uses the native structured backen
   await page.locator('.agent-line').click()
   await shot(page, 'machine')
   await page.getByLabel('返回设备管理').click()
-  await expect(page.locator('.station-row')).toContainText('Codex')
+  await expect(page.locator('.station-row')).not.toContainText('Codex')
   await page.getByLabel('选择 Agent 新建对话').click()
   await page.getByRole('menuitem', { name: 'Codex' }).click()
   await startChat(page)
@@ -530,12 +530,12 @@ test('local agent is available without SSH and uses the native structured backen
   await page.evaluate(() => {
     ;(window as any).desktopBusy = true
   })
-  await expect(page.getByText('已在另一个应用中打开')).toBeVisible()
+  await expect(page.getByText('Codex Desktop 正在使用此对话')).toBeVisible()
   await shot(page, 'desktop-lock')
   await page.evaluate(() => {
     ;(window as any).desktopBusy = false
   })
-  await expect(page.getByText('已在另一个应用中打开')).toHaveCount(0)
+  await expect(page.getByText('Codex Desktop 正在使用此对话')).toHaveCount(0)
   const row = page.locator('[data-chat]').first()
   const id = await row.getAttribute('data-chat')
   await expect(row).toBeVisible()
@@ -545,10 +545,33 @@ test('local agent is available without SSH and uses the native structured backen
   await expect(page.locator('[data-chat]')).toHaveAttribute('data-chat', id!)
 })
 
-test('pair from a short code with confirmation and remove a device', async ({ page }) => {
+test('pair code renews only while idle, rejects itself and closes with settings', async ({ page }) => {
+  await page.getByText('关联设备', { exact: true }).click()
+  const input = page.getByLabel('配对码', { exact: true })
+  await input.fill('3124 k7mt-9qdp')
+  await page.locator('.pair-panel .primary').click()
+  await expect(page.getByRole('alert')).toContainText('另一台')
+  await input.fill('3124 nrzt f74m')
+  await page.evaluate(() => {
+    const w = window as any
+    Object.assign(w.pairing, { expires: Date.now() - 1000, checking: true })
+    w.emitPane('station-change', {})
+  })
+  await expect(page.getByText('正在验证设备')).toBeVisible()
+  await page.evaluate(() => {
+    const w = window as any
+    w.pairing.checking = false
+    w.emitPane('station-change', {})
+  })
+  await expect(page.getByLabel('复制配对码')).toContainText('6821')
+  await expect(input).toHaveValue('3124 NRZT F74M')
+  await page.getByText('外观设置', { exact: true }).first().click()
+  await expect.poll(() => page.evaluate(() => (window as any).pairing)).toBeNull()
+})
+test('pair from a short code automatically and remove a device', async ({ page }) => {
   await expect(page.locator('.settings-title h1')).toHaveText('设备管理')
   await page.getByText('关联设备', { exact: true }).click()
-  await page.getByText('生成配对码', { exact: true }).click()
+  await expect(page.getByText('生成配对码')).toHaveCount(0)
   await expect(page.getByLabel('复制配对码')).toContainText('3124')
   await shot(page, 'offer')
   await page.getByText('取消关联', { exact: true }).click()
@@ -558,41 +581,23 @@ test('pair from a short code with confirmation and remove a device', async ({ pa
   await expect(page.getByRole('alert')).toContainText('完整')
   await page.getByLabel('配对码', { exact: true }).fill('3124-NRZT-F74M')
   await page.locator('.pair-panel .primary').click()
-  await expect(page.getByText('确认关联')).toBeVisible()
-  await shot(page, 'confirm-device')
-  await page.getByText('确认关联').click()
+  await expect(page.getByText('正在关联 Mac mini')).toBeVisible()
+  await expect(page.getByText('确认关联')).toHaveCount(0)
+  await shot(page, 'pairing')
   await expect(page.locator('.station-row')).toHaveCount(2)
   await shot(page, 'devices')
   await page.locator('.station-row').last().click()
   await expect(page.getByText('Claude Code', { exact: true })).toBeVisible()
   await expect(page.locator('.machine-detail .program-edit')).toHaveCount(0)
-  const direct = page.getByRole('switch', { name: '跨网直连', exact: true })
-  await expect(direct).not.toBeChecked()
-  await direct.click()
-  await expect(direct).toBeChecked()
+  await expect(page.getByRole('switch', { name: '跨网直连', exact: true })).toHaveCount(0)
   await shot(page, 'other')
-  await direct.click()
-  await expect(direct).not.toBeChecked()
   await page.getByText('解除关联', { exact: true }).click()
   await page.getByText('确认解除').click()
   await expect(page.locator('.station-row')).toHaveCount(1)
 })
-test('network plugin is separate, optional and configures only a secure relay', async ({ page }) => {
-  await page.getByText('插件管理').click()
-  const entry = page.locator('[data-plugin=network]')
-  await entry.locator('.plugin-name').hover()
-  await page.mouse.down()
-  await expect(entry).toHaveCSS('border-radius', '12px')
-  await expect(entry).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  await page.mouse.up()
-  await expect(page.getByText('需双方安装')).toBeVisible()
-  await page.getByLabel('安装网络增强').click()
-  await expect(
-    page
-      .locator('.plugin-detail .setting-line')
-      .filter({ hasText: '跨网直连' })
-      .getByText('自动', { exact: true }),
-  ).toBeVisible()
+test('device network settings keep direct links independent of optional relays', async ({ page }) => {
+  await expect(page.getByRole('switch', { name: '跨网直连', exact: true })).toBeChecked()
+  await expect(page.getByText('网络使用范围')).toHaveCount(0)
   const expand = page.locator('.network-expand')
   await expand.click()
   await expect(expand).toHaveAttribute('aria-expanded', 'true')
@@ -608,11 +613,11 @@ test('network plugin is separate, optional and configures only a secure relay', 
     await page.getByRole('menuitemradio', { name, exact: true }).click()
   }
   await choose('免费公共中继')
-  await expect(page.getByText(/公共中继由/)).toBeVisible()
+  await expect(mode).toHaveText('免费公共中继')
   await shot(page, 'public')
   await choose('关闭')
-  await expect(page.getByText(/公共中继由/)).toHaveCount(0)
-  await page.getByText('开始检测', { exact: true }).click()
+  await expand.click()
+  await page.getByText('重新检测', { exact: true }).click()
   await expect(page.getByText(/设备响应/)).toBeVisible()
   await choose('自定义中继')
   const input = page.getByLabel('中继地址', { exact: true })
@@ -621,11 +626,15 @@ test('network plugin is separate, optional and configures only a secure relay', 
   await expect(page.getByRole('alert')).toContainText('HTTPS')
   await input.fill('https://relay.example.org')
   await page.getByText('保存', { exact: true }).click()
+  const toggle = page.getByRole('switch', { name: '跨网直连', exact: true })
   await expect(page.getByLabel('编辑中继地址')).toHaveText('relay.example.org')
-  await page.getByRole('button', { name: '卸载插件' }).click()
-  await page.getByText('确认卸载').click()
-  await expect(page.getByLabel('安装网络增强')).toBeVisible()
-  await expect(page.locator('.plugin-install')).toHaveCount(4)
+  await toggle.click()
+  await expect(mode).toBeDisabled()
+  await toggle.click()
+  await expect(page.getByLabel('编辑中继地址')).toHaveText('relay.example.org')
+  await page.getByText('插件管理', { exact: true }).click()
+  await expect(page.locator('.plugin-entry')).toHaveCount(3)
+  await expect(page.getByText('网络增强')).toHaveCount(0)
 })
 
 test.describe('Agent paths at Retina scale', () => {
@@ -695,7 +704,6 @@ test('a paired structured chat keeps an image draft after a failed transfer, ret
   await page.getByText('关联设备', { exact: true }).click()
   await page.getByLabel('配对码', { exact: true }).fill('3124-NRZT-F74M')
   await page.locator('.pair-panel .primary').click()
-  await page.getByText('确认关联').click()
   await expect(page.locator('.station-row')).toHaveCount(2)
   await page.evaluate(() => {
     const w = window as any
@@ -768,7 +776,7 @@ test('a paired Claude ACP chat retains its input through a link outage and never
   await page.getByText('关联设备', { exact: true }).click()
   await page.getByLabel('配对码', { exact: true }).fill('3124-NRZT-F74M')
   await page.locator('.pair-panel .primary').click()
-  await page.getByText('确认关联').click()
+  await expect(page.locator('.station-row')).toHaveCount(2)
   await page.locator('.station-row').last().click()
   await page.getByLabel('选择 Agent 新建对话').click()
   await page.locator('.agent-options [role=group]').getByText('Claude Code', { exact: true }).click()
@@ -871,7 +879,7 @@ test('new chat groups agents under named hosts and routes identical labels by sl
     .click()
   await expect(page.locator('.agent-line')).toContainText('Codex')
   await page.getByLabel('返回设备管理').click()
-  await page.getByLabel('返回工作区').click()
+  await leaveSettings(page)
   await page.getByLabel('选择 Agent 新建对话').click()
   const menu = page.locator('.agent-options')
   await expect(menu.locator('[role=group] > div:first-child')).toHaveText(['本机', '192.0.2.26', 'work'])
@@ -909,16 +917,11 @@ test('private mode and relay choices stay independent across setting pages', asy
   await expect(share).toBeChecked()
   await expect(page.getByRole('switch', { name: '允许其他个人设备使用本机 Agent' })).not.toBeChecked()
   await page.getByLabel('返回设备管理').click()
-  const choice = page.getByRole('button', { name: '网络使用范围', exact: true })
+  const choice = page.getByRole('switch', { name: '跨网直连', exact: true })
   await choice.click()
-  await page.getByRole('menuitemradio', { name: '仅局域网和自有服务器' }).click()
-  await expect(choice).toHaveText('仅局域网和自有服务器')
-  await page.getByText('插件管理', { exact: true }).click()
-  await page.getByLabel('安装网络增强').click()
-  await page.getByLabel('网络增强详情').click()
+  await expect(choice).not.toBeChecked()
   await expect(page.getByLabel('中继服务', { exact: true })).toBeDisabled()
-  await expect(page.getByText('已限制', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '1 台' }).click()
+  await page.locator('.network-expand').click()
   await shot(page, 'restricted')
 })
 test('desktop bundle selection, native project visibility, disable and remove', async ({ page }) => {
@@ -1008,4 +1011,161 @@ test('bidirectional Codex project edits, detachment and deletion retain the thre
   await expect
     .poll(() => page.evaluate(() => (window as any).personalDelete))
     .toMatchObject({ native: true, op: 'remove' })
+})
+
+test('a synchronized SSH server owns its programs, projects and search results when reached through a peer', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const w = window as any
+    const id = '11111111-1000-4000-8000-000000000008'
+    const project = '11111111-1000-4000-8000-000000000002'
+    w.serverDirectory = [
+      {
+        host: 'build.example',
+        user: 'devssh',
+        port: 2222,
+        alias: '构建机',
+        directory: '/work/dev',
+        account: 'dev',
+        programs: { [id]: 'codex' },
+      },
+    ]
+    w.remoteProjectRows = [{ id: project, name: '测试仓库', path: '/work/dev/sample' }]
+    w.stations = [
+      {
+        id: 'peer',
+        name: 'Mac mini',
+        platform: 'macos',
+        cpu: 'arm64',
+        personal: true,
+        online: true,
+        capabilities: [],
+        agents: [
+          {
+            key: 'ssh:' + id,
+            kind: 'codex',
+            name: 'Codex · build.example',
+            version: '',
+            problem: '',
+            path: '',
+          },
+        ],
+      },
+    ]
+    const h = {
+      id: '11111111-1000-4000-8000-000000000005',
+      name: '测试对话',
+      projectId: project,
+      cwd: '/work/dev/sample',
+      structured: true,
+      created: Date.now(),
+      updated: Date.now(),
+    }
+    localStorage.setItem('station.test.peerssh:' + id, JSON.stringify({ [h.id]: h }))
+    w.emitPane('station-change', {})
+  })
+  await expect(page.locator('.server-row')).toContainText('devssh@build.example:2222')
+  await expect(page.locator('.server-row')).toContainText('已连接')
+  await expect(page.locator('.station-row:not(.server-row)').last()).not.toContainText('Codex')
+  await page.locator('.server-row').click()
+  await expect(page.locator('.agent-entry')).toContainText('Codex')
+  await expect(page.locator('.remote-detail')).toContainText('/work/dev')
+  await shot(page, 'sync-server')
+  await page.getByLabel('返回服务器列表').click()
+  await page.locator('.network-expand').click()
+  await expect(page.locator('.network-paths')).toContainText('经 Mac mini 中转')
+  await expect(page.locator('.project').filter({ hasText: '测试仓库' })).toHaveCount(1)
+  await page.getByLabel('选择 Agent 新建对话').click()
+  await expect(page.locator('.agent-options')).not.toContainText('Mac mini')
+  await expect(page.locator('.agent-options')).toContainText('Codex · 构建机')
+  await page.keyboard.press('Escape')
+  await page.getByLabel('搜索聊天', { exact: true }).click()
+  await expect(page.locator('.hit-title')).toContainText('测试对话')
+  await expect(page.locator('.hit-title small')).toHaveCount(0)
+  await expect(page.locator('.search-tabs button')).toHaveText(['全部', '已归档'])
+  await expect(page.locator('.search-tabs optgroup[label=服务器] option')).toHaveText('构建机')
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    const w = window as any
+    w.stations[0].online = false
+    w.stations[0].agents = []
+    w.emitPane('station-change', {})
+  })
+  await expect(page.locator('.server-row')).toContainText('未连接')
+  await page.locator('.server-row').click()
+  await expect(page.locator('.agent-entry')).toContainText('Codex')
+  await page.getByRole('button', { name: '在本机连接' }).click()
+  await expect(page.getByLabel('地址', { exact: true })).toHaveValue('devssh@build.example:2222')
+})
+
+test('late SSH registration enriches an already visible route and follows aliases without duplicate rows', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const w = window as any
+    const id = '11111111-1000-4000-8000-000000000009'
+    const project = '11111111-1000-4000-8000-000000000002'
+    w.pendingServer = {
+      host: 'late.example',
+      user: 'shell',
+      port: 22,
+      alias: '',
+      directory: '/work',
+      account: 'dev',
+      programs: { [id]: 'qoder' },
+    }
+    w.remoteProjectRows = [{ id: project, name: '同步项目', path: '/work/sample' }]
+    w.stations = [
+      {
+        id: 'peer',
+        name: 'Mac mini',
+        platform: 'macos',
+        cpu: 'arm64',
+        personal: true,
+        online: true,
+        capabilities: [],
+        agents: [
+          {
+            key: 'ssh:' + id,
+            kind: 'qoder',
+            name: 'Qoder CN · late.example',
+            version: '',
+            problem: '',
+            path: '',
+          },
+        ],
+      },
+    ]
+    const h = {
+      id: '11111111-1000-4000-8000-000000000005',
+      name: '测试同步顺序',
+      projectId: project,
+      cwd: '/work/sample',
+      structured: true,
+      created: Date.now(),
+      updated: Date.now(),
+    }
+    localStorage.setItem('station.test.peerssh:' + id, JSON.stringify({ [h.id]: h }))
+    w.emitPane('station-change', {})
+  })
+  await expect(page.locator('.chat').filter({ hasText: '测试同步顺序' })).toHaveCount(1)
+  await page.evaluate(() => {
+    const w = window as any
+    w.serverDirectory = [w.pendingServer]
+    w.emitPane('station-change', {})
+  })
+  await expect(page.locator('.server-row small')).toHaveText('shell')
+  await expect(page.locator('.project').filter({ hasText: '同步项目' })).toHaveCount(1)
+  await page.evaluate(() => {
+    const w = window as any
+    w.serverDirectory = [{ ...w.pendingServer, alias: '工作站', directory: '/work/new' }]
+    w.emitPane('station-change', {})
+  })
+  await expect(page.locator('.server-row b')).toHaveText('工作站')
+  await expect(page.locator('.server-row small')).toHaveText('shell@late.example')
+  await page.locator('.server-row').click()
+  await expect(page.locator('.remote-detail')).toContainText('/work/new')
+  await expect(page.locator('.agent-entry')).toHaveCount(1)
+  await expect(page.locator('.project').filter({ hasText: '同步项目' })).toHaveCount(1)
 })

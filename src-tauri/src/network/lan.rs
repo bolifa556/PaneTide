@@ -85,7 +85,7 @@ pub async fn run(node: &Arc<Node>) -> Result<(), String> {
             .lock()
             .unwrap()
             .as_ref()
-            .filter(|p| p.valid() && !p.waiting && p.candidate.is_none())
+            .filter(|p| p.valid() && p.active.is_none())
             .map(|p| {
                 let tag = p.code[..4].to_owned();
                 if p.offer {
@@ -126,6 +126,9 @@ pub async fn run(node: &Arc<Node>) -> Result<(), String> {
             let Ok(guard) = limit.clone().try_acquire_owned() else {
                 break;
             };
+            if pair {
+                node.connecting();
+            }
             located.last = Some(Instant::now());
             located.attempts = located.attempts.saturating_add(1);
             let (peer, addresses, n) = (peer.clone(), located.addresses.clone(), node.clone());

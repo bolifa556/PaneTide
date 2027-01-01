@@ -1,10 +1,15 @@
 :root {
-  --ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  --ui:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Microsoft YaHei UI', system-ui,
+    sans-serif;
   font-family: var(--ui);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --chat-size: 14px;
+  --row-h: 31px;
+  --mono: var(--system-mono);
+  --chat-font: var(--ui);
+  --chat-size: 15px;
   --chat-line: 23px;
   --chat-width: 736px;
   --chat-weight: 400;
@@ -23,7 +28,8 @@
   --danger: #ff9b9e;
   --good: #80e2c5;
   --soft: color-mix(in srgb, var(--accent) 14%, transparent);
-  --mono: ui-monospace, Menlo, Consolas, 'Liberation Mono', monospace;
+  --system-mono:
+    ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
   background: var(--bg);
   color: var(--fg);
   color-scheme: light;
@@ -80,10 +86,59 @@ button {
 button:disabled {
   opacity: 0.5;
 }
+/* Button labels may sit inside selectable transcripts, descriptions and menus. */
+:is(
+  button,
+  [role='button'],
+  [role='switch'],
+  [role='tab'],
+  [role='option'],
+  [role='menuitem'],
+  [role='menuitemradio'],
+  [role='menuitemcheckbox'],
+  [role='slider'],
+  [role='radio'],
+  [role='checkbox'],
+  .fixed-model,
+  .effort-slider
+),
+:is(
+    button,
+    [role='button'],
+    [role='switch'],
+    [role='tab'],
+    [role='option'],
+    [role='menuitem'],
+    [role='menuitemradio'],
+    [role='menuitemcheckbox'],
+    [role='slider'],
+    [role='radio'],
+    [role='checkbox'],
+    .fixed-model,
+    .effort-slider
+  )
+  :not(input, textarea, [contenteditable='true'], [contenteditable='true'] *) {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+:root[data-pointer-focus]
+  :is(
+    button,
+    [role='button'],
+    [role='option'],
+    [role='switch'],
+    [role='tab'],
+    [role^='menuitem'],
+    [role='slider'],
+    [role='radio'],
+    [role='checkbox']
+  ):focus-visible {
+  outline: none !important;
+}
 button:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 1px solid color-mix(in srgb, var(--link, var(--accent)) 65%, transparent);
+  outline-offset: -2px;
 }
 /* Popover focus scopes receive programmatic focus when an editor blurs.
    Keep the visible focus ring on the actual keyboard controls inside. */
@@ -114,6 +169,19 @@ svg {
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
+kbd,
+output,
+time {
+  font-family: var(--ui);
+  font-variant-numeric: tabular-nums;
+}
+kbd {
+  font-size: inherit;
+  white-space: nowrap;
+}
+pre,
+code,
+samp,
 .code {
   font-family: var(--mono);
 }
@@ -178,7 +246,7 @@ svg {
   align-items: center;
   gap: 9px;
   border-radius: 7px;
-  min-height: 33px;
+  min-height: var(--menu-row-height, 33px);
   padding: 6px 9px;
   outline: 0;
 }
@@ -299,22 +367,28 @@ svg {
 }
 
 .menu.split-options {
-  min-width: 156px;
-  max-width: 170px;
+  width: max-content;
+  min-width: min(124px, var(--pt-fit-width));
+}
+:root:not([data-split-hints]) .menu.split-options .menu-hint {
+  display: none;
 }
 .menu.split-options [role='menuitem'] {
-  gap: 7px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  gap: 9px;
   padding-inline: 8px;
 }
 .menu .menu-hint {
-  font:
-    12px -apple-system,
-    system-ui;
+  min-width: 0;
+  overflow: hidden;
+  font: 12px/1.45 var(--ui);
   color: var(--sub);
   margin-left: auto;
   visibility: hidden;
   white-space: nowrap;
 }
+html[data-split-hints] .split-options .menu-hint,
 html[data-menu-hints] .menu-hint {
   visibility: visible;
 }
@@ -330,11 +404,11 @@ html[data-menu-hints] .menu-hint + .end {
   --chat-spacing: 0.08px;
 }
 :root[data-platform='windows'] {
-  --ui: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
-  --mono: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', 'Microsoft YaHei', monospace;
+  --ui: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI Emoji', sans-serif;
+  --system-mono: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', 'Microsoft YaHei', monospace;
   text-rendering: auto;
 }
 :root[data-platform='linux'] {
-  --ui: system-ui, 'Noto Sans CJK SC', sans-serif;
-  --mono: ui-monospace, 'Liberation Mono', 'Noto Sans Mono CJK SC', monospace;
+  --ui: system-ui, 'Ubuntu', 'Noto Sans CJK SC', 'Noto Sans', sans-serif;
+  --system-mono: ui-monospace, 'Liberation Mono', 'Noto Sans Mono CJK SC', monospace;
 }

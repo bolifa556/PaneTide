@@ -1,6 +1,6 @@
 import { preferences } from './desktopStore'
 import { invoke } from '@tauri-apps/api/core'
-import { defaults, themes, type Look } from './appearance'
+import { defaults, themes, restoreLook, type Look } from './appearance'
 export * from './appearance'
 // Keep only visual preferences here. Workspace trees, credentials and
 // agent choices never participate in drawing the entry screen.
@@ -24,8 +24,7 @@ export function rememberAppearance(look: Look, key: string) {
 export function lastAppearance(): { look: Look; wall: string } {
   try {
     const item = JSON.parse(preferences.getItem(appearanceKey) || 'null')
-    if (item && themes[item.look?.theme])
-      return { look: { ...defaults, ...item.look }, wall: item.wall || '' }
+    if (item && themes[item.look?.theme]) return { look: restoreLook(item.look), wall: item.wall || '' }
   } catch {
     /* Fall back to the built-in theme. */
   }

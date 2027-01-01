@@ -25,6 +25,9 @@ impl Node {
             .as_ref()
             .is_some_and(|m| m.via.is_none() && m.alive())
         {
+            if let Err(error) = self.record_server(c) {
+                eprintln!("无法同步服务器配置 · {error}");
+            }
             let mut programs = std::collections::BTreeMap::new();
             for (id, agent, _) in c.programs() {
                 let kind = json!(agent);
@@ -234,6 +237,17 @@ impl Node {
             .chats
             .iter()
             .filter(|h| h.instance == program && h.agent == agent);
+        if input["op"] == "projects" {
+            let rows = &auth.conn.profile.projects;
+            let offset = input["offset"].as_u64().unwrap_or(0) as usize;
+            return Ok(Value::Array(
+                rows.iter()
+                    .skip(offset)
+                    .take(64)
+                    .map(|p| json!({"id":p.id,"name":p.name,"pinned":p.pinned,"path":p.path}))
+                    .collect(),
+            ));
+        }
         if input["op"] == "list" {
             let after = input["after"]
                 .as_str()
@@ -247,7 +261,7 @@ impl Node {
                 page.truncate(200);
             }
             page.sort_unstable_by_key(|h| h.id);
-            return Ok(Value::Array(page.into_iter().map(|h|json!({"id":h.id,"name":h.name,"created":h.created,"updated":h.updated,"pinned":h.pinned,"archived":h.archived,"structured":h.structured,"branch":h.branch,"transfer":h.transfer})).collect()));
+            return Ok(Value::Array(page.into_iter().map(|h|json!({"id":h.id,"name":h.name,"customName":h.custom_name,"projectId":h.project_id,"cwd":h.cwd,"created":h.created,"updated":h.updated,"pinned":h.pinned,"archived":h.archived,"structured":h.structured,"branch":h.branch,"transfer":h.transfer})).collect()));
         }
         let id =
             Uuid::parse_str(input["id"].as_str().unwrap_or("")).map_err(|_| "无效的聊天编号")?;
@@ -312,6 +326,15 @@ impl Node {
         });
         match input["op"].as_str() {
             Some("save") => {
+                if new && !input["projectId"].is_null() {
+                    let project = input["projectId"]
+                        .as_str()
+                        .and_then(|s| Uuid::parse_str(s).ok())
+                        .and_then(|id| auth.conn.profile.projects.iter().find(|p| p.id == id))
+                        .ok_or("项目已不存在")?;
+                    chat.project_id = Some(project.id);
+                    chat.cwd = project.path.clone();
+                }
                 chat.name = input["name"]
                     .as_str()
                     .filter(|n| {
@@ -322,6 +345,7 @@ impl Node {
                 if !input["transfer"].is_null() {
                     chat.transfer = Some(input["transfer"].clone())
                 }
+                chat.custom_name = input["customName"] == true;
                 chat.pinned = input["pinned"] == true;
                 chat.archived = input["archived"] == true;
             }
@@ -370,7 +394,7 @@ impl Node {
             .clone();
         c.select_program(instance(key)?)?;
         crate::bridge::prepare_channel(&d, &c, true)?;
-        if d.pool.connected(req.chat_id) {
+        if !structured && d.pool.connected(req.chat_id) {
             return Err("对话正在另一台设备上使用".into());
         }
         if let Some(text) = self.station.config().instructions {
@@ -386,11 +410,12 @@ impl Node {
         if chat.linked_workspace {
             return Err("请从已绑定工作区的设备打开".into());
         }
-        let payload = crate::terminal::launch_payload(&c, req, owner, false, structured)?;
+        let viewer = Uuid::parse_str(peer).map_err(|_| "设备标识无效")?;
+        let payload = crate::terminal::peer_payload(&c, req, owner, structured, viewer)?;
         if structured {
             return Ok((
                 d.pool.clone(),
-                crate::terminal::Transport::Remote(c.target.clone(), payload),
+                crate::terminal::Transport::Remote(c.target.clone(), payload, Some(viewer)),
             ));
         }
         let command = crate::runtime::command(&c.target, &payload);

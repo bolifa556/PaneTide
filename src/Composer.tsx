@@ -388,8 +388,8 @@ export function Composer({
     }
   }
   const command = (value: string) => {
-    if (!canAct.current || lock.current || permission.waiting) return
-    if (!live.current || readFrame(t)?.kind !== 'input') return
+    if (!canAct.current || lock.current || permission.waiting) return false
+    if (!live.current || readFrame(t)?.kind !== 'input') return false
     setError('')
     // The buttons use the CLI's own commands. Unrecognized menus and safety
     // confirmations are left to Codex. Only explicit user actions send Enter.
@@ -500,7 +500,8 @@ export function Composer({
   // Retain draft, attachments and recall state without keeping hidden editor DOM.
   if (retained || nativeInput) return null
   if (!frame) return visible && !blocked ? <CommandApproval t={t} /> : null
-  const shownAccess = pending && pending !== 'Full Access' ? pending : access
+  const shownAccess =
+    pending && (pending !== 'Full Access' || choices?.kind === 'confirm-access') ? pending : access
   return (
     <div
       data-busy={busy || frame.busy || undefined}

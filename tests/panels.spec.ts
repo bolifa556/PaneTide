@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 async function shot(page: Page, name: string) {
   if (!process.env.PT_REVIEW || test.info().project.name !== 'mac-webkit') return
   await page.waitForTimeout(250)
@@ -10,7 +10,7 @@ async function newChat(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('.nav-actions > button').first().click()
   await expect(page.locator('.pane.active textarea')).toBeEditable()
 }

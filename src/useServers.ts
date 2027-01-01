@@ -7,11 +7,19 @@ import { discardDraft, clearServerDrafts, draftKey, draftOrigin, matchesOrigin }
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { loginApi, syncThreads, update } from './api'
-import { deviceConnection, stationLabel, type Snapshot, type Machine, type Program } from './useStations'
+import {
+  deviceConnection,
+  stationLabel,
+  serverKey,
+  serverLabel,
+  type Snapshot,
+  type Machine,
+  type Program,
+} from './useStations'
 import { directApi } from './direct'
 import { ModelCatalog } from './catalog'
 import { redundantRoutes, raw, scopedProfile, slotOf, wireSlot, onServer, local } from './routes'
-import type { Connection, Account, Bootstrap, Chat, Agent } from './types'
+import type { Connection, Account, Bootstrap, Chat, Agent, ServerRegistration, Project } from './types'
 
 type Saved = {
   id: string
@@ -79,10 +87,12 @@ export async function stationChange(
       program,
       id: raw(chat.id),
       branch: chat.branch,
+      ...(program.startsWith('ssh:') && chat.projectId ? { projectId: raw(chat.projectId) } : {}),
       transfer: chat.transfer,
       op: check ? 'checkRemove' : remove ? 'remove' : 'save',
       ...(remove ? { native } : {}),
       name: chat.name,
+      customName: !!chat.customName,
       pinned: !!chat.pinned,
       archived: !!chat.archived,
     },
@@ -103,16 +113,38 @@ async function stationHistory(c: Connection, poll = true) {
       : []
   const nativeSync = !Array.isArray(meta) && !!meta?.enabled
   const projects = Array.isArray(meta) ? meta : meta?.projects
-  const nativeProjects = Array.isArray(projects)
+  const nativeProjects: Project[] = Array.isArray(projects)
     ? projects.map((p) => ({ ...p, nativeId: nativeSync ? p.id : undefined, id: 'local-' + p.id }))
     : []
+  if (c.registration) {
+    for (let offset = 0; offset < 100000; offset += 64) {
+      const page = await invoke<Project[]>('station_index', {
+        device,
+        input: { program, op: 'projects', offset },
+      })
+      if (!Array.isArray(page) || page.length > 64) throw Error('服务器项目列表无效')
+      for (const project of page) {
+        if (
+          !/^[a-f0-9-]{36}$/.test(project.id) ||
+          typeof project.name !== 'string' ||
+          typeof project.path !== 'string'
+        )
+          throw Error('服务器项目无效')
+        nativeProjects.push({ ...project, remoteServer: serverKey(c.registration) })
+      }
+      if (page.length < 64) break
+    }
+  }
   let after = ''
   for (;;) {
-    const items = await invoke<Chat[]>('station_index', {
+    const page = await invoke<Chat[] | { items: Chat[]; more: boolean }>('station_index', {
       device,
-      input: { program, op: 'list', after },
+      input: { program, op: 'list', after, pages: true },
     })
-    if (!Array.isArray(items) || items.length > 200) throw Error('设备索引异常')
+    const items = Array.isArray(page) ? page : page?.items
+    const more = Array.isArray(page) ? page.length === 200 : page?.more === true
+    if (!Array.isArray(items) || items.length > 200 || (more && !items.length))
+      throw Error('设备索引异常')
     for (const h of items) {
       if (
         !/^[a-f0-9-]{36}$/.test(h.id) ||
@@ -131,19 +163,20 @@ async function stationHistory(c: Connection, poll = true) {
           ? h.structured === true
           : protocol(c.agent) !== 'terminal',
         name: h.name,
+        customName: h.customName,
         created: h.created,
         updated: h.updated,
         archived: h.archived,
         pinned: h.pinned,
         agent: c.agent,
-        projectId: null,
+        projectId: c.registration ? (h.projectId ?? null) : null,
         direct: true,
         nativeProject: h.sourceProject,
         imported: h.imported,
         cwd: h.cwd || c.profile.defaultWorkspace,
       })
     }
-    if (items.length < 200) return { chats: rows, projects: nativeProjects, nativeSync }
+    if (!more) return { chats: rows, projects: nativeProjects, nativeSync }
   }
 }
 export type DesktopInfo = Pick<Bootstrap, 'deviceName' | 'deviceId' | 'last'> & { platform: string }
@@ -249,7 +282,7 @@ function connectionLabel(c: Connection) {
         : JSON.stringify([
             c.profile.account,
             'ssh',
-            c.target.host || c.target.alias,
+            (c.target.host || c.target.alias).toLowerCase(),
             c.target.port,
             c.workspace,
           ]),
@@ -287,11 +320,11 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
   const list = useMemo(() => {
     if (!snapshot || !connections.some((x) => x.c.station)) return connections
     const devices = [snapshot.local, ...snapshot.peers]
-    return connections.map((x) => {
+    const updated = connections.map((x) => {
       const c = x.c
       if (!c.station) return x
       const d = devices.find((d) => d.id === c.station?.device)
-      if (!d || d.name === c.device.name) return x
+      if (!d || c.registration || d.name === c.device.name) return x
       const agent = d.agents.find((a) => a.key === c.station?.program)
       const host = agent ? stationLabel(d, agent) : d.name
       return {
@@ -304,18 +337,46 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
         },
       }
     })
+    return updated.some((x, i) => x !== connections[i]) ? updated : connections
   }, [connections, snapshot])
-  const saved = useMemo(
-    () =>
-      entries.some((s) => s.station)
-        ? entries.map((s) => {
-            if (!s.station) return s
-            const host = list.find((x) => x.id === s.id)?.c.target.host
-            return host && host !== s.name ? { ...s, name: host } : s
-          })
-        : entries,
-    [entries, list],
-  )
+  const directory = useMemo(() => {
+    const byProgram = new Map<string, ServerRegistration>()
+    const byScope = new Map<string, ServerRegistration>()
+    for (const r of snapshot?.servers ?? []) {
+      byScope.set(serverKey(r), r)
+      for (const id of Object.keys(r.programs)) byProgram.set('ssh:' + id, r)
+    }
+    const owners = new Map<string, string>()
+    for (const e of entries)
+      if (!e.station && e.scope && (!owners.has(e.scope) || list.some((s) => s.id === e.id)))
+        owners.set(e.scope, e.id)
+    const records = new Map<string, ServerRegistration>()
+    for (const [scope, r] of byScope) records.set(owners.get(scope) ?? 'server:' + scope, r)
+    const locations = new Map<string, string>()
+    const saved = entries.map((e) => {
+      const p = e.binding?.program
+      const r = p ? byProgram.get(p) : byScope.get(e.scope || '')
+      if (r) {
+        const scope = serverKey(r)
+        locations.set(e.id, owners.get(scope) ?? 'server:' + scope)
+        return { ...e, name: serverLabel(r), user: r.user, directory: r.directory }
+      }
+      if (!e.station) {
+        locations.set(e.id, e.scope ? (owners.get(e.scope) ?? e.id) : e.id)
+        return e
+      }
+      const host = list.find((x) => x.id === e.id)?.c.target.host || e.name
+      if (p?.startsWith('ssh:')) {
+        // Older peers only advertise a display label. Never infer SSH credentials from it.
+        const label = host.split(' · ').at(-1) || '服务器'
+        locations.set(e.id, 'legacy:' + label)
+        return { ...e, name: label }
+      }
+      return { ...e, name: host }
+    })
+    return { records, locations, saved, byProgram }
+  }, [entries, list, snapshot?.servers])
+  const { records, locations, saved } = directory
   const [detail, inspect] = useState<string | null>(null)
   const [last, remember] = useState(() => preferences.getItem(layout + '.last'))
   const choose = (id: string) => {
@@ -406,9 +467,16 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
   useEffect(() => {
     preferences.setItem(key, JSON.stringify(entries.filter((s) => !s.direct || s.station)))
   }, [entries, key])
-  const name = (id: string) => saved.find((s) => s.id === id)?.name || '服务器'
+  const name = (id: string) =>
+    saved.find((s) => s.id === id)?.name || (records.has(id) ? serverLabel(records.get(id)!) : '服务器')
   function rename(id: string, label: string) {
-    if (label) save((old) => old.map((s) => (s.id === id ? { ...s, name: label } : s)))
+    if (!label) return
+    const row = records.get(id)
+    if (row)
+      void invoke('station_edit', {
+        change: { type: 'serverAlias', id: 'server:' + serverKey(row), alias: label },
+      }).catch((e) => error((old) => ({ ...old, [id]: String(e) })))
+    save((old) => old.map((s) => (s.id === id ? { ...s, name: label } : s)))
   }
   function autoConnect(id: string, auto: boolean) {
     save((old) => old.map((s) => (s.id === id ? { ...s, auto } : s)))
@@ -552,6 +620,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     auto = false,
     verified?: Connection['target'],
     restoring?: ModelCatalog,
+    seed?: ServerRegistration,
   ) {
     if (inFlight.current.has(id) || live.current.some((x) => x.id === id && x.catalog !== restoring))
       return
@@ -575,6 +644,21 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       if (restoring) await close(id, false)
       await invoke('reserve_server', { id: wireSlot(id) })
       const boot = await loginApi(id).bootstrap(auto)
+      // Display-only metadata cannot select a local key, alias, launcher or password.
+      if (seed && !boot.last && !boot.connection)
+        boot.last = {
+          account: seed.account,
+          target: {
+            host: seed.host,
+            port: seed.port,
+            user: seed.user,
+            alias: '',
+            identity: '',
+            root: '',
+            launcher: '',
+            codex: '',
+          },
+        }
       // Older installations saved the selected program before inventory caching existed.
       const last = boot.last
       if (
@@ -709,6 +793,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     await close(id, remove || logout, remove)
     const current = live.current.find((s) => s.id === id)?.c
     const lastProfile = current?.profile
+    const forgotten = remove && !current?.station && !current?.direct ? records.get(id) : undefined
     if ((remove || logout) && current)
       for (const p of serverPrograms(current))
         if (p.instance) forgetAgentInfo(serverChoice(id, p.instance))
@@ -757,6 +842,10 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     )
     error((e) => ({ ...e, [id]: '' }))
     inspect(null)
+    if (forgotten)
+      await invoke('station_edit', {
+        change: { type: 'reference', id: 'server:' + serverKey(forgotten), data: null },
+      })
   }
   const receive = useCallback((a: Account, id: string, expected?: ModelCatalog) => {
     setList((items) =>
@@ -848,6 +937,8 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
   // Discover existing personal sessions without creating an empty chat.
   const [revision, reload] = useState(0)
   const discovered = useRef(new Set<string>())
+  const discoveryKey = (d: Machine, a: Program) =>
+    d.id + ':' + a.key + (a.server ? ':' + serverKey(a.server) : '')
   // Discovery, reconnection and two simultaneous first posts can race to
   // register the same program. Share its route, never its message or chat ID.
   const stationStarts = useRef(new Map<string, Promise<Live | undefined>>())
@@ -857,7 +948,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     root: string,
     prior?: string,
     chatId?: string,
-    options?: Pick<Chat, 'name' | 'transfer'>,
+    options?: Partial<Pick<Chat, 'name' | 'transfer' | 'projectId' | 'cwd'>>,
   ) {
     const signature = d.id + ':' + a.key
     const discover = !chatId && prior === undefined
@@ -878,8 +969,8 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       const history = await stationHistory(c)
       if (
         discover &&
-        (!discovered.current.has(signature) ||
-          (!history.nativeSync && !history.chats.length && !history.projects.length))
+        (!discovered.current.has(discoveryKey(d, a)) ||
+          (!history.nativeSync && !history.chats.length && !history.projects.length && !a.server))
       )
         return
       Object.assign(c.profile, history)
@@ -887,6 +978,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       try {
         if (chatId) {
           await stationChange(c.station!, chat)
+          if (chat.projectId) chat.projectId = raw(chat.projectId)
           c.profile.chats = [chat, ...history.chats.filter((h) => h.id !== chatId)]
         }
         return connected(id, c)
@@ -912,7 +1004,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     for (const d of candidates)
       for (const a of d.agents) {
         if (a.problem) continue
-        const signature = d.id + ':' + a.key
+        const signature = discoveryKey(d, a)
         current.add(signature)
         if (
           discovered.current.has(signature) ||
@@ -926,6 +1018,56 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       }
     for (const sig of discovered.current) if (!current.has(sig)) discovered.current.delete(sig)
   }, [revision, snapshot, hidden])
+  // The peer can advertise a running program before the versioned server
+  // directory reaches us. Enrich that open route without recreating the
+  // session or waiting for a new device connection.
+  useEffect(() => {
+    if (!directory.byProgram.size) return
+    const changed = new Map<string, ServerRegistration>()
+    for (const { id, c } of connections) {
+      if (!c.station) continue
+      const r = directory.byProgram.get(c.station.program)
+      if (!r || r === c.registration || r.programs[c.station.program.slice(4)] !== c.agent) continue
+      if (c.registration && serverKey(c.registration) !== serverKey(r)) continue
+      changed.set(id, r)
+    }
+    if (!changed.size) return
+    setList((items) =>
+      items.map((x) => {
+        const r = changed.get(x.id)
+        if (!r) return x
+        const c = x.c
+        return {
+          ...x,
+          c: {
+            ...c,
+            registration: r,
+            workspace: r.user,
+            hostHome: r.directory,
+            personalWorkspace: r.directory,
+            target: {
+              ...c.target,
+              host: r.host,
+              port: r.port,
+              user: r.user,
+              alias: r.alias,
+              root: r.directory,
+            },
+            device: { ...c.device, workspace: r.user },
+            profile: { ...c.profile, account: r.account, defaultWorkspace: r.directory },
+          },
+        }
+      }),
+    )
+  }, [connections, directory.byProgram])
+  const hydratedServers = useRef(new WeakSet<ModelCatalog>())
+  useEffect(() => {
+    for (const { id, c, catalog } of connections) {
+      if (!c.station?.program.startsWith('ssh:')) continue
+      if (!c.registration) hydratedServers.current.add(catalog)
+      else if (hydratedServers.current.delete(catalog)) void sync(id, true)
+    }
+  }, [connections, sync])
   // A peer status or name change need not rebuild the whole conversation index.
   const nativeDevices = useMemo(
     () =>
@@ -935,7 +1077,9 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     [connections],
   )
   const profile = useMemo(() => {
-    const sources = connections.map((s) => s.c.profile)
+    const sources = [...connections]
+      .sort((a, b) => Number(!!a.c.station) - Number(!!b.c.station))
+      .map((s) => s.c.profile)
     const seen = new Set(connections.map((s) => entries.find((e) => e.id === s.id)?.scope))
     for (const e of entries) {
       const p = offline[e.id]
@@ -946,19 +1090,33 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     }
     const chats = new Map<string, Chat>()
     const projects = new Map<string, Account['projects'][number]>()
+    const aliases = new Map<string, string>()
+    for (const p of sources)
+      for (const item of p.projects) {
+        const server = locations.get(slotOf(item.id))
+        const key = server != null ? server + ':' + raw(item.id) : item.id
+        const target = projects.get(key)
+        if (target) aliases.set(item.id, target.id)
+        else projects.set(key, item)
+      }
     for (const p of sources) {
       for (const h of p.chats) {
-        const k = p.account ? p.account + ':' + raw(h.id) : h.id
-        if (!chats.has(k)) chats.set(k, h)
+        // Keep each route addressable by its original pane, draft and journal.
+        // redundantRoutes ranks verified installs for the sidebar and search.
+        const k = h.id
+        if (!chats.has(k))
+          chats.set(
+            k,
+            h.projectId && aliases.has(h.projectId) ? { ...h, projectId: aliases.get(h.projectId)! } : h,
+          )
       }
-      for (const project of p.projects) projects.set(project.id, project)
     }
     return {
       ...machine.profile,
       projects: Array.from(projects.values()),
       chats: Array.from(chats.values()),
     }
-  }, [connections, machine, entries, offline])
+  }, [connections, machine, entries, offline, locations])
   const get = (id: string) => list.find((s) => s.id === id)
   const redundant = useMemo(() => {
     const sources = new Map(
@@ -1037,7 +1195,7 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       a: Program,
       root: string,
       chatId: string,
-      options?: Pick<Chat, 'name' | 'transfer'>,
+      options?: Partial<Pick<Chat, 'name' | 'transfer' | 'projectId' | 'cwd'>>,
     ) {
       const prior = saved.find((s) => s.binding?.device === d.id && s.binding?.program === a.key)
       const owner = await openStation(d, a, root, prior?.id, chatId, options)
@@ -1158,6 +1316,10 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
       return x ? [x] : []
     }),
     saved,
+    records,
+    locations,
+    connectRegistered: (seed: ServerRegistration) =>
+      connect(crypto.randomUUID(), false, undefined, undefined, seed),
     name,
 
     profile,

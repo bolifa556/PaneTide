@@ -7,7 +7,66 @@ pub struct Record {
     author: Uuid,
     data: Option<Item>,
 }
+// Only display/identity fields from a verified SSH connection may cross this
+// boundary. In particular this is not an SSH Target and cannot authorize a login.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Registration {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub alias: String,
+    pub account: String,
+    pub directory: String,
+    pub programs: BTreeMap<Uuid, String>,
+}
+impl Registration {
+    pub fn id(&self) -> String {
+        format!(
+            "server:{}",
+            json!([
+                self.account,
+                "ssh",
+                self.host.to_lowercase(),
+                self.port,
+                self.user
+            ])
+        )
+    }
+    fn valid(&self, s: &station::Settings) -> bool {
+        s.username.as_ref() == Some(&self.account)
+            && crate::ssh::safe_host(&self.host)
+            && self.port != 0
+            && !self.user.is_empty()
+            && self.user.len() <= 128
+            && !self.user.starts_with('-')
+            && self
+                .user
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-$".contains(&b))
+            && self.alias.len() <= 256
+            && self.directory.len() <= 4096
+            && !self
+                .alias
+                .chars()
+                .chain(self.directory.chars())
+                .any(char::is_control)
+            && self.programs.len() <= 128
+            && self
+                .programs
+                .iter()
+                .all(|(id, kind)| !id.is_nil() && station::PROGRAMS.iter().any(|(k, _)| *k == kind))
+    }
+}
 impl Record {
+    pub(super) fn server(&self) -> Option<&Registration> {
+        if let Some(Item::Server { server }) = &self.data {
+            Some(server)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn path_on(&self, id: &str) -> Option<&str> {
         match &self.data {
             Some(Item::Project { device, path, .. }) if device.to_string() == id => Some(path),
@@ -18,6 +77,9 @@ impl Record {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum Item {
+    Server {
+        server: Registration,
+    },
     Project {
         device: Uuid,
         path: String,
@@ -35,7 +97,8 @@ fn valid_project(id: &str) -> bool {
 }
 pub(crate) fn merge(s: &mut station::Settings, id: &str, next: &Record) -> Result<bool, String> {
     let project = valid_project(id);
-    if (!project && Uuid::parse_str(id).is_err())
+    let server = id.starts_with("server:") && id.len() <= 1024;
+    if (!project && !server && Uuid::parse_str(id).is_err())
         || next.at > profile::now() + 300000
         || next.at == 0
     {
@@ -50,7 +113,8 @@ pub(crate) fn merge(s: &mut station::Settings, id: &str, next: &Record) -> Resul
                     && !name.trim().is_empty()
                     && name.len() <= 512
                     && !path.chars().chain(name.chars()).any(char::is_control) => {}
-            Item::Binding { project: p } if !project && valid_project(p) => {}
+            Item::Binding { project: p } if !project && !server && valid_project(p) => {}
+            Item::Server { server: row } if server && row.valid(s) && row.id() == id => {}
             _ => return Err("无效的项目引用".into()),
         }
     }
@@ -84,6 +148,54 @@ pub(crate) fn merge(s: &mut station::Settings, id: &str, next: &Record) -> Resul
     Ok(true)
 }
 impl Node {
+    pub(super) fn record_server(&self, c: &profile::Connection) -> Result<(), String> {
+        let cfg = self.station.config();
+        if cfg.username.as_ref() != Some(&c.profile.account) {
+            return Ok(());
+        }
+        let mut row = Registration {
+            account: c.profile.account.clone(),
+            host: c.target.host.clone(),
+            port: c.target.port,
+            user: c.workspace.clone(),
+            alias: c.target.alias.clone(),
+            directory: c.profile.default_workspace.clone(),
+            programs: c
+                .programs()
+                .filter_map(|(id, agent, _)| {
+                    let kind = json!(agent);
+                    station::PROGRAMS
+                        .iter()
+                        .find(|(k, _)| *k == kind)
+                        .map(|(k, _)| (id, k.to_string()))
+                })
+                .collect(),
+        };
+        let key = row.id();
+        if let Some(prev) = cfg.references.get(&key).and_then(Record::server) {
+            if !prev.alias.is_empty() {
+                row.alias.clone_from(&prev.alias)
+            }
+            if prev == &row {
+                return Ok(());
+            }
+        }
+        self.personal_change(key, Some(Item::Server { server: row }))
+    }
+    pub(crate) fn rename_server(&self, id: String, alias: String) -> Result<(), String> {
+        let mut server = self
+            .station
+            .config()
+            .references
+            .get(&id)
+            .and_then(Record::server)
+            .ok_or("服务器未登记")?
+            .clone();
+        server.alias = alias;
+        self.personal_change(id, Some(Item::Server { server }))?;
+        self.changed();
+        Ok(())
+    }
     pub fn personal_change(&self, id: String, data: Option<Item>) -> Result<(), String> {
         let author = Uuid::parse_str(&self.station.id).map_err(|_| "设备标识无效")?;
         let mut next = Record {
@@ -105,10 +217,14 @@ impl Node {
     }
     fn replicate(&self, id: String, item: Record, except: Option<&str>) {
         let cfg = self.station.config();
+        let server = id.starts_with("server:");
         let msg = stream::Message::Reference { id, item };
         for peer in cfg.members {
             if Some(peer.as_str()) != except {
                 if let Some(l) = self.best(&peer) {
+                    if server && !l.server_directory {
+                        continue;
+                    }
                     let _ = l.send(&msg);
                 }
             }
@@ -141,6 +257,9 @@ impl Node {
         let path = link.clone();
         tokio::spawn(async move {
             for (id, item) in s.references.iter() {
+                if id.starts_with("server:") && !path.server_directory {
+                    continue;
+                }
                 let msg = stream::Message::Reference {
                     id: id.clone(),
                     item: item.clone(),

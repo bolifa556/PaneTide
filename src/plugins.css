@@ -220,37 +220,18 @@
   user-select: text;
   -webkit-user-select: text;
 }
-.plugin-detail :is(.network-connections, .preview-details) > .fold-trigger {
+.plugin-detail .preview-details > .fold-trigger {
   min-height: 44px;
   font-size: 13.5px;
   color: var(--fg);
   justify-content: flex-start;
   gap: 10px;
 }
-.plugin-detail :is(.network-connections, .preview-details) > .fold-trigger .fold-arrow {
+.plugin-detail .preview-details > .fold-trigger .fold-arrow {
   color: var(--muted);
 }
-.preview-details > button .fold-arrow,
-.network-expand span + span {
+.preview-details > button .fold-arrow {
   margin-left: auto;
-}
-.network-expand span + span {
-  color: var(--sub);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.plugin-detail .network-paths {
-  padding: 0 var(--fold-inset) 6px calc(16px + var(--fold-inset));
-  color: var(--sub);
-}
-.network-paths:has(> small) {
-  padding-block: 4px 12px;
-}
-.plugin-detail .network-paths .setting-line {
-  border: none;
-  min-height: 33px;
-  padding: 5px 0;
-  font-size: 13px;
 }
 .plugin-detail .preview-details .preview-form {
   margin: 0;
@@ -367,7 +348,7 @@
 .extension-guide li span {
   flex: 1;
 }
-.plugin-detail :is(.preview-details, .network-connections, .browser-panel) {
+.plugin-detail :is(.preview-details, .browser-panel) {
   margin-block: 3px;
 }
 .tool-activity span {
@@ -462,22 +443,12 @@
   font-size: 12px;
 }
 
-.app-icon.network {
-  --tint: color-mix(in srgb, #eea054 90%, var(--accent));
-}
 .install-state {
   flex: none;
   margin-left: auto;
   color: var(--muted);
   font-size: 12px;
 }
-.plugin-detail .relay-edit {
-  max-width: min(32vw, 240px);
-  overflow: hidden;
-  display: block;
-  text-overflow: ellipsis;
-}
-
 .plugin-stop-install,
 .plugin-setup {
   font-size: 13px;
@@ -561,9 +532,7 @@
   margin-left: 0;
 }
 .plugin-removal {
-  margin-top: 24px;
-  padding-top: 13px;
-  border-top: 1px solid var(--quiet-rule);
+  margin-top: 12px;
 }
 .plugin-removal .remote-action {
   margin-left: -8px;

@@ -242,6 +242,9 @@ export function WorkStatus({
   )
     return null
   if (!summary && last && last.kind !== 'userMessage' && last.kind !== 'reasoning') {
+    // Completed commands already have a timeline status. Wait for new
+    // reasoning instead of adding a second, generic progress line.
+    if (last.kind === 'commandExecution' || last.action === 'execute') return null
     return <BriefGap key={last.id} />
   }
   return <Status plain title={summary || '正在思考'} />

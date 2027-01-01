@@ -1,5 +1,6 @@
 // Persistence uses the same typed entries as the timeline. Each write only sends
 // changed turns; live controls and transport packets are never serialized.
+import { displayFields, displaySelection } from './recent'
 import { invoke } from '@tauri-apps/api/core'
 import { onServer, raw, slotOf } from '../routes'
 import { TurnLog, type Block, type Entry } from './turnLog'
@@ -281,12 +282,50 @@ export class HistoryWriter {
       .then(() => publishHistory(this.id, this.notify))
       .catch(this.fail)
   }
+  restore(room: Room, page: Page) {
+    const view = page.meta?.selection as
+      { agent?: string; fields?: NonNullable<Room['controls']>['fields'] } | undefined
+    if (
+      !view ||
+      view.agent !== this.agent ||
+      room.controls ||
+      room.settings ||
+      room.launch ||
+      room.standby
+    )
+      return
+    const display = displayFields(view.fields)
+    if (!display) return
+    room.previousControls = display
+    this.meta.set(room.key, {
+      ...this.meta.get(room.key),
+      selection: { agent: this.agent, fields: display.fields },
+    })
+  }
+  selection(room: Room) {
+    if (
+      !room.loaded ||
+      room.locked ||
+      room.launch ||
+      room.settings?.applying ||
+      room.controls?.saving ||
+      room.key.startsWith('draft:')
+    )
+      return
+    const fields = displaySelection(room)?.fields
+    if (!fields && !room.controls) return
+    const selection = fields ? { agent: this.agent, fields } : null
+    if (JSON.stringify(this.meta.get(room.key)?.selection) === JSON.stringify(selection)) return
+    this.metadata(room.key, { selection })
+  }
   private fail = (e: unknown) => {
     if (!this.warned) this.notify('聊天记录未保存 · ' + String(e))
     this.warned = true
   }
   track(room: Room, p: Packet) {
     if (room.key.startsWith('draft:')) return
+    if (p.type === 'controls' || p.type === 'loaded' || (p.type === 'permission' && p.confirmed))
+      this.selection(room)
     if (p.type === 'goal') {
       this.goal = p.objective
       this.metadata('', { goal: p.objective || null })

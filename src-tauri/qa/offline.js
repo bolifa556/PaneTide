@@ -166,7 +166,13 @@
       await until(() => q('.pt-meter')?.getAttribute('aria-valuenow') === '45', '上下文比例')
       if (!q('.pt-meter').getAttribute('aria-valuetext').includes('剩余 55%'))
         throw Error('上下文剩余比例')
-      await emit('verified native ACP context usage and agent placement')
+      await until(
+        () =>
+          q('.thread-main .permission-button') &&
+          q('.thread-main .model-trigger')?.textContent.includes('Test Model'),
+        'ACP 配置栏',
+      )
+      await emit('verified native ACP context usage, controls and agent placement')
       if (!q('.pt-user .pt-paste')) throw Error('长消息未保留')
       await click('.pt-path')
       await until(() => q('.pt-link-error'), '本机路径错误提示')
@@ -179,8 +185,35 @@
     }
     await snap('desktop-device')
     if (window.qaSettings) {
+      await click('.settings-title .back')
+      await until(() => q('.network-settings [role=switch]'), '网络设置')
+      if (q('.settings-title .back')) throw Error('设备管理首页')
+      await snap('desktop-network')
+      await click('.tools>button:nth-child(3)')
+      await until(() => q('.theme-preview'), '外观预览')
+      if (q('.settings-title .back')) throw Error('外观首页')
+      for (const button of document.querySelectorAll('.themes button')) {
+        button.click()
+        await until(() => button.getAttribute('aria-pressed') === 'true', '切换主题')
+        await snap('appearance-' + document.documentElement.dataset.theme)
+        if (
+          getComputedStyle(button.querySelector('.thumbnail')).outlineStyle === 'none' ||
+          [...document.querySelectorAll('.themes button[aria-pressed=false] .thumbnail')].some(
+            (t) => getComputedStyle(t).outlineStyle !== 'none',
+          )
+        )
+          throw Error('主题选择描边')
+      }
+      await click('.settings-title .secondary')
+      await click('.look-next')
+      await until(() => q('.type-sample'), '代码与终端字体')
+      await click('.settings-title .back')
+      await until(() => q('.theme-preview'), '返回外观')
+      await click('.tools>button:nth-child(2)')
+      await click('.station-row.welcome-local')
+      await until(() => q('.machine-detail .agent-line'), '本机程序列表')
       // The program is a disposable shell fixture under the private QA HOME.
-      const row = [...document.querySelectorAll('.machine-agent')].find(
+      const row = [...document.querySelectorAll('.machine-detail .agent-entry')].find(
         (r) => r.querySelector('.program-title b')?.textContent === 'Codex',
       )
       if (!row) throw Error('Missing disposable Codex')
@@ -241,8 +274,9 @@
     await snap('desktop-detail')
     await click('.machine-detail .agent-line')
     await click('.tools>button:first-child')
-    await until(() => q('[data-plugin="network"]'), '网络增强')
-    if (document.querySelectorAll('.plugin').length !== 4) throw Error('插件数量')
+    await until(() => q('[data-plugin="terminal"]'), '终端控制')
+    if (document.querySelectorAll('.plugin').length !== 3 || q('.settings-title .back'))
+      throw Error('插件列表')
     await snap('desktop-plugins')
     await click('[aria-label="安装终端控制"]')
     await until(() => q('[data-plugin=terminal][data-installed=true]'), '本机自检')
@@ -316,8 +350,8 @@
       }
       await emit(plugin + ' 30 install/uninstall cycles')
     }
-    await click('[data-plugin="network"] .plugin-name')
-    await until(() => q('.plugin-summary h1')?.textContent === '网络增强', '插件详情')
+    await click('.tools>button:nth-child(2)')
+    await until(() => q('.network-settings [aria-label="跨网直连"]'), '网络设置')
     await snap('desktop-network')
     await click('.tools>button:nth-child(2)')
     await newChat('Qoder')

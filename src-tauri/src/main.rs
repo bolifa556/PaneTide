@@ -343,14 +343,19 @@ async fn login(
 }
 #[tauri::command]
 async fn update_profile(state: crate::servers::Scope, change: Change) -> Result<Account, String> {
-    let session = state.session.clone();
     blocking(move || {
-        session
-            .lock()
-            .map_err(|_| "登录状态不可用")?
-            .as_mut()
-            .ok_or("请重新登录")?
-            .update(&change)
+        let mut session = state.session.lock().map_err(|_| "登录状态不可用")?;
+        let auth = session.as_mut().ok_or("请重新登录")?;
+        let account = auth.update(&change)?;
+        // Publish the verified path, never the unchecked value from the view.
+        if matches!(change, Change::Workspace { .. }) {
+            if let Ok(node) = state.node() {
+                node.register_server(&auth.conn);
+                drop(session);
+                node.broadcast_servers();
+            }
+        }
+        Ok(account)
     })
     .await
 }
@@ -657,7 +662,7 @@ fn main() {
                 network::direct::rtc_open,
                 network::direct::rtc_data,
                 network::direct::rtc_close,
-                network::internet::network_plugin,
+                network::internet::network_relay,
                 network::stream::network_check,
                 shell::window_ready,
                 shell::remember_theme,

@@ -276,7 +276,7 @@
   min-width: 0;
   display: flex;
   white-space: nowrap;
-  font: 12px/1.55 var(--mono);
+  font: 12px/1.55 var(--ui);
   user-select: text;
   -webkit-user-select: text;
 }

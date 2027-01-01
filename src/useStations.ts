@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { Agent, Candidate, Connection, Project } from './types'
-import { protocol } from './agents'
-export type Program = Candidate & { key: string }
+import type { Agent, Candidate, Connection, Project, ServerRegistration } from './types'
+import { protocol, programLocation } from './agents'
+export type Program = Candidate & { key: string; server?: ServerRegistration }
+export { serverKey, serverAddress, serverLabel } from './agents'
+
+function withServers(snapshot: Snapshot) {
+  if (!snapshot.servers?.length) return snapshot
+  const owners = new Map<string, ServerRegistration>()
+  for (const server of snapshot.servers)
+    for (const id of Object.keys(server.programs)) owners.set('ssh:' + id, server)
+  for (const peer of snapshot.peers)
+    for (const p of peer.agents) {
+      const server = owners.get(p.key)
+      if (server && server.programs[p.key.slice(4)] === p.kind) p.server = server
+    }
+  return snapshot
+}
 export type Machine = {
   id: string
   name: string
@@ -14,7 +28,6 @@ export type Machine = {
   capabilities: string[]
   personal?: boolean
   online?: boolean
-  directEnabled?: boolean
   transport?: 'WebRTC' | 'QUIC'
   path?: string
   latency?: number
@@ -25,19 +38,20 @@ export type DirectPlan = {
   mailbox: string
   dial: boolean
   invitation: boolean
-  automatic?: boolean
 }
 export type PairState = {
   dialFailed?: boolean
-  direct?: boolean
+  connecting?: boolean
   mode: 'offer' | 'join'
   code: string
   expires: number
   name?: string
   notice?: string
-  waiting?: boolean
+  checking?: boolean
+  session: string
 }
 export type Snapshot = {
+  servers?: ServerRegistration[]
   choices?: import('./sharedChoices').Choices
   references?: Record<string, { data: Project | { project: string } | null }>
   username?: string
@@ -53,8 +67,6 @@ export type Snapshot = {
   direct?: DirectPlan[]
   pairing?: PairState
   network?: {
-    installed: boolean
-    version: string
     running: boolean
     public?: boolean
     relay?: string | null
@@ -99,6 +111,7 @@ export function useStations() {
   const [detail, inspect] = useState<string | null>(null)
   const [error, fail] = useState('')
   const seq = useRef(0)
+  const directory = useRef<{ key: string; servers: ServerRegistration[] } | undefined>(undefined)
   // Merge bursts of device events. A mutation during a read still gets a fresh snapshot.
   const pending = useRef<Promise<void> | null>(null)
   const refresh = useCallback(() => {
@@ -111,7 +124,12 @@ export function useStations() {
           try {
             const info = await invoke<Snapshot>('station_snapshot')
             if (n === seq.current) {
-              set(info)
+              // Link latency and pairing ticks do not invalidate the chat index.
+              const key = JSON.stringify(info.servers ?? [])
+              if (directory.current?.key !== key)
+                directory.current = { key, servers: info.servers ?? [] }
+              info.servers = directory.current.servers
+              set(withServers(info))
               fail('')
             }
           } catch (e) {
@@ -153,7 +171,7 @@ export function useStations() {
 }
 export const platformName = (os: string) =>
   ({ macos: 'macOS', linux: 'Linux', windows: 'Windows' })[os] || os
-export const stationLabel = (device: Machine, agent: Program) => device.name + ' · ' + agent.name
+export const stationLabel = (device: Machine, agent: Program) => programLocation(device.name, agent)
 export function deviceConnection(
   device: Machine,
   agent: Program,
@@ -162,27 +180,30 @@ export function deviceConnection(
   chatId: string = crypto.randomUUID(),
 ): Connection {
   const now = Date.now()
+  const server = agent.server
+  if (server?.directory) root = server.directory
   return {
+    registration: server,
     station: { device: device.id, program: agent.key },
     direct: true,
     agent: agent.kind,
     target: {
-      user: '',
-      host: stationLabel(device, agent),
-      alias: '',
-      port: 0,
+      user: server?.user ?? '',
+      host: server?.host ?? stationLabel(device, agent),
+      alias: server?.alias ?? '',
+      port: server?.port ?? 0,
       identity: '',
       root,
       launcher: '',
       codex: agent.path || '',
     },
-    workspace: device.name,
+    workspace: server?.user ?? device.name,
     runtimeHome: root,
     hostHome: root,
     personalWorkspace: root,
     codexVersion: agent.version,
     profile: {
-      account: '',
+      account: server?.account ?? '',
       version: 1,
       chats: [
         {
@@ -204,7 +225,7 @@ export function deviceConnection(
     },
     device: {
       name: device.name,
-      workspace: device.name,
+      workspace: server?.user ?? device.name,
       platform: device.platform,
       lastSeen: now,
       id: device.id,

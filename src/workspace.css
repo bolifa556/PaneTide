@@ -3,14 +3,9 @@
   width: 100%;
   height: 100%;
   font-size: 14px;
-  /* Row pitch also drives the virtual history block height. */
-  --row-h: 31px;
 }
 .app[data-parked-window] * {
   animation-play-state: paused !important;
-}
-.app.compact {
-  --row-h: 29px;
 }
 .app main {
   position: relative;
@@ -279,6 +274,7 @@
   color: color-mix(in srgb, var(--muted) 76%, var(--sub));
   font-weight: 500;
 }
+.mac .pane .handle,
 .mac .rail :is(.nav-name, .nav-actions > button, .profile-nav > button:first-child) {
   font-weight: var(--chat-weight);
 }
@@ -1482,7 +1478,7 @@ body.moving .xterm {
   margin-inline-start: 8px;
 }
 .agent-detail code {
-  font-family: var(--mono);
+  font-family: var(--ui);
   font-size: 12px;
   user-select: text;
   -webkit-user-select: text;

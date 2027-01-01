@@ -68,7 +68,7 @@ const policyNames: Record<string, [string, string]> = {
   readonly: permissions.read,
   acceptedits: ['自动接受编辑', '允许自动接受文件修改'],
   auto: ['自动审批', '由 Agent 根据规则决定是否询问'],
-  dontask: ['不询问', '按现有规则处理，不发起审批'],
+  dontask: ['不询问', '拒绝需要额外批准的操作'],
   bypasspermissions: ['跳过审批', '执行操作时跳过权限询问'],
   fullaccess: permissions.full,
   dangerfullaccess: permissions.full,
@@ -86,8 +86,8 @@ export function localizedField(f: AgentField): AgentField {
       if (!Array.isArray(entry)) return c
       return {
         ...c,
-        label: c.label && c.label.toLowerCase().replace(/[-_ ]/g, '') !== key ? c.label : entry[0],
-        description: c.description?.trim() || entry[1],
+        label: c.label && /[\u3400-\u9fff]/.test(c.label) ? c.label : entry[0],
+        description: c.description && /[\u3400-\u9fff]/.test(c.description) ? c.description : entry[1],
       }
     }),
   }

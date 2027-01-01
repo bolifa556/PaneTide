@@ -21,7 +21,7 @@ cargo test --locked
 binary=panetide-network
 panetide_check_paths "$CARGO_TARGET_DIR/release/$binary"
 arch="$(lipo -archs "$CARGO_TARGET_DIR/release/$binary")"
-asset="PaneTide-Network-1.1.0-macOS-$arch.ptplugin"
+asset="PaneTide-Network-1.1.1-macOS-$arch.ptplugin"
 install -m 755 "$CARGO_TARGET_DIR/release/$binary" "$scratch/$asset"
 python3 - "$root/scripts/sign-macos.py" "$scratch/$asset" <<'PY'
 import runpy,sys

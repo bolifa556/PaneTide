@@ -13,7 +13,7 @@ pub fn stop_command(c: &Connection, chat_id: Uuid, owner: Uuid) -> Result<String
         scoped.select_program(instance)?;
         &scoped
     };
-    let payload = serialize(c, chat_id, owner, None, false, false)?;
+    let payload = serialize(c, chat_id, owner, None, false, false, None)?;
     Ok(crate::runtime::command(&c.target, &payload))
 }
 pub(crate) fn launch_payload(
@@ -23,7 +23,24 @@ pub(crate) fn launch_payload(
     bound: bool,
     structured: bool,
 ) -> Result<String, String> {
-    serialize(c, req.chat_id, owner, Some(req), bound, structured)
+    serialize(c, req.chat_id, owner, Some(req), bound, structured, None)
+}
+pub(crate) fn peer_payload(
+    c: &Connection,
+    req: super::Open,
+    owner: Uuid,
+    structured: bool,
+    viewer: Uuid,
+) -> Result<String, String> {
+    serialize(
+        c,
+        req.chat_id,
+        owner,
+        Some(req),
+        false,
+        structured,
+        Some(viewer),
+    )
 }
 fn serialize(
     c: &Connection,
@@ -32,6 +49,7 @@ fn serialize(
     request: Option<super::Open>,
     bound: bool,
     structured: bool,
+    viewer: Option<Uuid>,
 ) -> Result<String, String> {
     let stop = request.is_none();
     let fresh = request.is_some_and(|r| r.fresh);
@@ -54,6 +72,9 @@ fn serialize(
     }
     if !stop && owner == c.device.route && !owner.is_nil() {
         data["device"] = json!(c.device.id);
+        if structured {
+            data["viewer"] = json!(viewer.unwrap_or(c.device.id));
+        }
         data["previousRoute"] = json!(c.previous_route);
     }
     let isolated = c.target.runtime == crate::ssh::RuntimeKind::Managed;

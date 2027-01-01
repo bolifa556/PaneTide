@@ -31,6 +31,7 @@ export type Workspace = {
   identity?: string
 }
 export type Project = {
+  remoteServer?: string
   nativeId?: string
   device?: string
   id: string
@@ -113,7 +114,17 @@ export type Publication = {
   environment: string
   managed: boolean
 }
+export type ServerRegistration = {
+  account: string
+  host: string
+  port: number
+  user: string
+  alias: string
+  directory: string
+  programs: Record<string, Agent>
+}
 export type Connection = {
+  registration?: ServerRegistration
   quotaSnapshot?: Record<string, import('./agentInfo').Quota>
   unavailable?: string[]
   detectedAgents?: Candidate[]

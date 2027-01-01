@@ -575,11 +575,6 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
                     offline={!live && !recovering}
                     issue={m.servers.errors[slotId]}
                     reconnect={() => void m.servers.connect(slotId).catch((e) => m.setToast(String(e)))}
-                    via={
-                      live?.c.viaDevice
-                        ? m.stations.list.find((d) => d.id === live.c.viaDevice)?.name
-                        : undefined
-                    }
                     generic={!!chat.direct || chat.agent !== 'codex'}
                     key={key + '-' + (cycles[id] || 0)}
                     id={id}

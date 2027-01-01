@@ -144,7 +144,7 @@
     alias.click()
     await until(() => q('.server-row') && !q('.server-entry'), 'SSH server listing', 45000)
     await shot('server-added')
-    await click('.settings-title .back')
+    await click('.nav-actions.tools button[aria-pressed=true]')
     await until(() => q('.empty h1') && !q('.login-box'), 'server session', 50000)
     if (q('[data-chat]')) throw Error('nonempty QA profile')
     openMenu(q('.choose-agent'))

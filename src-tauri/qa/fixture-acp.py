@@ -22,6 +22,20 @@ def notify(event):
     )
 
 
+fields = [
+    {
+        "id": key,
+        "type": "select",
+        "name": label,
+        "currentValue": values[0],
+        "options": [{"value": v, "name": v} for v in values],
+    }
+    for key, label, values in (
+        ("permission", "Permissions", ["default", "bypassPermissions"]),
+        ("model", "Model", ["Test Model", "Test Mini"]),
+        ("reasoningEffort", "Effort", ["medium", "high"]),
+    )
+]
 for line in sys.stdin:
     request = json.loads(line)
     op = request["method"]
@@ -33,7 +47,14 @@ for line in sys.stdin:
     elif op == "session/new":
         result = {
             "sessionId": "offline-image",
+            "configOptions": fields,
         }
+    elif op == "session/set_config_option":
+        params = request["params"]
+        option = next(o for o in fields if o["id"] == params["configId"])
+        assert any(v["value"] == params["value"] for v in option["options"])
+        option["currentValue"] = params["value"]
+        result = {"configOptions": fields}
     elif op == "session/prompt":
         prompt = request["params"]["prompt"]
         if prompt[-1]["type"] == "text" and prompt[-1]["text"].startswith(

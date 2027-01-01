@@ -74,7 +74,16 @@ def await_transfer(params, binding, lock, position):
     import time
 
     def state(status):
-        print(json.dumps(dict(type="lease", state=status)), flush=True)
+        print(
+            json.dumps(
+                dict(
+                    type="lease",
+                    state=status,
+                    ownerDevice=binding.get("device") or binding.get("owner"),
+                )
+            ),
+            flush=True,
+        )
 
     chat = params["id"]
     previous = None
@@ -132,6 +141,7 @@ def serve_conversation(params, lease_path, lock, session):
             json.dump(
                 {
                     "owner": str(uuid.UUID(params["owner"])),
+                    "device": params.get("viewer", params.get("device")),
                     "generation": params["generation"],
                     "transfer": bool(allow),
                 },

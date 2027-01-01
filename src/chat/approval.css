@@ -86,9 +86,7 @@
 }
 .thread-approval .approval-body pre {
   margin: 0;
-  font:
-    12.5px/19px ui-monospace,
-    monospace;
+  font: 12.5px/19px var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 240px;

@@ -644,10 +644,10 @@ old.update(
 )
 old.title("Empty conversation")
 old.ready("session/load")
-assert titles == ["项目概览"]
+assert titles == []
 old.title("真实标题")
 assert titles[-1] == "真实标题"
-print("PASS placeholder recovery on assistant-only history")
+print("PASS assistant-only history never becomes a conversation title")
 
 # Discovery and live negotiation must agree without caching account secrets
 # or treating a provider's queued prompts as live steering.

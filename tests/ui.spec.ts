@@ -1,6 +1,6 @@
 import { dockRight } from './dockRight'
 import { test, expect, type Page, type Locator } from '@playwright/test'
-import { mockIpc, startChat, splitLegacy } from './ipc'
+import { leaveSettings, mockIpc, startChat, splitLegacy } from './ipc'
 const errors: Error[] = []
 test.beforeEach(async ({ page }, info) => {
   errors.length = 0
@@ -28,7 +28,7 @@ async function reconnect(page: Page) {
   await page.locator('.quick-host:enabled').first().click()
 }
 async function enter(page: Page) {
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await expect(page.locator('.app')).toBeVisible()
 }
 async function openFirst(page: Page) {
@@ -85,7 +85,7 @@ test('login, key selection, creation confirmation and safe failure', async ({ pa
   await expect(page.getByPlaceholder('入口账号')).toHaveCount(0)
   await expect(page.locator('.server-row')).toBeVisible()
   await snap(page, 'agents')
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await expect(page.locator('.app')).toBeVisible()
 })
 test('sidebar aligns the project and chat text with Desktop spacing', async ({ page }) => {
@@ -285,7 +285,7 @@ test('routing retries do not replay input and another writer needs explicit take
   await page.evaluate(() => {
     ;(window as any).startupExits = [74, 74, 72]
   })
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await openFirst(page)
   await expect(page.getByText('接管此会话')).toBeVisible()
   await snap(page, 'takeover')
@@ -315,7 +315,7 @@ test('observe a chat without sending any input before taking ownership', async (
 test('independent settings pages, live previews and single-column plugin controls', async ({ page }) => {
   await login(page)
   await page.getByText('插件管理').click()
-  await expect(page.locator('.plugin')).toHaveCount(4)
+  await expect(page.locator('.plugin')).toHaveCount(3)
   await expect(page.locator('.board')).toHaveCSS('display', 'none')
   await expect(page.locator('.settings')).toHaveCSS('position', 'relative')
   await expect(page.locator('.plugin-search,.tiles,.hero,.tabs')).toHaveCount(0)
@@ -335,8 +335,10 @@ test('independent settings pages, live previews and single-column plugin control
     await page.getByText(name, { exact: true }).click()
     await expect(page.locator('.themes button[aria-pressed=true]')).toHaveText(name)
   }
-  await page.locator('.switch').first().click()
-  await expect(page.locator('.app')).toHaveClass(/compact/)
+  await page.getByRole('group', { name: '侧栏密度' }).getByText('紧凑').click()
+  await expect
+    .poll(() => page.locator('.app').evaluate((el) => getComputedStyle(el).getPropertyValue('--row-h')))
+    .toBe('27px')
   await page.getByText('设备管理').click()
   await page.locator('.server-name').click()
   await expect(page.locator('.settings')).toContainText('/home/dev/PaneTide/dev/workspace')
@@ -357,7 +359,7 @@ test('keyboard, search, history, archive, logout', async ({ page }) => {
   await page.keyboard.type('sample')
   await expect.poll(() => page.evaluate(() => (window as any).stats.writes.join(''))).toContain('sample')
   await page.getByLabel('搜索聊天').click()
-  await page.getByPlaceholder('搜索对话标题、消息或项目').fill('部署')
+  await page.getByPlaceholder('搜索对话、消息或项目').fill('部署')
   await expect(page.locator('.dialog.search .field')).toHaveCSS('flex-direction', 'row')
   await expect(page.locator('.search-body button')).toHaveCount(1)
   await snap(page, 'search')
@@ -379,7 +381,7 @@ test('keyboard, search, history, archive, logout', async ({ page }) => {
   await expect(page.locator('.server-row')).toContainText('未连接')
   await expect(page.locator('.login-box')).toHaveCount(0)
 })
-test('server row shows only SSH user and shares failure state with offline details', async ({
+test('aliased server row shows the SSH user and address and shares failure state with offline details', async ({
   page,
 }) => {
   await login(page)
@@ -389,7 +391,8 @@ test('server row shows only SSH user and shares failure state with offline detai
   await page.reload()
   await page.getByText('设备管理', { exact: true }).click()
   const row = page.locator('.server-row').first()
-  await expect(row.locator('small')).toHaveText('dev')
+  await expect(row.locator('b')).toHaveText('devbox')
+  await expect(row.locator('small')).toHaveText('dev@dev.example.com')
   await expect(row.locator('[data-status=failed]')).toHaveText('连接失败')
   await row.click()
   const detail = page.locator('.remote-detail')
@@ -430,7 +433,7 @@ test('search renders only nearby rows and finds the final chat', async ({ page }
     el.scrollTop = el.scrollHeight
   })
   await expect(results.getByText('历史对话4999', { exact: true })).toBeInViewport()
-  await page.getByPlaceholder('搜索对话标题、消息或项目').fill('历史对话4999')
+  await page.getByPlaceholder('搜索对话、消息或项目').fill('历史对话4999')
   await expect(results.locator('button')).toHaveCount(1)
   await page.keyboard.press('Enter')
   await expect(page.locator('#pane-chat4999')).toBeVisible()
@@ -453,8 +456,9 @@ test('small windows keep long project and chat labels inside the sidebar and sea
   await page.locator('.dialog input').first().fill(label)
   await page.locator('.dialog [type=submit]').click()
   await page.keyboard.press('Meta+k')
-  await page.getByPlaceholder('搜索对话标题、消息或项目').fill('名称很长')
-  await expect(page.locator('.search-body button')).toHaveCount(4)
+  await page.getByPlaceholder('搜索对话、消息或项目').fill('名称很长')
+  await expect(page.locator('.search-body .hit-title')).toHaveText([label])
+  await expect(page.locator('.search-body .hit-project')).toContainText(label)
   for (const selector of ['.nav-scroll', '.dialog', '.search-body', '.pane-bar']) {
     expect(
       await page.locator(selector).evaluate((el) => el.scrollWidth - el.clientWidth),
@@ -734,7 +738,7 @@ test('connection rings stay at the right edge and vertically centered for both r
   await page.evaluate(() => {
     ;(window as any).keepOpening = true
   })
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await openFirst(page)
   await expect(page.locator('.screen > .opening')).toBeVisible()
   await expect(page.locator('.screen > .opening')).toHaveText('正在恢复对话…')
@@ -927,12 +931,13 @@ test('desktop composer keeps native output and routes live slash commands, setti
   await page.getByLabel('思考强度', { exact: true }).press('ArrowRight')
   await expect
     .poll(writes)
-    .toContain('\x1b[200~/model gpt-6.3-astra --reasoning=high --speed=standard\x1b[201~\r')
+    .toContain('\x1b[200~/model gpt-6.3-astra --reasoning=high --speed=priority\x1b[201~\r')
   await page.locator('.model-name').click()
   await page.getByText('Test Next').click()
+  // This model supports high effort, but has no priority tier.
   await expect
     .poll(writes)
-    .toContain('\x1b[200~/model test-next --reasoning=low --speed=standard\x1b[201~\r')
+    .toContain('\x1b[200~/model test-next --reasoning=high --speed=standard\x1b[201~\r')
   await page.getByLabel('调整权限').click()
   await expect(page.getByRole('option', { name: /只读/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /完全访问权限/ })).toContainText('服务器')
@@ -1057,7 +1062,7 @@ test('plugin choices survive restart and sign out, reconnect and clear after las
   }
   await page.reload()
   await expect(page.locator('main')).toHaveAttribute('data-page', 'plugins')
-  await expect(page.locator('.plugin-install')).toHaveCount(4)
+  await expect(page.locator('.plugin-install')).toHaveCount(3)
   await expect(page.locator('.link-indicator')).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => (window as any).attempts)).toBe(1)
 })
@@ -1079,10 +1084,10 @@ test('opacity drag previews in settings and persists without rerouting the termi
     await page.locator('.workspace-backdrop').evaluate((el) => getComputedStyle(el, '::before').filter),
   ).toBe('none')
   await page.getByText('外观设置').click()
-  await expect(page.getByRole('switch', { name: '界面动效' })).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('switch', { name: '界面动效' })).toBeVisible()
   await page.getByRole('button', { name: '壁纸', exact: true }).click()
   await snap(page, 'appearance-wall')
-  const opacity = page.getByLabel('背景不透明度')
+  const opacity = page.getByLabel('背景强度')
   await opacity.scrollIntoViewIfNeeded()
   const rect = (await opacity.boundingBox())!
   await page.mouse.move(rect.x + rect.width * 0.8, rect.y + rect.height / 2)
@@ -1098,7 +1103,7 @@ test('opacity drag previews in settings and persists without rerouting the termi
       opacity.evaluate((el) => {
         const current = (el as HTMLInputElement).valueAsNumber
         const painted = parseFloat(document.documentElement.style.getPropertyValue('--alpha'))
-        return current >= 35 && current <= 42 && current === painted
+        return current >= 10 && current <= 19 && 100 - current === painted
       }),
     )
     .toBe(true)
@@ -1106,13 +1111,14 @@ test('opacity drag previews in settings and persists without rerouting the termi
   // WebKit can retain the old computed style of a display:none subtree.
   // Compare the two live surfaces and then compare the actual page on return.
   const changed = await page
-    .locator('.terminal-sample')
+    .locator('.look-window')
     .evaluate((el) => getComputedStyle(el).backgroundColor)
   expect(changed).not.toBe(initial)
   await expect(page.locator('.app')).toHaveCSS('background-color', changed)
   await snap(page, 'opacity-live')
   await page.mouse.up()
   await expect(page.locator('.app')).toHaveCSS('background-color', changed)
+  await page.getByText('高级设置', { exact: true }).click()
   await page.getByLabel('窗口不透明度').fill('86')
   await expect.poll(() => page.evaluate(() => (window as any).windowOpacity)).toBe(86)
   await page.getByLabel('背景模糊').fill('14')
@@ -1130,6 +1136,7 @@ test('opacity drag previews in settings and persists without rerouting the termi
   await openFirst(page)
   await expect.poll(tint).toBe(changed)
   await page.getByText('外观设置').click()
+  await page.getByText('高级设置', { exact: true }).click()
   await expect(page.getByLabel('窗口不透明度')).toHaveValue('86')
   await expect(page.getByLabel('背景模糊')).toHaveValue('14')
   await page.getByRole('button', { name: '毛玻璃', exact: true }).click()
@@ -1345,7 +1352,7 @@ test('one shared server menu survives pane switches, account changes and refresh
   await page.getByText('清除 SSH 登录凭据', { exact: true }).click()
   await page.locator('.dialog [type=submit]').click()
   await reconnect(page)
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await openFirst(page)
   await expect(page.locator('.active .compose-input')).toBeEditable()
   await open()
@@ -1676,7 +1683,8 @@ test('settings are independent and the entry screen keeps the selected look', as
   await page.getByText('外观设置').click()
   await expect(page.locator('.board')).toBeHidden()
   await page.getByText('潮汐', { exact: true }).click()
-  await page.getByLabel('背景不透明度').fill('72')
+  await page.getByLabel('背景强度').fill('72')
+  await page.getByText('高级设置', { exact: true }).click()
   await page.getByLabel('窗口不透明度').fill('90')
   await page.getByText('插件管理').click()
   await expect(page.locator('main')).toHaveAttribute('data-page', 'plugins')
@@ -2306,7 +2314,7 @@ test('connection setup stays within settings through agent detection', async ({ 
   await expect(page.locator('.server-entry')).toHaveCount(0)
   expect(await heading!.evaluate((node) => node.isConnected)).toBe(false)
   await snap(page, 'server-added')
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await expect(page.locator('.empty')).toBeVisible()
   await expect(page.locator('.splash,.server-entry')).toHaveCount(0)
 })
@@ -3203,7 +3211,7 @@ test('double-click zoom returns typing to the editor and restores a scrolled wor
   await finishLayout(page)
   await expect(page.locator('.pane:visible')).toHaveCount(1)
   await page.getByText('外观设置', { exact: true }).click()
-  await page.locator('.settings .back').click()
+  await leaveSettings(page)
   await page.keyboard.press('Escape')
   await finishLayout(page)
   await expect(page.locator('.pane:visible')).toHaveCount(4)
@@ -3315,7 +3323,7 @@ test('plugin browser onboarding, scoped permissions and menu dismissal', async (
   await expect(page.getByText('重置权限', { exact: true })).toHaveCount(0)
   await expect(grant).toHaveText('禁止')
   await page.keyboard.press('Escape')
-  await expect(page.locator('.plugin')).toHaveCount(4)
+  await expect(page.locator('.plugin')).toHaveCount(3)
   await expect(page.locator('.plugin-options')).toHaveCount(0)
   await page.getByLabel('浏览器控制详情').click()
   await page.getByRole('button', { name: '卸载插件' }).click()
@@ -4015,7 +4023,7 @@ test('multi-server split, hover, namespace and independent disconnect', async ({
   await page.getByLabel('服务器名称').press('Enter')
   await page.getByLabel('返回服务器列表').click()
   await snap(page, 'server-list')
-  await page.getByLabel('返回工作区').click()
+  await leaveSettings(page)
   const project = page.locator('[data-project$="_p0"] .nav-name').first()
   await project.hover()
   await expect(page.locator('.project-info')).toContainText('设计工作站')
@@ -4067,7 +4075,7 @@ test('multi-server split, hover, namespace and independent disconnect', async ({
   await page.getByRole('button', { name: '设计工作站', exact: true }).click()
   await page.getByRole('button', { name: '断开连接' }).click()
   await expect(page.locator('.server-row').last()).toContainText('未连接')
-  await page.getByLabel('返回工作区').click()
+  await leaveSettings(page)
   await expect(page.locator('.pane')).toHaveCount(2)
   await expect(page.locator('.offline-pane,.recovery-note')).toHaveCount(1)
   await expect(page.locator('#pane-chat0')).toBeVisible()
@@ -4102,7 +4110,7 @@ test('direct SSH opens a native PTY without enrolling a server account', async (
   await page.getByLabel('返回服务器列表').click()
   await snap(page, 'server-direct')
   await expect(page.locator('.server-row').first()).toBeVisible()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page
     .locator('[data-chat]')
     .filter({ hasText: /^Codex$/ })
@@ -4613,7 +4621,7 @@ test('draft recovery and original image preview stay isolated and clear on send'
   await expect(area).toHaveValue('')
   await expect(page.locator('.composer-file')).toHaveCount(0)
 })
-test('pane command hints do not resize menus and shortcuts work', async ({ page }) => {
+test('split menu only takes space for visible shortcuts', async ({ page }) => {
   await page.evaluate(() => {
     ;(window as any).compose = true
   })
@@ -4623,12 +4631,20 @@ test('pane command hints do not resize menus and shortcuts work', async ({ page 
   const sub = page.locator('.split-options')
   await expect(sub).toBeVisible()
   const width = await sub.evaluate((el) => el.clientWidth)
-  expect(width).toBeLessThan(185)
+  expect(width).toBeLessThan(140)
   await page.keyboard.down('Meta')
   await expect(sub.locator('kbd').first()).toBeVisible()
-  expect(await sub.evaluate((el) => el.clientWidth)).toEqual(width)
+  expect(await sub.evaluate((el) => el.clientWidth)).toBeGreaterThan(width)
+  expect(
+    await sub
+      .locator('[role=menuitem]')
+      .evaluateAll((items) =>
+        items.every((item) => item.clientHeight <= 36 && item.scrollWidth <= item.clientWidth),
+      ),
+  ).toBe(true)
   await snap(page, 'shortcuts')
   await page.keyboard.up('Meta')
+  await expect.poll(() => sub.evaluate((el) => el.clientWidth)).toBe(width)
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Meta+j')
@@ -5012,7 +5028,7 @@ test('project removal is opt-in across themes and resets on cancel', async ({ pa
   for (const theme of ['星云', '晨雾', '深色', '潮汐', '浅色']) {
     await page.getByText('外观设置', { exact: true }).click()
     await page.getByText(theme, { exact: true }).click()
-    await page.getByLabel('返回工作区').click()
+    await leaveSettings(page)
     await project.click({ button: 'right' })
     await page.getByRole('menuitem', { name: '移除项目' }).click()
     const box = page.getByRole('checkbox', { name: '同时移除 Codex 原生项目' })

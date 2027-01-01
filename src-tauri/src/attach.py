@@ -82,6 +82,7 @@ if "live_binding" in globals():
             if (
                 structured
                 and binding.get("owner") == params.get("owner")
+                and binding.get("device") == params.get("viewer", params.get("device"))
                 and time.monotonic() < deadline
             ):
                 time.sleep(0.06)

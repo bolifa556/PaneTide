@@ -49,7 +49,7 @@ type Props = Common & {
   selectModel?: (m: CatalogModel, level: string, speed: Speed) => void
   cached?: boolean
   onOpen: () => void
-  command: (value: string) => void
+  command: (value: string) => void | boolean
 }
 
 type Row = { value: string; label: string }
@@ -69,7 +69,26 @@ type PickerProps = Common & {
 }
 const selected = (o?: Options) => o?.choices.find((c) => c.value === o.value)
 
-export function ModelPicker({ id, frame, selectModel, cached, onOpen, command, ...common }: Props) {
+export function ModelPicker({
+  id,
+  frame: actual,
+  selectModel,
+  cached,
+  onOpen,
+  command,
+  ...common
+}: Props) {
+  // The terminal adapter observes the CLI footer instead of a structured receipt.
+  const [pending, setPending] = useState<Props['frame']>()
+  useEffect(() => {
+    if (!pending) return
+    const timeout = window.setTimeout(() => setPending(undefined), 4000)
+    return () => clearTimeout(timeout)
+  }, [pending])
+  useEffect(() => {
+    setPending(undefined)
+  }, [id, actual.model, actual.speed, actual.effort])
+  const frame = selectModel ? actual : (pending ?? actual)
   const store = useContext(CatalogContext)!
   const {
     models: catalog = [],
@@ -94,7 +113,8 @@ export function ModelPicker({ id, frame, selectModel, cached, onOpen, command, .
   const label = (v: string) => effortLabels[v] || v
   const set = (m: CatalogModel, level: string, speed: Speed) => {
     if (selectModel) selectModel(m, level || 'default', speed)
-    else command(modelCommand(m, level, speed))
+    else if (command(modelCommand(m, level, speed)) !== false)
+      setPending({ model: m.id, effort: level, speed })
     if (level && level !== 'persistent') previous.current.set(m.id, level)
   }
   return (
@@ -235,6 +255,10 @@ export function ModelSurface({
     const container = anchor.current
     const list = container?.querySelector<HTMLElement>('.model-options')
     if (list && view === 'list') list.scrollTop = scroll.current
+    // Radix keeps a closing popover mounted through the exit animation.
+    // Reopening during that animation skips onOpenAutoFocus.
+    if (!keyboard.current && container && !container.contains(document.activeElement))
+      container.focus({ preventScroll: true })
     if (keyboard.current) {
       const first = container?.querySelector<HTMLElement>(
         '[data-first]:enabled,.model-option:enabled,input:enabled',
@@ -297,7 +321,8 @@ export function ModelSurface({
           onPointerDown={() => {
             keyboard.current = false
           }}
-          onKeyDown={() => {
+          onKeyDown={(e) => {
+            if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return
             keyboard.current = true
           }}
           className="model-trigger"

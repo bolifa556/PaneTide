@@ -65,7 +65,7 @@ import type { Account, Chat, Connection, Project, Workspace } from './types'
 import { checkRemoval, deleteChat, stop, changeSlot, update, type Change } from './api'
 import {
   applyLook,
-  defaults,
+  restoreLook,
   lastAppearance,
   themes,
   rememberAppearance,
@@ -214,7 +214,7 @@ function readLayout(c: Connection, key: string, loading: string[]): Local {
     width: Math.max(190, Math.min(Number(raw.width) || 244, 418)),
     unread: Array.isArray(raw.unread) ? raw.unread.filter((id) => valid.has(id)) : [],
     sidebar: raw.sidebar !== false,
-    look: raw.look && themes[raw.look.theme] ? { ...defaults, ...raw.look } : fallback,
+    look: raw.look && themes[raw.look.theme] ? restoreLook(raw.look) : fallback,
   }
 }
 // A pane owns its view only. Keep every started session mounted off-board
@@ -343,8 +343,12 @@ export function useWorkspace(
         if (!proposal || !existing || existing.revision + 1 !== proposal.revision) return h
         return { ...h, transfer: proposal, pendingSwitch: true }
       })
-    return { ...c.profile, ...merged, chats: projectTransfers(chats, servers.list) }
+    // A disconnected server must not change the local account that owns
+    // the cache and settings. The verified SSH user is a separate identity.
+    const account = stations.snapshot?.username ?? c.profile.account
+    return { ...c.profile, ...merged, account, chats: projectTransfers(chats, servers.list) }
   }, [
+    stations.snapshot?.username,
     references,
     switches,
     c.profile,
@@ -402,7 +406,6 @@ export function useWorkspace(
   const goHome = () => {
     setView(null)
     setPopup(null)
-    setPreview(null)
     setBoardState(boardOpened ? 'home' : 'initial')
   }
   const [popup, setPopup] = useState<Popup | null>(null)
@@ -410,7 +413,6 @@ export function useWorkspace(
   useEffect(() => {
     if (view !== 'plugins') setPluginPage(null)
   }, [view])
-  const [preview, setPreview] = useState<Look | null>(null)
   const [toastSequence, nextToast] = useState(0)
   const [toast, setToast] = useState(c.loginWarning ?? '')
   const shared = useSharedChoices(stations, servers, setToast, saved)
@@ -487,7 +489,7 @@ export function useWorkspace(
     setSaved((s) => ({ ...s, pages: s.pages.filter((p) => p.id !== id) }))
     if (ids(tree).includes(id)) hide(id, true)
   }
-  const look = preview || saved.look
+  const look = saved.look
   const transition = useRef<ReturnType<typeof captureBoard>>(null)
   const toggleZoom = (id: string) => {
     if (original) {
@@ -509,13 +511,11 @@ export function useWorkspace(
     setSaved((s) => ({ ...s, ...p }))
   }
   const prefs = (p: Partial<Look>) => {
-    setPreview(null)
     setSaved((s) => ({ ...s, look: { ...s.look, ...p } }))
   }
   const showView = (v: View | null) => {
     setAdding(undefined)
     setPopup(null)
-    setPreview(null)
     const next = v === view ? null : v
     stations.inspect(null)
     if (next !== 'remote' || view === 'plugins') servers.inspect(null)
@@ -525,6 +525,11 @@ export function useWorkspace(
   const showDevice = (target: Pick<Workspace, 'kind' | 'id'>) => {
     showView('remote')
     const slot = target.id === wireSlot('') ? '' : target.id
+    const server = servers.locations.get(slot)
+    if (target.kind === 'server' && server !== undefined && !server.startsWith('legacy:')) {
+      servers.inspect(server)
+      return
+    }
     const device =
       target.kind === 'device'
         ? target.id
@@ -703,7 +708,6 @@ export function useWorkspace(
     servers.inspect(null)
     setBoardState('chat')
     setView(null)
-    setPreview(null)
     setPopup(null)
     openPane(id, 'center', active)
     focusInput(id)
@@ -1275,7 +1279,6 @@ export function useWorkspace(
     servers.inspect(null)
     setBoardState('chat')
     setView(null)
-    setPreview(null)
     setPopup(null)
     openPane(id, edge, target)
     focusInput(id)
@@ -1309,7 +1312,7 @@ export function useWorkspace(
       if (form.projectId && !p) throw Error('工作区不可用，请先连接项目所在的设备')
       const a = programs(p).find((a) => a.key === form.choice)
       if (!a) throw Error('Agent 未连接，请重新选择或连接设备')
-      if (p?.path && !workspaceOnline(location(p))) throw Error('工作区设备离线')
+      if (p?.path && !p.remoteServer && !workspaceOnline(location(p))) throw Error('工作区设备离线')
       rooms.persist()
       await rooms.saved
       if (launch && rooms.main.launch !== launch) return
@@ -1317,13 +1320,14 @@ export function useWorkspace(
       let id: string, connection: Connection
       let workspace: Workspace | undefined
       if (a.type === 'device') {
-        workspace = p?.path ? location(p) : undefined
+        workspace = p?.path && !p.remoteServer ? location(p) : undefined
         const d = a.device
         const opened = await servers.startStation(
           d,
           a.program,
           d.id === stations.snapshot?.local.id ? stations.snapshot.directory : d.name,
           uuid,
+          p?.remoteServer ? { projectId: p.id, cwd: p.path } : undefined,
         )
         id = opened.id
         connection = opened.connection
@@ -1460,7 +1464,6 @@ export function useWorkspace(
     latestOpen.current(id, 'center', sourceId)
     setBoardState('chat')
     setView(null)
-    setPreview(null)
     setPopup(null)
   }
   const fork = (id: string, turn: string | null, item?: Entry) => {
@@ -2238,7 +2241,6 @@ export function useWorkspace(
     toggleSide,
     look,
     prefs,
-    setPreview,
     key,
     keys,
   }

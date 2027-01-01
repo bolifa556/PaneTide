@@ -13,6 +13,34 @@ import './motion.css'
 
 document.documentElement.dataset.platform = localOS()
 
+// Some webviews switch :focus-visible on when a modifier alone is pressed.
+// Keep pointer focus quiet until the user navigates with the keyboard.
+document.addEventListener(
+  'pointerdown',
+  () => {
+    document.documentElement.dataset.pointerFocus = 'true'
+  },
+  true,
+)
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (
+      event.key === 'Tab' ||
+      (!event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.key.startsWith('Arrow') &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest('input,textarea,[contenteditable=true]')
+        ))
+    )
+      delete document.documentElement.dataset.pointerFocus
+  },
+  true,
+)
+
 function Ready({ failed = false, platform = localOS() }: { failed?: boolean; platform?: string }) {
   const [rolledBack, set] = useState(false)
   useEffect(() => {

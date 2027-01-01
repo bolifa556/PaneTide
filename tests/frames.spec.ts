@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { mockIpc, splitLegacy } from './ipc'
+import { leaveSettings, mockIpc, splitLegacy } from './ipc'
 
 test('neither pane flashes or exposes the native divider across settings and fragmented PTY redraws', async ({
   page,
@@ -99,7 +99,7 @@ test('neither pane flashes or exposes the native divider across settings and fra
       sample()
     }
   })
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('[data-chat="chat0"]').first().click()
   await splitLegacy(page)
   await expect(page.locator('.compose-input')).toHaveCount(2)
@@ -109,7 +109,7 @@ test('neither pane flashes or exposes the native divider across settings and fra
   await page.evaluate(() => (window as any).partial(true))
   await page.waitForTimeout(90)
   await page.evaluate(() => (window as any).watchFrames())
-  await page.locator('.settings .back').click()
+  await leaveSettings(page)
   await page.waitForTimeout(150)
   await page.evaluate(() => (window as any).partial(false))
   await page.waitForTimeout(380)

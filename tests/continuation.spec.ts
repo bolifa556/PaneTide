@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc } from './ipc'
+import { leaveSettings, mockIpc } from './ipc'
 
 async function open(page: Page, extra: Record<string, string> = {}) {
   await mockIpc(page)
@@ -62,7 +62,7 @@ async function open(page: Page, extra: Record<string, string> = {}) {
   }, extra)
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('[data-chat="chat0"]').first().click()
   await expect(page.locator('.pane.active .thread-main')).toContainText('已定位问题。')
 }

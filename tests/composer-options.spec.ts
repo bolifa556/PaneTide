@@ -1,11 +1,11 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 async function open(page: Page) {
   await mockIpc(page)
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('.choose-agent').click()
   await page.locator('.agent-options [role=group] [role=menuitem]').last().click()
   await startChat(page)
@@ -87,8 +87,10 @@ test('pending setting cannot send or overwrite a rejected choice', async ({ page
   const mode = page.locator('.mode-button')
   await mode.click()
   await page.locator('.pt-agent-options button').filter({ hasText: 'Plan' }).click()
-  await expect(mode).toBeDisabled()
+  await expect(mode).toBeEnabled()
+  await expect(mode).toHaveText('Plan')
   await input.press('Enter')
+  await expect(page.locator('.pt-letter[data-state=queued]')).toContainText('继续')
   expect(
     await page.evaluate(() => (window as any).inputs.filter((m: any) => m.op === 'send')),
   ).toHaveLength(0)
@@ -97,7 +99,34 @@ test('pending setting cannot send or overwrite a rejected choice', async ({ page
   )
   await expect(mode).toBeEnabled()
   await expect(mode).toHaveText('Default')
-  await expect(input).toHaveValue('继续')
+  await expect(page.locator('.pt-letter[data-state=paused]')).toContainText('继续')
+  expect(
+    await page.evaluate(() => (window as any).inputs.filter((m: any) => m.op === 'send')),
+  ).toHaveLength(0)
+})
+test('an immediately submitted message waits for the selected mode and is sent once', async ({
+  page,
+}) => {
+  await open(page)
+  await page.evaluate(() => {
+    ;(window as any).onInput = (m: any) => m.op === 'configure'
+  })
+  await page.locator('.mode-button').click()
+  await page.locator('.pt-agent-options button').filter({ hasText: 'Plan' }).click()
+  const input = page.locator('.thread-main textarea')
+  await input.fill('确认后再执行')
+  await input.press('Enter')
+  const sent = () =>
+    page.evaluate(() =>
+      (window as any).inputs.filter((m: any) => m.op === 'send').map((m: any) => m.text),
+    )
+  await expect(page.locator('.pt-letter[data-state=queued]')).toContainText('确认后再执行')
+  expect(await sent()).toEqual([])
+  await page.evaluate(() =>
+    (window as any).emitChat({ type: 'permission', mode: 'plan', confirmed: true }),
+  )
+  await expect.poll(sent).toEqual(['确认后再执行'])
+  await expect(page.locator('.pt-letter')).toHaveCount(0)
 })
 test('add menu anchors to editor, groups skills and submits scoped context', async ({ page }) => {
   await page.addInitScript(() => {
@@ -558,6 +587,10 @@ test('ACP duplicates, speed and policy use distinct native keys; unsupported con
   await expect(mode).toHaveText('Edit')
   await expect(policy).toHaveText('请求批准')
   await page.evaluate(() => (window as any).emitChat({ type: 'controls', fields: [] }))
+  await expect(bar.locator('.mode-button,.permission-button,.model-trigger')).toHaveCount(3)
+  await page.evaluate(() =>
+    (window as any).emitChat({ type: 'controls', fields: [], authoritative: true }),
+  )
   await expect(bar.locator('.mode-button,.permission-button,.model-trigger')).toHaveCount(0)
   await bar.locator('.pt-add-trigger').click()
   await expect(page.locator('.pt-add-menu button')).toHaveText(['引用文件'])

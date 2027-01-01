@@ -39,7 +39,6 @@ type Options = {
   route: string
   offline: boolean
   issue?: string
-  via?: string
   reconnect: () => void
   workspace?: import('./types').Workspace
   nativeInput: boolean
@@ -90,14 +89,12 @@ function Recovery({
   station,
   offline,
   issue,
-  via,
   retry,
 }: {
   pending: boolean
   station?: boolean
   offline: boolean
   issue?: string
-  via?: string
   retry: () => void
 }) {
   const [mode, show] = useState<'hidden' | 'waiting' | 'back'>('hidden')
@@ -122,11 +119,7 @@ function Recovery({
   if (!failed && mode === 'hidden') return null
   return (
     <div className="recovery-anchor">
-      <div
-        role="status"
-        className="recovery-note"
-        title={failed ? cleanFailure(issue) || undefined : via ? '通过 ' + via + ' 中转' : undefined}
-      >
+      <div role="status" className="recovery-note" title={failed ? cleanFailure(issue) : undefined}>
         {pending && <LoaderCircle className="spin" size={13} />}
         <span>
           {failed
@@ -137,9 +130,7 @@ function Recovery({
               ? station
                 ? '正在恢复设备连接，输入已暂停'
                 : '正在恢复连接'
-              : via
-                ? '已通过 ' + via + ' 连接'
-                : '已重新连接'}
+              : '已重新连接'}
         </span>
         {failed && (
           <button type="button" onClick={retry}>
@@ -940,7 +931,6 @@ function TerminalImpl(props: Options) {
         station={props.station}
         offline={props.offline || phase === 'offline'}
         issue={props.issue}
-        via={props.via}
         retry={props.offline ? props.reconnect : () => retry()}
       />
       {lock && phase === 'ready' && (

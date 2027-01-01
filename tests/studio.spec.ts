@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 
 async function shot(page: Page, name: string) {
   if (!process.env.PT_REVIEW || test.info().project.name !== 'mac-webkit') return
@@ -18,7 +18,7 @@ async function open(page: Page, waiting = false, personal = false) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('.choose-agent').click()
   await page.locator('.agent-options [role=group] [role=menuitem]').last().click()
   if (waiting)
@@ -62,7 +62,7 @@ test('native conflict replaces only composer, retry keeps history and draft', as
   const field = await open(page)
   await field.fill('尚未发送的草稿')
   await emit(page, ...prior, { type: 'loaded', locked: true, capabilities: { fork: true } })
-  await expect(page.getByText('已在另一个应用中打开')).toBeVisible()
+  await expect(page.getByText('当前对话暂时只读')).toBeVisible()
   await expect(page.locator('.pt-lock button')).toHaveCount(1)
   await expect(field).toHaveCount(0)
   await expect(page.locator('.thread-question')).toHaveText(prior[0].text!)
@@ -190,7 +190,7 @@ test('only folded text survives new project draft reload and first launch', asyn
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('.nav-actions > button').first().click()
   const f = page.locator('.new-chat textarea')
   await f.focus()
@@ -1021,7 +1021,7 @@ test('the reply baseline is identical on first submit, reasoning, and reconnect'
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('.choose-agent').click()
   await page.locator('.agent-options [role=group] [role=menuitem]').last().click()
   await page.evaluate(() => {
@@ -1434,29 +1434,54 @@ test('parallel commands hide idle thinking until fresh reasoning arrives', async
   await emit(page, { type: 'thinking', id: 'after', text: '整理结果', turnId })
   await expect(status).toHaveText('整理结果')
 })
-test('transfer only when the owner is idle and leave the previous UI read-only', async ({ page }) => {
+test('viewing does not transfer a lease, an explicit send waits for idle and transfers once', async ({
+  page,
+}) => {
   const field = await open(page)
   await field.fill('再发一条')
   await emit(page, ...prior, { type: 'lease', state: 'busy' })
-  const panel = page.locator('.pt-lock')
-  const claim = panel.getByText('接管', { exact: true })
-  await expect(claim).toBeDisabled()
-  await panel.locator('.pt-claim').hover()
-  await expect(page.getByRole('tooltip')).toHaveText('对话正在运行中，请结束后再接管。')
+  await expect(page.getByText('正在另一台设备上运行')).toBeVisible()
+  await expect(field).toHaveValue('再发一条')
+  await expect(page.getByText('接管', { exact: true })).toHaveCount(0)
+  const count = (op: string) =>
+    page.evaluate((op) => (window as any).inputs.filter((m: any) => m.op === op).length, op)
+  expect(await count('claim')).toBe(0)
+  await field.press('Enter')
+  await expect(page.locator('.pt-letter')).toContainText('再发一条')
+  expect(await count('claim')).toBe(0)
   await shot(page, 'busy-claim')
   await emit(page, { type: 'lease', state: 'idle' })
-  await expect(claim).toBeEnabled()
-  await claim.click()
-  await expect
-    .poll(() => page.evaluate(() => (window as any).inputs.some((m: any) => m.op === 'claim')))
-    .toBeTruthy()
-  await emit(page, { type: 'loaded', capabilities: { files: true } })
-  await expect(field).toHaveValue('再发一条')
+  await expect.poll(() => count('claim')).toBe(1)
+  expect(await count('send')).toBe(0)
+  await emit(page, { type: 'acquired' }, { type: 'loaded', capabilities: { files: true } })
+  await expect.poll(() => count('send')).toBe(1)
   await emit(page, { type: 'transferred' })
-  await expect(field).toHaveCount(0)
-  await expect(page.locator('.thread-question')).toHaveText(prior[0].text!)
+  await expect(field).toBeVisible()
+  await expect(page.locator('.thread-question').first()).toHaveText(prior[0].text!)
 })
 
+test('a waiting message follows a clean writer exit without claiming or replaying twice', async ({
+  page,
+}) => {
+  const field = await open(page)
+  await emit(page, ...prior, { type: 'lease', state: 'busy' })
+  await field.fill('等原设备完成')
+  await field.press('Enter')
+  await expect(page.locator('.pt-letter')).toContainText('等原设备完成')
+  const ops = () =>
+    page.evaluate(() =>
+      (window as any).inputs
+        .filter((m: any) => m.op === 'send' || m.op === 'claim')
+        .map((m: any) => [m.op, m.text]),
+    )
+  expect(await ops()).toEqual([])
+  await emit(page, { type: 'lease', state: 'closed' })
+  await page.evaluate(() => (window as any).exitChat(72))
+  await expect.poll(ops).toEqual([['send', '等原设备完成']])
+  await expect(page.locator('.pt-letter')).toHaveCount(0)
+  await expect(field).toBeVisible()
+  expect(await ops()).toEqual([['send', '等原设备完成']])
+})
 test('chat and transfer operations use one quiet label, no duplicated shell command or spinner', async ({
   page,
 }) => {

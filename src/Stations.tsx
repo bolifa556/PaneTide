@@ -8,7 +8,6 @@ import { Storage } from './Storage'
 import { Pairing, RemoveMachine } from './Pairing'
 import { Fragment, useState } from 'react'
 import { deviceChoice } from './agents'
-import { invoke } from '@tauri-apps/api/core'
 import { FolderPicker } from './FolderPicker'
 import { directorySession } from './directorySession'
 import {
@@ -62,12 +61,7 @@ export function Stations({ m }: { m: Model }) {
               <Icon />
               <span>
                 <b>{label}</b>
-                <small>
-                  {[
-                    platformName(d.platform),
-                    ...d.agents.filter((a) => !a.problem).map((a) => a.name),
-                  ].join(' · ')}
-                </small>
+                <small>{platformName(d.platform)}</small>
               </span>
               {self && <em>本机</em>}
               <span className={d.online ? 'online' : 'offline'}>{d.online ? '在线' : '离线'}</span>
@@ -88,6 +82,7 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
   const self = d.id === info.local.id
   const updates = useAgentUpdates('@device', d.id, () => stations.change({ type: 'scan' }))
   const name = d.name
+  const agents = d.agents.filter((a) => !a.key.startsWith('ssh:'))
   const cpu = d.cpu === 'aarch64' && d.platform === 'macos' ? 'Apple Silicon' : d.cpu
   async function run(fn: () => Promise<unknown>) {
     if (busy) return
@@ -189,48 +184,14 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
               </span>
             </SettingLine>
           )}
-          {!self && !info.network?.installed && (
-            <SettingLine
-              name={
-                <span className="check-name">
-                  跨网直连
-                  <Explain label="设备跨网直连">
-                    <b>两台设备都开启后生效</b>
-                    <span>启用「插件管理」中的「网络增强」后，会自动尝试多种直连方式。</span>
-                  </Explain>
-                </span>
-              }
-            >
-              <button
-                className="switch"
-                role="switch"
-                aria-label="跨网直连"
-                aria-checked={!info.privateNetwork && !!d.directEnabled}
-                disabled={busy || info.privateNetwork}
-                onClick={() =>
-                  void run(async () => {
-                    await invoke('station_pair', {
-                      action: d.directEnabled ? 'direct-off' : 'direct-on',
-                      device: d.id,
-                    })
-                    await stations.refresh()
-                  })
-                }
-              >
-                <i />
-              </button>
-            </SettingLine>
-          )}
         </div>
       </section>
       <section className="remote-group">
         <div className="server-heading">
           <h3>Agent 列表</h3>
-          {self &&
-            d.agents.length > 1 &&
-            d.agents.some((a) => !a.problem && !a.path.includes('.app/')) && (
-              <CheckUpdates updates={updates} />
-            )}
+          {self && agents.length > 1 && agents.some((a) => !a.problem && !a.path.includes('.app/')) && (
+            <CheckUpdates updates={updates} />
+          )}
           {self && (
             <button className="remote-action" onClick={add}>
               <Plus />
@@ -240,15 +201,15 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
         </div>
         <div className="remote-card">
           {self && updates.error && <InlineError className="update-error" message={updates.error} />}
-          {self && !d.agents.length && <p className="quiet">尚未添加 Agent</p>}
-          {!self && !d.agents.length && <p className="quiet">此设备未共享 Agent</p>}
-          {d.agents.map((a) => (
+          {self && !agents.length && <p className="quiet">尚未添加 Agent</p>}
+          {!self && !agents.length && <p className="quiet">此设备未共享 Agent</p>}
+          {agents.map((a) => (
             <div className="machine-agent" key={a.key || a.path}>
               <AgentEditor
                 m={m}
                 candidate={a}
                 hint={
-                  d.agents.some(
+                  agents.some(
                     (other) =>
                       other !== a && other.kind === a.kind && other.accountLabel === a.accountLabel,
                   )
@@ -396,7 +357,9 @@ export function programItems(
     <Fragment key={key}>
       {index > 0 && <Menu.Separator />}
       <Menu.Group aria-label={name}>
-        <Menu.Label title={name}>{name}</Menu.Label>
+        {(groups.length > 1 || key.startsWith('device:')) && (
+          <Menu.Label title={name}>{name}</Menu.Label>
+        )}
         {agents.map((a) => {
           const active = selected === a.key
           const label = active ? '取消默认' : '设为默认'
@@ -404,7 +367,12 @@ export function programItems(
             <div className="program-option" key={a.key}>
               <Menu.Item title={a.path || a.name} onSelect={choose ? () => choose(a.key) : a.select}>
                 <AgentIcon kind={a.kind} />
-                <span className="choice-caption">{a.name}</span>
+                <span className="choice-caption">
+                  <span>{a.name}</span>
+                  {groups.length === 1 && !key.startsWith('device:') && (
+                    <span className="choice-server"> · {name}</span>
+                  )}
+                </span>
                 {!favorite && active && <Check className="end" aria-label="已选择" />}
               </Menu.Item>
               {favorite && (

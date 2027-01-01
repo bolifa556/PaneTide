@@ -1,6 +1,6 @@
 import { dockRight } from './dockRight'
 import { test, expect } from '@playwright/test'
-import { mockIpc } from './ipc'
+import { leaveSettings, mockIpc } from './ipc'
 for (const theme of ['星云', '潮汐', '晨雾', '浅色', '深色']) {
   test('settings surfaces ' + theme, async ({ page }) => {
     await mockIpc(page)
@@ -37,7 +37,8 @@ for (const theme of ['星云', '潮汐', '晨雾', '浅色', '深色']) {
     await shot('storage-confirm')
     await app.getByText('取消', { exact: true }).click()
     await page.getByText('设备管理', { exact: true }).first().click()
-    await page.locator('.settings-title .back').click()
+    await expect(page.locator('.settings-title .back')).toHaveCount(0)
+    await leaveSettings(page)
     await page.locator('.welcome-add').click()
     await expect(page.locator('.quick-host')).toHaveCount(2)
     await shot('host')
@@ -67,7 +68,9 @@ for (const theme of ['星云', '潮汐', '晨雾', '浅色', '深色']) {
       identity: '',
     })
     await page.getByText('插件管理', { exact: true }).first().click()
-    for (const name of ['终端控制', '浏览器控制', '电脑控制', '网络增强']) {
+    await expect(page.locator('.settings-title .back')).toHaveCount(0)
+    await expect(page.locator('.plugin-entry')).toHaveCount(3)
+    for (const name of ['终端控制', '浏览器控制', '电脑控制']) {
       await page.getByLabel(name + '详情').click()
       await expect(page.locator('.settings-title h1')).toHaveText('插件管理')
       await expect(page.locator('.plugin-preview')).toBeVisible()
@@ -94,7 +97,7 @@ test('automatic recovery waits for one in-place challenge across panes', async (
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('[data-chat=chat0]').first().click()
   await expect(page.locator('.xterm-rows').first()).toContainText('OpenAI Codex')
   await dockRight(page, page.locator('.chat [data-chat=chat1]').first())

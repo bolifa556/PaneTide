@@ -2,11 +2,11 @@
 //! Optional internet transport. Not a daemon. The parent owns identity,
 //! approval, protocols and PTYs. This process only forwards opaque bytes
 //! between authenticated QUIC peers and one ephemeral loopback port.
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{bail, ensure, Context, Result};
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey,
     address_lookup::AddrFilter,
-    endpoint::{Connection, presets},
+    endpoint::{presets, Connection},
+    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey,
 };
 use magic_wormhole::{AppConfig, AppID, MailboxConnection, Wormhole};
 use serde::Deserialize;
@@ -103,7 +103,7 @@ impl Worker {
                 let this = self.clone();
                 *job = Some(tokio::spawn(async move {
                     let remote = match timeout(
-                        Duration::from_secs(300),
+                        Duration::from_secs(600),
                         rendezvous(&this.endpoint, &pair, MAILBOX),
                     )
                     .await
@@ -121,6 +121,7 @@ impl Worker {
                         }
                         state.candidate = Some(remote.id);
                     }
+                    println!("{}", json!({"type":"connecting"}));
                     if !pair.offer {
                         // Finishing the invitation must not abort the live data stream.
                         tokio::spawn(async move {
@@ -236,7 +237,7 @@ impl Worker {
 }
 async fn launch() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--policy-version") {
-        println!("1.1.0");
+        println!("{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let mut lines = BufReader::new(tokio::io::stdin()).lines();

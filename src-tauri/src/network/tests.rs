@@ -10,6 +10,7 @@ impl Temp {
         let node = Node::open(std::env::temp_dir().join(Uuid::new_v4().to_string())).unwrap();
         // Loopback only. Never advertise the disposable identities on a real LAN.
         node.lan_running.store(true, Ordering::Relaxed);
+        node.internet.worker.store(true, Ordering::Relaxed);
         Self(node)
     }
 }
@@ -26,6 +27,14 @@ impl Drop for Temp {
     }
 }
 fn pair(a: &Temp, b: &Temp) {
+    for n in [a, b] {
+        n.station
+            .update(|s| {
+                s.username.get_or_insert_with(|| "fixture".into());
+                Ok(())
+            })
+            .unwrap();
+    }
     let offer = pair::Pair::new(None).unwrap();
     let code = offer.code.to_string();
     *a.pair.lock().unwrap() = Some(pair::Pair::new(Some(code)).unwrap());
@@ -73,40 +82,8 @@ async fn wait(ok: impl Fn() -> bool) {
     .expect("state transition timed out")
 }
 pub(super) async fn establish(a: &Temp, b: &Temp) {
-    establish_mode(a, b, false).await
-}
-async fn establish_mode(a: &Temp, b: &Temp, personal: bool) {
     pair(a, b);
-    for n in [a, b] {
-        n.pair.lock().unwrap().as_mut().unwrap().personal = personal;
-    }
-    let client = a.0.clone();
-    let server = b.0.clone();
-    let task = tokio::spawn(async move { connect(&client, &server, PathKind::Lan, true).await });
-    for n in [a, b] {
-        wait(|| {
-            n.pair
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|p| p.candidate.is_some())
-        })
-        .await;
-        let other = if n.station.id == a.station.id { b } else { a };
-        assert!(!n.book.lock().unwrap().peers.contains_key(&other.station.id));
-        n.pair
-            .lock()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .candidate
-            .take()
-            .unwrap()
-            .1
-            .send(true)
-            .unwrap();
-    }
-    let (left, right) = task.await.unwrap();
+    let (left, right) = connect(a, b, PathKind::Lan, true).await;
     left.unwrap();
     right.unwrap();
 }
@@ -208,8 +185,6 @@ async fn two_devices_can_use_real_native_pty_and_revoke_sharing() {
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert!(!closed.load(Ordering::Acquire));
     assert!(!take().contains("FINISHED"));
-    a.set_direct(&b.station.id, true).unwrap();
-    b.set_direct(&a.station.id, true).unwrap();
     let (l, r) = connect(&a, &b, PathKind::Direct, false).await;
     l.unwrap();
     r.unwrap();
@@ -416,19 +391,18 @@ async fn authenticated_tool_request_rejects_unshared_plugins_and_no_arbitrary_co
 }
 
 #[test]
-fn late_pair_failure_cannot_dismiss_the_visible_confirmation() {
+fn late_pair_failure_cannot_cancel_enrollment() {
     let a = Temp::new();
     let mut pair = pair::Pair::new(None).unwrap();
     let primary = Uuid::new_v4();
-    let (sender, _) = tokio::sync::oneshot::channel();
     let token = pair.token;
     pair.active = Some(primary);
-    pair.candidate = Some(("expected".into(), sender));
+    pair.name = Some("expected".into());
     *a.pair.lock().unwrap() = Some(pair);
     a.failed(token, Uuid::new_v4(), "late");
-    assert!(a.pair.lock().unwrap().as_ref().unwrap().candidate.is_some());
+    assert!(a.pair.lock().unwrap().as_ref().unwrap().name.is_some());
     a.failed(token, primary, "connection closed");
-    assert!(a.pair.lock().unwrap().as_ref().unwrap().candidate.is_none());
+    assert!(a.pair.lock().unwrap().as_ref().unwrap().name.is_none());
 }
 
 #[tokio::test]
@@ -438,17 +412,17 @@ async fn authorized_route_toggle_survives_restart_and_closes_only_the_selected_p
     establish(&a, &b).await;
     let (l, r) = connect(&a, &b, PathKind::Direct, false).await;
     assert!(l.is_err() && r.is_err());
-    a.set_direct(&b.station.id, true).unwrap();
-    b.set_direct(&a.station.id, true).unwrap();
-    let (l, r) = connect(&a, &b, PathKind::Direct, false).await;
-    l.unwrap();
-    r.unwrap();
-    a.set_direct(&b.station.id, false).unwrap();
-    wait(|| !b.connected(&a.station.id, PathKind::Direct)).await;
+    a.station
+        .update(|s| {
+            s.private_network = true;
+            Ok(())
+        })
+        .unwrap();
+    a.apply_policy();
     assert!(a.connected(&b.station.id, PathKind::Lan));
     let reopened = Node::open(a.station.dir.clone()).unwrap();
     assert!(reopened.direct_plans().is_empty());
-    assert!(!reopened.book.lock().unwrap().peers[&b.station.id].direct);
+    assert!(reopened.station.config().private_network);
     reopened.shutdown();
     let mut record = a.book.lock().unwrap().peers[&b.station.id].clone();
     a.forget(&b.station.id).unwrap();
@@ -600,6 +574,8 @@ async fn restricted_mode_and_shared_program_history_are_scoped() {
     let program = b.station.test_program();
     b.station
         .update(|s| {
+            // A legacy peer may know the device but not belong to the signed-in account.
+            s.members.clear();
             s.share_agents = true;
             Ok(())
         })
@@ -805,6 +781,13 @@ async fn connected_servers_reach_only_verified_members_and_stop_on_disconnect() 
     let other = Temp::new();
     establish(&a, &b).await;
     establish(&a, &other).await;
+    // Retain a paired route but revoke the other device's account membership.
+    a.station
+        .update(|s| {
+            s.members.retain(|p| p != &other.station.id);
+            Ok(())
+        })
+        .unwrap();
     let id = Uuid::new_v4();
 
     for (me, peer) in [(&a, &b), (&b, &a)] {
@@ -1393,10 +1376,116 @@ async fn choices_sync_between_paired_accounts() {
         .unwrap()
     };
     a.receive_choices(data(10)).unwrap();
-    establish_mode(&a, &b, true).await;
+    establish(&a, &b).await;
     wait(|| *b.station.config().choices == data(10)).await;
     b.receive_choices(data(11)).unwrap();
     wait(|| *a.station.config().choices == data(11)).await;
     a.receive_choices(data(9)).unwrap();
     assert_eq!(*a.station.config().choices, data(11));
+}
+
+#[tokio::test]
+async fn verified_server_directory_survives_disconnect_without_login_secrets() {
+    let a = Temp::new();
+    let b = Temp::new();
+    establish(&a, &b).await;
+    let instance = Uuid::new_v4();
+    let target = crate::ssh::Target {
+        host: "example.internal".into(),
+        port: 2222,
+        user: "ssh-user".into(),
+        alias: "lab".into(),
+        identity: "/private/key-never-sync".into(),
+        launcher: "/private/launcher-never-sync".into(),
+        codex: "/bin/codex".into(),
+        ..Default::default()
+    };
+    let mut conn =
+        profile::Auth::shared_fixture(target, instance, Uuid::new_v4(), Uuid::new_v4()).conn;
+    conn.workspace = "ssh-user".into();
+    a.record_server(&conn).unwrap();
+    wait(|| b.snapshot()["servers"][0]["user"] == "ssh-user").await;
+    let first = b.snapshot()["servers"].clone();
+    assert_eq!(first[0]["account"], "fixture");
+    assert_eq!(first[0]["port"], 2222);
+    assert_eq!(first[0]["directory"], "/tmp");
+    assert_eq!(first[0]["programs"][instance.to_string()], "codex");
+    assert!(!first.to_string().contains("private"));
+    let key = b
+        .station
+        .config()
+        .references
+        .keys()
+        .find(|k| k.starts_with("server:"))
+        .unwrap()
+        .clone();
+    b.rename_server(key.clone(), "Work".into()).unwrap();
+    wait(|| a.snapshot()["servers"][0]["alias"] == "Work").await;
+    conn.profile.default_workspace = "/tmp/new-project".into();
+    a.record_server(&conn).unwrap();
+    wait(|| b.snapshot()["servers"][0]["directory"] == "/tmp/new-project").await;
+    assert_eq!(a.snapshot()["servers"][0]["alias"], "Work");
+    a.personal_change(key, None).unwrap();
+    wait(|| b.snapshot()["servers"] == json!([])).await;
+    a.record_server(&conn).unwrap();
+    wait(|| b.snapshot()["servers"][0]["user"] == "ssh-user").await;
+    b.rename_server(
+        b.station
+            .config()
+            .references
+            .keys()
+            .find(|k| k.starts_with("server:"))
+            .unwrap()
+            .clone(),
+        "Work".into(),
+    )
+    .unwrap();
+    wait(|| a.snapshot()["servers"][0]["alias"] == "Work").await;
+    a.best(&b.station.id).unwrap().close();
+    wait(|| b.best(&a.station.id).is_none()).await;
+    let reopened = Node::open(b.station.dir.clone()).unwrap();
+    assert_eq!(reopened.snapshot()["servers"][0]["alias"], "Work");
+    reopened.shutdown();
+}
+#[tokio::test]
+async fn pairing_rejects_other_account_then_renews_only_an_expired_idle_offer() {
+    let a = Temp::new();
+    let b = Temp::new();
+    b.station
+        .update(|s| {
+            s.username = Some("someone-else".into());
+            Ok(())
+        })
+        .unwrap();
+    pair(&a, &b);
+    let (left, right) = connect(&a, &b, PathKind::Lan, true).await;
+    assert!(left.is_err() && right.is_err());
+    assert!(a.book.lock().unwrap().peers.is_empty());
+    let mut lock = b.pair.lock().unwrap();
+    let p = lock.as_mut().unwrap();
+    assert!(!p.renewable());
+    p.deadline = Instant::now();
+    p.checking = 1;
+    assert!(!p.renewable());
+    p.checking = 0;
+    assert!(p.renewable());
+    let parsed = pair::Pair::new(Some(" 3124 nrzt-\nf74m ".into())).unwrap();
+    assert_eq!(parsed.code.as_str(), "3124-NRZT-F74M")
+}
+
+#[test]
+fn network_scope_migration_is_conservative_and_idle_by_default() {
+    let clean = Temp::new();
+    assert!(!clean.station.config().private_network);
+    assert!(!clean.needed());
+    assert!(clean.direct_plans().is_empty());
+    assert!(!clean.station.dir.join("network-v1").exists());
+    station::save(
+        &clean.station.dir.join("personal.json"),
+        &json!({"username":"old"}),
+    )
+    .unwrap();
+    let old = Node::open(clean.station.dir.clone()).unwrap();
+    assert!(old.station.config().private_network);
+    old.shutdown();
 }

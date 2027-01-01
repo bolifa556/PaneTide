@@ -174,11 +174,7 @@
 .personal .instructions textarea {
   display: block;
   text-align: left;
-  font:
-    14px/1.8 -apple-system,
-    BlinkMacSystemFont,
-    'PingFang SC',
-    sans-serif;
+  font: 14px/1.8 var(--ui);
   width: 100%;
   min-height: 140px;
   max-height: 48vh;
@@ -270,6 +266,46 @@
 .pair-content input:focus {
   outline: none;
   border-color: var(--accent);
+}
+.pair-panel .pair-privacy {
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.pair-join {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.pair-track {
+  height: 3px;
+  margin-top: 14px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.pair-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-motion='true'] .pair-track i {
+    transition: width 0.24s ease;
+    background: linear-gradient(
+        100deg,
+        var(--accent) 30%,
+        color-mix(in srgb, var(--accent) 40%, var(--panel)),
+        var(--accent) 70%
+      )
+      0 0/250% 100%;
+    animation: pair-flow 1.8s linear infinite;
+  }
+}
+@keyframes pair-flow {
+  to {
+    background-position: -166.67% 0;
+  }
 }
 .pair-content .secondary,
 .pair-content .primary {
@@ -382,4 +418,46 @@
   .agent-options .program-option .favorite-agent {
     opacity: 1;
   }
+}
+
+.network-settings .network-connections > .fold-trigger {
+  min-height: 44px;
+  font-size: 13.5px;
+  color: var(--fg);
+  justify-content: flex-start;
+  gap: 10px;
+}
+.network-settings .network-connections > .fold-trigger .fold-arrow {
+  color: var(--muted);
+}
+.network-expand span + span {
+  margin-left: auto;
+}
+.network-expand span + span {
+  color: var(--sub);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.network-settings .network-paths {
+  padding: 0 var(--fold-inset) 6px calc(16px + var(--fold-inset));
+  color: var(--sub);
+}
+.network-paths:has(> small) {
+  padding-block: 4px 12px;
+}
+.network-settings .network-paths .setting-line {
+  border: none;
+  min-height: 33px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.network-settings .relay-edit {
+  max-width: min(32vw, 240px);
+  overflow: hidden;
+  display: block;
+  text-overflow: ellipsis;
+}
+
+.choice-server {
+  color: var(--sub);
 }

@@ -9,6 +9,22 @@ const LIMIT: usize = 1024 * 1024;
 const MAX_ACTIVE: usize = 8;
 type Reply = Result<Output, String>;
 
+// The result is escaped once more inside the bridge envelope. Large
+// histories with transfer metadata can hit the byte limit well before
+// the usual 200 rows. Keep the normal array format for older readers.
+fn index_reply(value: Value, pages: bool) -> Output {
+    let mut body = value.to_string();
+    if pages && body.len() > LIMIT / 2 - 1024 {
+        if let Value::Array(mut rows) = value {
+            while body.len() > LIMIT / 2 - 1024 && rows.len() > 1 {
+                rows.truncate(rows.len().div_ceil(2));
+                body = json!({"items":rows,"more":true}).to_string();
+            }
+        }
+    }
+    body.into()
+}
+
 struct Pending {
     link: Uuid,
     tx: SyncSender<Reply>,
@@ -256,16 +272,16 @@ impl Node {
                     return Ok(v.to_string().into());
                 }
                 if call.tool == "station_index" {
-                    if call.args["program"]
+                    let pages = call.args["op"] == "list" && call.args["pages"] == true;
+                    let result = if call.args["program"]
                         .as_str()
                         .is_some_and(|k| k.starts_with("ssh:"))
                     {
-                        return worker
-                            .server_index(&path.peer, call.args)
-                            .map(|v| v.to_string().into());
-                    }
-                    return crate::station_index::query(&worker.station, &path.peer, call.args)
-                        .map(|v| v.to_string().into());
+                        worker.server_index(&path.peer, call.args)
+                    } else {
+                        crate::station_index::query(&worker.station, &path.peer, call.args)
+                    };
+                    return result.map(|v| index_reply(v, pages));
                 }
                 if call.tool == "document_read" {
                     let mut call = call;
@@ -361,4 +377,19 @@ impl Node {
         });
         Ok(())
     }
+}
+
+#[test]
+fn large_index_returns_a_resumable_prefix_within_the_link_limit() {
+    let rows: Vec<_> = (0..200)
+        .map(|n| json!({"id":n,"transfer":{"text":"x".repeat(11000)}}))
+        .collect();
+    let out = index_reply(Value::Array(rows.clone()), true);
+    let page: Value = serde_json::from_str(&out.text).unwrap();
+    let count = page["items"].as_array().unwrap().len();
+    assert!(count > 0 && count < rows.len());
+    assert_eq!(page["more"], true);
+    assert_eq!(page["items"], json!(&rows[..count]));
+    assert!(serde_json::to_vec(&Reply::Ok(out)).unwrap().len() < LIMIT);
+    assert_eq!(index_reply(json!([]), true).text, "[]");
 }

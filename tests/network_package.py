@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert verified(scratch)
     assert (
         subprocess.check_output([scratch, "--policy-version"], text=True).strip()
-        == "1.1.0"
+        == "1.1.1"
     )
 
     def probe(key):

@@ -15,7 +15,6 @@ import {
   ComputerSettings,
   TerminalSettings,
 } from './PluginSettings'
-import { NetworkPlugin } from './NetworkPlugin'
 import './plugins.css'
 
 const plugins = [
@@ -92,13 +91,12 @@ function GrantedSettings({
   )
 }
 export function Plugins({ m, b }: { m: Model; b: Bridge }) {
-  const network = m.pluginPage === 'network'
   const root = useRef<HTMLDivElement>(null)
   const selected = plugins.find((p) => p.id === m.pluginPage) ?? null
-  const status = usePluginStatus(b, !selected && !network)
+  const status = usePluginStatus(b, !selected)
   const select = (item: Item | null) => m.setPluginPage(item?.id ?? null)
   const listScroll = useRef(0)
-  const previous = useRef<Plugin | 'network' | null>(null)
+  const previous = useRef<Plugin | null>(null)
 
   const [history, showHistory] = useState(false)
   const restoreScroll = useRef<number | null>(null)
@@ -112,10 +110,7 @@ export function Plugins({ m, b }: { m: Model; b: Bridge }) {
       cancel.click()
       return
     }
-    if (network) {
-      previous.current = 'network'
-      select(null)
-    } else if (history) showHistory(false)
+    if (history) showHistory(false)
     else if (selected) {
       previous.current = selected.id
       select(null)
@@ -130,14 +125,14 @@ export function Plugins({ m, b }: { m: Model; b: Bridge }) {
         ?.focus({ preventScroll: true })
       restoreScroll.current = null
     } else scroller?.scrollTo(0, 0)
-    if (!selected && !network && previous.current) {
+    if (!selected && previous.current) {
       scroller?.scrollTo(0, listScroll.current)
       root.current
         ?.querySelector<HTMLButtonElement>('[data-plugin="' + previous.current + '"] .plugin-name')
         ?.focus({ preventScroll: true })
       previous.current = null
     }
-  }, [selected, history, network])
+  }, [selected, history])
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (
@@ -146,10 +141,11 @@ export function Plugins({ m, b }: { m: Model; b: Bridge }) {
         e.defaultPrevented ||
         document.querySelector('.approval,.ssh-dialog,.menu[data-state=open]') ||
         (e.target instanceof HTMLInputElement &&
-          ((e.target.matches('.activity-search input') && e.target.value) || network))
+          e.target.matches('.activity-search input') &&
+          e.target.value)
       )
         return
-      if (selected || network) {
+      if (selected) {
         e.preventDefault()
         e.stopPropagation()
         back()
@@ -181,7 +177,7 @@ export function Plugins({ m, b }: { m: Model; b: Bridge }) {
   }
   return (
     <div className="pref plugin-page" ref={root}>
-      <SettingsTitle label="返回" back={back}>
+      <SettingsTitle label="返回" back={selected ? back : undefined}>
         <h1>插件管理</h1>
       </SettingsTitle>
 
@@ -190,9 +186,7 @@ export function Plugins({ m, b }: { m: Model; b: Bridge }) {
           <button onClick={() => void b.refresh()}>重试</button>
         </InlineError>
       )}
-      {network ? (
-        <NetworkPlugin m={m} detail />
-      ) : selected ? (
+      {selected ? (
         <div key={selected.id} className="plugin-detail">
           <div hidden={history}>
             <div className="plugin-summary">
@@ -272,7 +266,6 @@ export function Plugins({ m, b }: { m: Model; b: Bridge }) {
                 {failure(item.id)}
               </article>
             ))}
-            <NetworkPlugin m={m} />
           </div>
         </>
       )}

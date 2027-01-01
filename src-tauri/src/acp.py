@@ -782,7 +782,6 @@ class AcpConversation:
         self.features = {}
         self.first_user = ""
         self.replayed_messages = False
-        self.replay_preview = ""
         self.replay_prefix = ""
 
     def title(self, value):
@@ -1106,7 +1105,10 @@ class AcpConversation:
 
     def controls_changed(self):
         self.emit(
-            "controls", fields=list(self.controls.values()), saving=bool(self.changing)
+            "controls",
+            fields=list(self.controls.values()),
+            saving=bool(self.changing),
+            authoritative=not self.controls and not self.changing,
         )
 
     def configure(self, data):
@@ -1864,14 +1866,6 @@ class AcpConversation:
                     return
                 value = result
                 self.replay_prefix = None
-            if (
-                role == "agentMessage"
-                and not self.loaded
-                and not self.first_user
-                and not self.native_title
-                and len(self.replay_preview) < 128
-            ):
-                self.replay_preview += value[: 128 - len(self.replay_preview)]
             if role == "userMessage" and not self.loaded and not self.native_title:
                 if not self.first_user:
                     self.first_user = self.message[1]
@@ -2300,6 +2294,13 @@ class AcpConversation:
         for entry in entries:
             if entry["kind"] == "userMessage":
                 entry["text"] = strip_envelopes(entry["text"], self.intro)
+                if (
+                    not self.first_user
+                    and not self.native_title
+                    and entry["text"].strip()
+                ):
+                    self.first_user = entry.get("id") or "native"
+                    self.replayed_text = entry["text"][:512]
             self.emit("nativeItem" if supplement else "item", **entry)
         return bool(entries)
 
@@ -2343,13 +2344,6 @@ class AcpConversation:
 
         if op != "session/new" and not self.native_title:
             self.lookup_title()
-            # On older Qoder conversations only the reply may be replayed.
-            # Never prefer this preview over a user's prompt or a native title.
-            if self.replay_preview and not self.first_user:
-                line = self.replay_preview.strip().splitlines()
-                if line:
-                    self.suggest_title(line[0].strip("#* "))
-        self.replay_preview = ""
 
     def run(self):
         self.request(

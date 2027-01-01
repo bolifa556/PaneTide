@@ -1,11 +1,11 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 async function openThread(page: Page) {
   await mockIpc(page)
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('.choose-agent').click()
   await page.locator('.agent-options [role=group] [role=menuitem]').last().click()
   await startChat(page)

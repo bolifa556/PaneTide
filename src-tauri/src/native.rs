@@ -247,10 +247,10 @@ fn import(
             let prior=tx.query_row("SELECT id FROM sessions WHERE owner=? AND native IN (?,substr(?,1,29)||'...',substr(?3,1,28)||'...',substr(?3,1,27)||'...',substr(?3,1,26)||'...',substr(?3,1,30)||'...',substr(?3,1,31)||'...',substr(?3,1,32)||'...') LIMIT 1",params![owner,id,id],|r|r.get::<_,String>(0)).optional()?;
             let imported = prior.as_deref().is_none_or(|v| v == id);
             if imported {
-                tx.execute("INSERT INTO sessions(owner,program,id,native,title,created,updated,archived,pinned,started) VALUES(?,?,?,?,?,?,?,?,?,1) ON CONFLICT(native) DO UPDATE SET program=excluded.program,title=excluded.title,updated=excluded.updated,archived=excluded.archived WHERE sessions.owner=excluded.owner AND sessions.id=excluded.id",params![owner,program,id,id,name,r.get::<_,i64>(2)?*1000,stamp*1000,archived,pinned])?;
+                tx.execute("INSERT INTO sessions(owner,program,id,native,title,created,updated,archived,pinned,started) VALUES(?,?,?,?,?,?,?,?,?,1) ON CONFLICT(native) DO UPDATE SET program=excluded.program,title=CASE WHEN sessions.custom_title THEN sessions.title ELSE excluded.title END,updated=excluded.updated,archived=excluded.archived WHERE sessions.owner=excluded.owner AND sessions.id=excluded.id",params![owner,program,id,id,name,r.get::<_,i64>(2)?*1000,stamp*1000,archived,pinned])?;
             } else {
                 tx.execute(
-                    "UPDATE sessions SET native=?,title=?,archived=?,updated=? WHERE owner=? AND id=?",
+                    "UPDATE sessions SET native=?,title=CASE WHEN custom_title THEN title ELSE ? END,archived=?,updated=? WHERE owner=? AND id=?",
                     params![id,name,archived,stamp*1000,owner,prior],
                 )?;
             }
@@ -803,7 +803,7 @@ mod tests {
                 .unwrap();
         }
         db.execute(
-            "INSERT INTO sessions VALUES(?,?,?,'Mine',20,21,0,0,?,1)",
+            "INSERT INTO sessions(owner,program,id,title,created,updated,pinned,archived,native,started) VALUES(?,?,?,'Mine',20,21,0,0,?,1)",
             params![owner, key, own, format!("{}...", &short[..29])],
         )
         .unwrap();

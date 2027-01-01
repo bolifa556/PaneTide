@@ -80,6 +80,8 @@ struct Introduction {
     control_cards: bool,
     #[serde(default)]
     choices: bool,
+    #[serde(default)]
+    server_directory: bool,
     info: Info,
     wan: Option<String>,
 }
@@ -111,9 +113,20 @@ impl Node {
     pub fn open(dir: std::path::PathBuf) -> Result<Arc<Node>, String> {
         let station = Station::load(dir)?;
         let book: Book = station::read(&station.dir.join("paired.json"))?;
+        let internet = internet::Internet::load(&station.dir);
+        if !station.config().network_defaults {
+            // Before the switch existed, a missing package may have meant a deliberate
+            // uninstall. Never widen an older user's discovery scope on upgrade.
+            station.update(|s| {
+                let had_direct = !book.peers.is_empty() && book.peers.values().all(|p| p.direct);
+                s.private_network |= internet.id().is_none() && !had_direct;
+                s.network_defaults = true;
+                Ok(())
+            })?;
+        }
         Ok(Arc::new(Self {
             direct: Default::default(),
-            internet: internet::Internet::load(&station.dir),
+            internet,
             station,
             book: Mutex::new(book),
             links: Default::default(),
@@ -239,10 +252,8 @@ impl Node {
     }
     fn notice(&self, s: &str) {
         let mut pair = self.pair.lock().unwrap();
-        if let Some(p) = pair
-            .as_mut()
-            .filter(|p| p.candidate.is_none() && !p.waiting)
-        {
+        if let Some(p) = pair.as_mut().filter(|p| p.active.is_none()) {
+            p.connecting = false;
             p.notice = s.into();
             drop(pair);
             self.changed()
@@ -300,7 +311,6 @@ impl Node {
                 let mut info = json!(extended);
                 info["online"] = json!(link.is_some());
                 info["personal"] = json!(cfg.members.contains(&id));
-                info["directEnabled"] = json!(record.direct);
                 if let Some(link) = link {
                     match link.kind {
                         PathKind::Direct => info["transport"] = json!("WebRTC"),
@@ -330,19 +340,18 @@ impl Node {
         local.capabilities = self.shared_plugins();
         json!({
             "privateNetwork":cfg.private_network,"transit":cfg.transit,"noRelay":cfg.no_relay,"direct":self.direct_plans(),
-            "references":cfg.references,"username":cfg.username,"network":self.internet.view(),"local":local,
+            "references":cfg.references.iter().filter(|(k,_)| !k.starts_with("server:")).collect::<BTreeMap<_,_>>(),
+            "servers":cfg.references.values().filter_map(personal::Record::server).collect::<Vec<_>>(),
+            "username":cfg.username,"network":self.internet.view(),"local":local,
             "runtimeDirectory":self.station.dir.join("environment"),"directory":self.station.directory(),"instructions":cfg.instructions,
             "choices":cfg.choices,"modified":cfg.modified,"peers":peers,
             "pairing":self.pair.lock().unwrap().as_ref().map(pair::Pair::view)
         })
     }
-    fn remember(&self, mut known: Known, manual: bool) -> Result<(), String> {
+    fn remember(&self, known: Known, manual: bool) -> Result<(), String> {
         let mut book = self.book.lock().unwrap();
         let id = known.info.id.clone();
         let mut next = book.clone();
-        if !manual && known.direct && !next.peers.get(&id).is_some_and(|p| p.direct) {
-            return Err("跨网直连已关闭".into());
-        }
         if !manual && (next.blocked.contains(&known.pin) || next.blocked_devices.contains(&id)) {
             return Err("此设备已解除关联".into());
         }
@@ -361,33 +370,12 @@ impl Node {
         }
         next.blocked.retain(|p| *p != known.pin);
         next.blocked_devices.retain(|old| old != &id);
-        if next.peers.get(&id).is_some_and(|p| p.direct) {
-            known.direct = true
-        }
         if next.peers.get(&id) == Some(&known) {
             return Ok(());
         }
         next.peers.insert(id, known);
         station::save(&self.station.dir.join("paired.json"), &next)?;
         *book = next;
-        Ok(())
-    }
-    fn set_direct(&self, id: &str, enabled: bool) -> Result<(), String> {
-        {
-            let mut book = self.book.lock().unwrap();
-            let mut next = book.clone();
-            let peer = next.peers.get_mut(id).ok_or("设备未关联")?;
-            peer.direct = enabled;
-            station::save(&self.station.dir.join("paired.json"), &next)?;
-            *book = next;
-        }
-        if !enabled {
-            if let Some(links) = self.links.lock().unwrap().get(id) {
-                for path in links.iter().filter(|p| p.kind == PathKind::Direct) {
-                    path.close()
-                }
-            }
-        }
         Ok(())
     }
     fn forget(&self, id: &str) -> Result<(), String> {
@@ -444,6 +432,7 @@ impl Node {
             session_flow: true,
             control_cards: true,
             choices: true,
+            server_directory: true,
             info,
             wan: self.internet.id(),
         }

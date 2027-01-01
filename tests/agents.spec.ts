@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 test.beforeEach(async ({ page }) => {
   await mockIpc(page)
   await page.goto('/')
@@ -137,7 +137,7 @@ test('first server setup uses the SSH runtime and its own installation directory
 test('one SSH connection keeps multiple instances and a stable account default', async ({ page }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await page.evaluate(() => {
@@ -159,7 +159,7 @@ test('one SSH connection keeps multiple instances and a stable account default',
   await expect(lines.last()).not.toContainText('找不到程序')
   await shot(page, 'agent-instance')
   await button(page, '返回服务器列表').click()
-  await button(page, '返回工作区').click()
+  await leaveSettings(page)
   await button(page, '选择 Agent 新建对话').click()
   const main = page.locator('.agent-options')
   const items = main.locator('[role=group] [role=menuitem]')
@@ -333,7 +333,7 @@ test('removing the first program elsewhere changes the active list and keeps a l
 }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await page.evaluate(() => {
@@ -346,7 +346,7 @@ test('removing the first program elsewhere changes the active list and keeps a l
   await expect(page.locator('.agent-line')).toHaveCount(2)
   const active = await page.evaluate(() => (window as any).registered)
   await button(page, '返回服务器列表').click()
-  await button(page, '返回工作区').click()
+  await leaveSettings(page)
   await button(page, '选择 Agent 新建对话').click()
   const rows = page.locator('.agent-options [role=group] [role=menuitem]')
   await rows.last().click()
@@ -376,7 +376,7 @@ test('add agent is a child page and restores device scroll without reconnecting'
   await page.setViewportSize({ width: 862, height: 560 })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   const pageBody = page.locator('.settings')
@@ -488,7 +488,7 @@ test('manual updates use the selected registration only, offer recovery and neve
 test('manual updates reuse SSH and never install into an external program', async ({ page }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await page.locator('.agent-line').first().click()
@@ -576,7 +576,7 @@ test('same server path on host and Docker has distinct programs, common search a
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await button(page, '添加 Agent').click()
@@ -654,7 +654,7 @@ test('same server path on host and Docker has distinct programs, common search a
   await button(page, '更换 Agent').click()
   await page.keyboard.press('Escape')
   await button(page, '返回服务器列表').click()
-  await button(page, '返回工作区').click()
+  await leaveSettings(page)
   await button(page, '选择 Agent 新建对话').click()
   await expect(page.locator('.agent-options')).toContainText('Codex · 启动环境')
   await expect(page.locator('.agent-options')).toContainText('Codex · 服务器')
@@ -673,7 +673,7 @@ test('vendor logout is scoped, cancellable, verifies status and signs back into 
 }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   const row = page.locator('.agent-entry').first()
@@ -812,7 +812,7 @@ test('program location change keeps one picker and ignores late reads, keyboard 
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await button(page, '添加 Agent').click()
@@ -855,7 +855,7 @@ test('expanded controls, plugin list and local uninstall fit all five themes wit
   await page.setViewportSize({ width: 780, height: 652 })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   const fits = async (selector: string, theme: string) => {
     const el = page.locator(selector)
     await expect(el.first()).toBeVisible()
@@ -882,7 +882,7 @@ test('expanded controls, plugin list and local uninstall fit all five themes wit
     await row.scrollIntoViewIfNeeded()
     await shot(page, 'expanded-' + theme)
     await button(page, '插件管理').first().click()
-    await expect(page.locator('.plugin')).toHaveCount(4)
+    await expect(page.locator('.plugin')).toHaveCount(3)
     await fits('.plugin, .plugin-name', theme)
     await shot(page, 'plugins-' + theme)
     await page.getByLabel('浏览器控制详情').click()
@@ -913,27 +913,26 @@ test('a stopped Docker environment leaves the host available on first associatio
   await button(page, '添加 Agent').click()
   await button(page, '添加 Codex').click()
   await button(page, '关联已有应用 Codex').click()
-  const message = page.locator('.catalog-row:first-child + .catalog-error')
+  const message = page.locator('.folder-picker .folder-info.danger')
   await expect(message).toContainText('Docker 未启动')
   await shot(page, 'runtime-offline')
-  await message.getByRole('button', { name: '切换到服务器' }).click()
+  await page.locator('.folder-picker aside').getByRole('button', { name: '服务器' }).click()
   await expect(page.locator('.folder-picker aside [aria-pressed=true]')).toHaveText('服务器')
   await expect(page.getByText('host-tools')).toBeVisible()
   await page.keyboard.press('Escape')
-  expect(
-    await page.evaluate(() => (window as any).environmentChecks.map((s: any) => s.destination.native)),
-  ).toEqual([false, true])
+  expect(await page.evaluate(() => (window as any).programRequests.map((s: any) => s.native))).toEqual([
+    false,
+    true,
+  ])
   expect(await page.evaluate(() => (window as any).inspectionsHost)).toBe(1)
 })
-test('failed preflight explains the failure alongside the chosen program and changes location in place', async ({
-  page,
-}) => {
+test('failed program lookup explains the failure and changes location in place', async ({ page }) => {
   await page.evaluate(() => {
     ;(window as any).mixed = true
   })
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await button(page, '设备管理').click()
   await page.locator('.server-name').first().click()
   await button(page, '添加 Agent').click()
@@ -942,11 +941,13 @@ test('failed preflight explains the failure alongside the chosen program and cha
   })
   await button(page, '添加 Codex').click()
   await button(page, '关联已有应用 Codex').click()
-  const alert = page.locator('.catalog-row:first-child + .catalog-error')
+  const alert = page.locator('.folder-picker .folder-info.danger')
   await expect(alert).toContainText('Docker 未启动')
   await expect(alert).not.toContainText('Error:')
   await shot(page, 'runtime-retry')
-  await alert.getByRole('button', { name: '切换到服务器' }).click()
+  await page.locator('.folder-picker aside').getByRole('button', { name: '服务器' }).click()
+  await expect(page.getByText('host-tools')).toBeVisible()
+  await expect(alert).toHaveCount(0)
   await expect(page.locator('.folder-picker aside [aria-pressed=true]')).toHaveText('服务器')
   await page.keyboard.press('Escape')
   await expect(page.locator('.catalog-error')).toHaveCount(0)
@@ -955,7 +956,7 @@ test('failed preflight explains the failure alongside the chosen program and cha
 test('revisit agent detail uses one account status and quota lookup', async ({ page }) => {
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   for (let n = 0; n < 2; n++) {
     await button(page, '设备管理').click()
     if (await page.locator('.server-name').first().isVisible())

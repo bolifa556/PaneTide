@@ -39,3 +39,15 @@ it('uses the selected IDs independent of wording, never incoming or deleted refe
     [],
   )
 })
+
+it('uses actions inside compound shell lines without matching text arguments', () => {
+  const label = (text: string) =>
+    activityLabel({ kind: 'commandExecution', id: 'cmd', text, status: 'completed' })?.title
+  expect(label('cd /tmp && pt list --json | head')).toBe('已查看设备')
+  expect(label("/bin/zsh -lc 'cd /tmp; pt cp src dst'")).toBe('已传输文件')
+  expect(label('pwd\npt @server chat B')).toBe('已查阅对话')
+  expect(label('echo "a; pt chat B"')).toBeUndefined()
+  expect(label('cat <<END\npt list\nEND')).toBeUndefined()
+  expect(label('echo hello # note; pt list')).toBeUndefined()
+  expect(label('pt browser open')).toBe('已控制浏览器')
+})

@@ -24,9 +24,8 @@ test.beforeAll(async () => {
 test.afterAll(() => local.close())
 // Simulate signaling only. ICE, DataChannel, binary transport and ordering run
 // in two real browser pages. Never contact a public broker or STUN server.
-for (const mode of ['manual', 'automatic', 'reverse'])
+for (const mode of ['automatic', 'reverse'])
   test('cross-network pairing without TURN · ' + mode, async ({ context, page }) => {
-    const automatic = mode !== 'manual'
     let reversed = false
     const peers = new Map<string, WebSocketRoute>()
     const seen: string[] = []
@@ -67,9 +66,8 @@ for (const mode of ['manual', 'automatic', 'reverse'])
       await p.goto('/')
       await expect(p.locator('.welcome-add')).toBeVisible()
       await p.evaluate(
-        ({ dial, automatic }) => {
+        ({ dial }) => {
           const w = window as any
-          w.network = automatic
           w.framesSeen = []
           w.opened = 0
           const original = w.__TAURI_INTERNALS__.invoke
@@ -90,26 +88,17 @@ for (const mode of ['manual', 'automatic', 'reverse'])
             }
             if (cmd === 'rtc_close') return
             const value = await original(cmd, args, options)
-            if (cmd === 'station_snapshot' && w.pairing && (automatic || w.pairing.direct))
-              value.direct = [
-                { key: 'pair-fixture', mailbox: 'pt1-3124', dial, invitation: true, automatic },
-              ]
+            if (cmd === 'station_snapshot' && w.pairing && !value.privateNetwork)
+              value.direct = [{ key: 'pair-fixture', mailbox: 'pt1-3124', dial, invitation: true }]
             return value
           }
         },
-        { dial: p === other, automatic },
+        { dial: p === other },
       )
       await expect(p.locator('.settings-title h1')).toHaveText('设备管理')
       await p.getByText('关联设备', { exact: true }).click()
-      await p.getByText('生成配对码').click()
-      if (automatic) await expect(p.locator('.pair-direct')).toHaveCount(0)
-      else await expect(p.getByText('尝试跨网直连')).toBeVisible()
-    }
-    if (!automatic) {
-      expect(seen).toHaveLength(0)
-      await page.getByText('尝试跨网直连').click()
-      await expect.poll(() => peers.has('pt1-3124')).toBeTruthy()
-      await other.getByText('尝试跨网直连').click()
+      await expect(p.getByLabel('复制配对码')).toBeVisible()
+      await expect(p.locator('.pair-direct')).toHaveCount(0)
     }
     for (const p of [page, other]) {
       await expect.poll(() => p.evaluate(() => (window as any).opened), { timeout: 21000 }).toEqual(1)
@@ -134,10 +123,8 @@ test('pairing explains automatic mode and offers relay without switching it on',
   await page.goto('/')
   await expect(page.locator('.welcome-add')).toBeVisible()
   await page.getByText('关联设备', { exact: true }).click()
-  await page.getByText('生成配对码').click()
   const line = page.locator('.pair-direct')
-  await line.getByLabel('跨网直连说明').hover()
-  await expect(page.getByRole('tooltip')).toContainText('在插件管理中启用「网络增强」')
+  await expect(page.getByText('尝试跨网直连')).toHaveCount(0)
   await page.evaluate(() => {
     const w = window as any
     w.network = true
@@ -149,7 +136,7 @@ test('pairing explains automatic mode and offers relay without switching it on',
   if (process.env.PT_REVIEW)
     await page.screenshot({ path: process.env.PT_REVIEW + '/pair-' + test.info().project.name + '.png' })
   await line.getByText('尝试中继服务').click()
-  await expect(page.locator('.plugin-detail h1')).toHaveText('网络增强')
+  await expect(page.locator('.network-settings .setting-choice')).toBeFocused()
   expect(await page.evaluate(() => Boolean((window as any).publicRelay || (window as any).relay))).toBe(
     false,
   )

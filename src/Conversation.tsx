@@ -51,7 +51,7 @@ import { annotatedFile, annotationNotes } from './chat/annotations'
 import { uploadFile } from './upload'
 import { deliveredText, type Letter } from './chat/delivery'
 import { type SavedDraft, loadPreview, savePreview } from './drafts'
-import { recentIdentity, readPreview, previewText } from './chat/recent'
+import { displaySelection, recentIdentity, readPreview, previewText } from './chat/recent'
 import { onServer, raw, slotOf } from './routes'
 import type { Chat } from './types'
 import type { Model } from './useWorkspace'
@@ -189,8 +189,7 @@ export default function Conversation({
   const [rooms] = useState(() => {
     const value = new Rooms(draft, redraw)
     value.main.acp = protocol(chat.agent) === 'acp'
-    if (transfer) {
-      value.main.continuing = true
+    if (!page) {
       const key = choiceFor(chat, model.servers.get(slot)?.c)
       const project = model.profile.projects.find((p) => p.id === chat.projectId)
       const scope = programScope(
@@ -200,6 +199,11 @@ export default function Conversation({
         model.programs().find((a) => a.key === key),
       )
       const cached = known(scope)
+      // Capability defaults are presentation-only until this conversation reports
+      // its own settings. They must not trigger a mode or permission command.
+      value.main.previousControls = displaySelection(cached)
+      if (!transfer) return value
+      value.main.continuing = true
       const prior = model.shared.settings(key) ?? lastSelection(scope)
       const codex = chat.agent === 'codex'
       value.main.phase = 'closed'
@@ -244,6 +248,10 @@ export default function Conversation({
       .catch(() => undefined)
       .then(async (page) => {
         if (!alive) return
+        if (page?.meta) {
+          writer.restore(main, page)
+          redraw()
+        }
         if (page?.turns?.length) {
           if (main.showRecent(new TurnLog(page.turns.flatMap((b) => b.items)))) {
             main.diskBefore = page.before ?? undefined
@@ -258,6 +266,7 @@ export default function Conversation({
           if (!alive) return
           const log = readPreview(raw, identity)
           if (log && main.showRecent(log)) {
+            if (log.previewFields && !main.loaded) main.previousControls = log.previewFields
             lastPreview.current = raw
             redraw()
           }
@@ -297,6 +306,7 @@ export default function Conversation({
   }, [main.launch])
   const saveSelection = () => {
     if (main.locked || !main.loaded || main.controls?.saving || main.settings?.applying) return
+    writer.selection(main)
     const m = live.current
     const key = choiceFor(chat, m.servers.get(slot)?.c)
     const project = m.profile.projects.find((p) => p.id === chat.projectId)
@@ -336,10 +346,13 @@ export default function Conversation({
   // the paired host. A read-only native Desktop session has a channel and
   // cannot be claimed. A stale click must never close a newer writer.
   const stationClaim = useRef<(() => void) | undefined>(undefined)
+  const pendingHandoff = !!main.wakeLetter
+  const detached = !channel.current
+  const handoffRetry = useRef<string | undefined>(undefined)
   const personalLock =
     main.locked && !channel.current && !!binding && !binding.program.startsWith('ssh:')
   useEffect(() => {
-    if (!personalLock || !binding || !foreground || !connected) return
+    if (!personalLock || !binding || (!foreground && !pendingHandoff) || !connected) return
     let active = true,
       timer = 0,
       generation: string | undefined
@@ -355,6 +368,7 @@ export default function Conversation({
         const result = await invokeDesktop<{
           state: 'busy' | 'idle' | 'released' | 'closed' | 'unsupported'
           generation?: string
+          ownerDevice?: string
         }>('station_index', {
           device: binding.device,
           input: {
@@ -366,7 +380,10 @@ export default function Conversation({
         })
         if (!active || channel.current || !main.locked || (!claim && main.lease === 'claiming')) return
         generation = result.generation
+        main.leaseDevice = result.ownerDevice
         if (claim && (result.state === 'released' || result.state === 'closed')) {
+          main.locked = false
+          main.lease = undefined
           reconnect()
           return
         }
@@ -379,6 +396,7 @@ export default function Conversation({
                 if (!active || (!changed && main.transcript.size)) return
                 const page = await historyPage(id)
                 if (active && main.locked && !channel.current && page.turns.length) {
+                  writer.restore(main, page)
                   main.showDisk(
                     new TurnLog(page.turns.flatMap((b) => b.items)),
                     page.before ?? undefined,
@@ -391,21 +409,56 @@ export default function Conversation({
       } catch (e) {
         if (!active || channel.current || !main.locked) return
         main.lease = 'unsupported'
-        if (claim) live.current.setToast(String(e))
+        if (claim) {
+          main.failWake()
+          main.notice = String(e)
+        }
         redraw()
       }
       if (active && main.lease !== 'closed')
         timer = window.setTimeout(() => void check(), main.lease === 'busy' ? 3000 : 8000)
     }
     stationClaim.current = () => void check(true)
-    if (main.lease === 'claiming') main.lease = undefined
+    main.lease = undefined
     void check()
     return () => {
       active = false
       clearTimeout(timer)
       stationClaim.current = undefined
     }
-  }, [personalLock, binding?.device, binding?.program, foreground, connected, execution, main])
+  }, [
+    personalLock,
+    binding?.device,
+    binding?.program,
+    foreground || pendingHandoff,
+    connected,
+    execution,
+    main,
+  ])
+  // A lease is observed while reading. Only a user-submitted letter may
+  // request a transfer. The remote host rechecks the writer generation and
+  // pending prompts/approvals before releasing it.
+  useEffect(() => {
+    if (!pendingHandoff || !main.locked || !connected || disconnected || external) return
+    if (main.lease === 'idle') {
+      if (!channel.current && !stationClaim.current) return
+      main.lease = 'claiming'
+      redraw()
+      write({ op: 'claim' })
+    } else if (main.lease === 'closed' && detached && main.wakeLetter) {
+      // Only an unsent letter can follow its previous writer's exit. A
+      // second lost race leaves it in the outbox rather than looping.
+      if (handoffRetry.current === main.wakeLetter.id) {
+        main.failWake()
+        redraw()
+        return
+      }
+      handoffRetry.current = main.wakeLetter.id
+      main.locked = false
+      main.lease = undefined
+      reconnect()
+    }
+  }, [pendingHandoff, main.locked, main.lease, detached, connected, disconnected, external, main])
   const blocked =
     !!chat.missingRuntime ||
     main.transport > 0 ||
@@ -492,6 +545,7 @@ export default function Conversation({
       }
       if (cmd.op === 'claim') {
         main.lease = 'unsupported'
+        main.failWake()
         redraw()
         return
       }
@@ -540,6 +594,7 @@ export default function Conversation({
         void historyPage(id, key)
           .then((p) => {
             if (!r.loaded && !r.transcript.size && p.turns.length) {
+              writer.restore(r, p)
               r.showRecent(new TurnLog(p.turns.flatMap((b) => b.items)))
               r.phase = 'closed'
               r.diskBefore = p.before ?? undefined
@@ -1204,7 +1259,12 @@ export default function Conversation({
         }
         if ((!changed && (!initial || main.keepHistory)) || !alive || main.busy || main.launch) return
         const page = await historyPage(id)
-        if (!alive || main.busy || main.launch || !page.turns.length) return
+        if (!alive || main.busy || main.launch) return
+        writer.restore(main, page)
+        if (!page.turns.length) {
+          redraw()
+          return
+        }
         if (
           main.locked ||
           main.resumeOnly ||
@@ -1292,13 +1352,15 @@ export default function Conversation({
           void syncHistory(id, true).catch((e) => live.current.setToast('聊天记录待同步 · ' + String(e)))
         }
         if (!gaveUpControl && p.state === 'idle' && main.lease === 'busy') void pullHistory()
-        main.failWake()
+        if (gaveUpControl || !['idle', 'busy', 'closed'].includes(p.state || '')) main.failWake()
         main.locked = true
-        main.lease = gaveUpControl
-          ? 'closed'
-          : p.state === 'busy' || p.state === 'idle'
-            ? p.state
-            : 'unsupported'
+        main.leaseDevice = p.ownerDevice
+        main.lease =
+          gaveUpControl || p.state === 'closed'
+            ? 'closed'
+            : p.state === 'busy' || p.state === 'idle'
+              ? p.state
+              : 'unsupported'
         main.phase = 'closed'
         main.notice = ''
         live.current.activity.set(id, 'closed')
@@ -1815,6 +1877,7 @@ export default function Conversation({
     }
     function close(reason?: string, needsSetup = false, locked = false) {
       if (!alive) return
+      const released = locked && (gaveUpControl || main.lease === 'closed')
       alive = false
       stopWatching()
       inspection.current = undefined
@@ -1839,11 +1902,11 @@ export default function Conversation({
       showShell(false)
       inspect(undefined)
       main.locked = locked
-      main.lease = locked && binding && !binding.program.startsWith('ssh:') ? 'unsupported' : undefined
+      main.lease = locked ? (released ? 'closed' : 'unsupported') : undefined
       if (reason) {
         if (activeTurn || first.current || Array.from(rooms.all.values()).some((r) => r.wakeLetter))
           main.requested = true
-        for (const r of rooms.all.values()) r.failWake()
+        for (const r of rooms.all.values()) if (r !== main || !released) r.failWake()
         if (first.current) finishFirst()
         main.needsSetup = needsSetup
         main.notice = locked ? '' : reason

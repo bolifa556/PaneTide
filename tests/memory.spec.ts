@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 
 // Compare identical synthetic output on a release web bundle. CDP reports JS
 // and backing buffers only, never present those as macOS process footprint.
@@ -19,7 +19,7 @@ test('warm conversations keep drafts and connections through UI parking, then re
   await page.evaluate(() => {
     Object.assign(window, { compose: true, fullRows: true, resizeEcho: true })
   })
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('[data-chat="chat0"]').first().click()
   const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null
   const report = async (label: string) => {

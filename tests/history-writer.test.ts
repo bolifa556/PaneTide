@@ -67,3 +67,50 @@ test('a confirmed rollback propagates even if the replacement question is never 
     expect.any(Object),
   )
 })
+
+test('confirmed choices survive a journal reload without carrying permissions or stale agent state', async () => {
+  const book = writer()
+  const r = new Room('', () => {})
+  r.phase = 'ready'
+  r.controls = {
+    saving: false,
+    fields: [
+      {
+        field: 'permission',
+        value: 'limited',
+        choices: [
+          { value: 'limited', label: '默认权限' },
+          { value: 'full', label: '完全访问权限' },
+        ],
+      },
+      { field: 'model', value: 'a', choices: [{ value: 'a', label: 'Model A' }] },
+    ],
+  }
+  book.selection(r)
+  book.selection(r)
+  await vi.advanceTimersByTimeAsync(0)
+  const calls = invokeMock.mock.calls.filter(([name]) => name === 'library_query')
+  expect(calls).toHaveLength(1)
+  const meta = (calls[0][1] as any).query.meta
+  expect(JSON.stringify(meta)).not.toContain('full')
+  const restored = new Room('', () => {})
+  const page = { turns: [], complete: true, revision: 1, meta }
+  writer().restore(restored, page)
+  expect(restored.previousControls?.fields.map((f) => f.value)).toEqual(['limited', 'a'])
+  expect(restored.settings).toBeUndefined()
+  expect(restored.controls).toBeUndefined()
+  restored.receive({ type: 'loaded' } as Packet)
+  restored.receive({ type: 'controls', id: '', kind: '', text: '', fields: [] } as Packet)
+  expect(restored.previousControls?.fields).toHaveLength(2)
+  restored.receive({
+    type: 'controls',
+    id: '',
+    kind: '',
+    text: '',
+    fields: [],
+    authoritative: true,
+  } as Packet)
+  expect(restored.previousControls).toBeUndefined()
+  new HistoryWriter('root', 'Other', () => {}).restore(restored, page)
+  expect(restored.previousControls).toBeUndefined()
+})

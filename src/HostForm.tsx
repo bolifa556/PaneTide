@@ -53,7 +53,7 @@ export function HostForm({
   const [selected, select] = useState('')
   const invalid = !fault ? undefined : /私钥|公钥/.test(fault) ? 'key' : 'address'
   const password = useRef<HTMLInputElement>(null)
-  const used = (h: Host) => connections.some((c) => c.target.alias === h.alias)
+  const used = (h: Host) => connections.some((c) => !c.station && c.target.alias === h.alias)
   const recent = preferences.getItem('panetide.lastHost')
   const score = (h: Host) =>
     Number(used(h)) * 8 + Number(h.user === 'git') * 4 - Number(h.alias === recent)

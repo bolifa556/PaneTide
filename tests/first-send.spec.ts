@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 
 const field = (page: Page) => page.locator('.pane.active .thread-main textarea')
 const open = (page: Page) => page.locator('.nav-actions > button').first().click()
@@ -24,7 +24,7 @@ async function connect(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await expect(page.locator('.agent-picker')).toHaveCount(0)
 }
 test('quit retries a failed draft even without another keystroke and never sends it', async ({
@@ -984,15 +984,19 @@ test('a paired personal host rechecks the owner before transfer and never retrie
   })
   await field(page).fill('先保留本机的草稿')
   await field(page).press('Enter')
-  const claim = page.getByRole('button', { name: '接管' })
-  await expect(claim).toBeEnabled()
-  await claim.click()
-  await expect(claim).toBeDisabled()
-  expect(await page.evaluate(() => (window as any).claimed)).toBe('first')
-  await expect(claim).toBeEnabled({ timeout: 6800 })
-  await claim.click()
-  await expect(claim).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '接管' })).toHaveCount(0)
   await expect(field(page)).toHaveValue('先保留本机的草稿')
-  await expect.poll(() => page.evaluate(() => (window as any).stats.attach)).toBe(2)
-  expect(await page.evaluate(() => (window as any).inputs.some((m: any) => m.op === 'send'))).toBeFalsy()
+  await expect(page.locator('.thread-send')).toBeEnabled()
+  expect(await page.evaluate(() => (window as any).claimed)).toBeUndefined()
+  await field(page).press('Enter')
+  await expect.poll(() => page.evaluate(() => (window as any).claimed)).toBe('first')
+  await expect(page.getByText('正在另一台设备上运行')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => (window as any).stats.attach), { timeout: 8500 }).toBe(2)
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).inputs.filter((m: any) => m.op === 'send').map((m: any) => m.text),
+      ),
+    )
+    .toEqual(['先保留本机的草稿'])
 })

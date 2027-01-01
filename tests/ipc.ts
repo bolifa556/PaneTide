@@ -1,5 +1,10 @@
 import { dockRight } from './dockRight'
 import type { Page } from '@playwright/test'
+// The selected navigation item toggles the top-level settings page.
+export async function leaveSettings(page: Page) {
+  await page.locator('.settings:not(.server-entry)').waitFor()
+  await page.locator('.nav-actions.tools button[aria-pressed=true]').click()
+}
 // Isolated local frontend fixture. Rust's opt-in integration tests exercise real OpenSSH and Codex.
 export async function mockIpc(page: Page) {
   await page.addInitScript(() => {
@@ -1107,6 +1112,7 @@ export async function mockIpc(page: Page) {
               }
             }
             if (w.mixed) {
+              if (w.environmentDown && !args.native) throw Error('Docker 未启动')
               if (w.slowPicker && !args.native) await new Promise((resolve) => setTimeout(resolve, 300))
               const dir = args.request.path.replace(/^~/, args.native ? '/home/studio' : '/root')
               if (args.choose) return dir
@@ -1275,55 +1281,61 @@ export async function mockIpc(page: Page) {
               next: matches.length > limit ? matches[limit - 1].n : null,
             }
           }
-          case 'network_plugin': {
-            if (args.action === 'configure') {
-              if (args.url && !/^https:\/\/[a-z0-9.:-]+\/?$/.test(args.url))
-                throw '请输入 HTTPS 中继地址'
-              w.relay = args.url
-              w.publicRelay = args.public
-            } else w.network = args.action === 'install'
+          case 'network_relay': {
+            if (args.url && !/^https:\/\/[a-z0-9.:-]+\/?$/.test(args.url)) throw '请输入 HTTPS 中继地址'
+            w.relay = args.url
+            w.publicRelay = args.public
             return
           }
           case 'station_pair': {
-            if (args.action === 'cancel') w.pairing = null
-            else if (args.action === 'accept') {
-              w.stations = [
-                {
-                  id: 'other',
-                  name: 'Mac mini',
-                  platform: 'macos',
-                  cpu: 'aarch64',
-                  online: true,
-                  path: '局域网直连',
-                  latency: 4,
-                  agents: [
-                    {
-                      kind: 'claude',
-                      name: 'Claude Code',
-                      version: '2.1',
-                      problem: '',
-                      key: 'demo',
-                    },
-                  ],
-                  capabilities: ['browser'],
-                },
-              ]
-              w.pairing = null
-            } else if (args.action === 'forget') w.stations = []
-            else if (args.action === 'direct-on' || args.action === 'direct-off') {
-              w.stations.find((s: any) => s.id === args.device).directEnabled =
-                args.action === 'direct-on'
-            } else if (args.action === 'direct') w.pairing.direct = true
-            else if (args.action === 'offer')
-              w.pairing = { mode: 'offer', code: '3124-NRZT-F74M', expires: Date.now() + 300000 }
-            else if (args.code !== '3124-NRZT-F74M') throw '请输入完整的配对码'
-            else
-              w.pairing = {
+            if (args.action === 'cancel') {
+              if (args.session === w.pairing?.session) w.pairing = null
+            } else if (args.action === 'join') {
+              if (args.code !== '3124NRZTF74M') throw '请输入完整的配对码'
+              const pairing = {
+                session: args.session,
                 mode: 'join',
-                name: 'Mac mini',
                 code: args.code,
-                expires: Date.now() + 300000,
+                expires: Date.now() + 600000,
+                checking: true,
+                name: 'Mac mini',
               }
+              w.pairing = pairing
+              setTimeout(() => {
+                if (w.pairing !== pairing) return
+                w.stations = [
+                  {
+                    id: 'other',
+                    name: 'Mac mini',
+                    platform: 'macos',
+                    cpu: 'aarch64',
+                    online: true,
+                    path: '局域网直连',
+                    latency: 4,
+                    agents: [
+                      {
+                        kind: 'claude',
+                        name: 'Claude Code',
+                        version: '2.1',
+                        problem: '',
+                        key: 'demo',
+                      },
+                    ],
+                    capabilities: ['browser'],
+                  },
+                ]
+                w.pairing = null
+                w.emitPane('station-change', {})
+              }, 650)
+            } else if (args.action === 'forget') w.stations = []
+            else if (args.action === 'offer' || args.action === 'renew') {
+              w.pairing = {
+                session: args.session,
+                mode: 'offer',
+                code: args.action === 'renew' ? '6821-PH7D-2WKM' : '3124-K7MT-9QDP',
+                expires: Date.now() + 600000,
+              }
+            } else throw '未知操作'
             return
           }
           case 'network_check':
@@ -1485,7 +1497,8 @@ export async function mockIpc(page: Page) {
               },
               directory: w.folder || '/Users/test',
               runtimeDirectory: '/Users/test/.panetide/desktop/environment',
-              peers: w.stations || [],
+              peers: structuredClone(w.stations || []),
+              servers: w.serverDirectory || [],
               pairing: w.pairing,
               network: {
                 installed: !!w.network,
@@ -1545,6 +1558,8 @@ export async function mockIpc(page: Page) {
                   device: args.device,
                 },
               ]
+            if (args.input.op === 'projects' && args.input.program.startsWith('ssh:'))
+              return w.remoteProjectRows ?? []
             if (args.input.op === 'projects')
               return {
                 enabled: !!w.importHistory,

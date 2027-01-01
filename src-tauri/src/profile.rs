@@ -1463,6 +1463,10 @@ impl Auth {
                         if old.instance != chat.instance || old.agent != chat.agent {
                             return Err("会话属于其他 Agent".into());
                         }
+                        if old.custom_name && !chat.custom_name {
+                            chat.name.clone_from(&old.name);
+                            chat.custom_name = true;
+                        }
                         chat.structured = old.structured;
                         chat.thread = old.thread;
                         if chat.transfer.is_none() {

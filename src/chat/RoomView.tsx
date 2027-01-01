@@ -1,6 +1,5 @@
 import { draftControls } from './defaults'
 import { transferOf, runtimeId } from './continuation'
-import { Tooltip } from 'radix-ui'
 import { historyPage } from './library'
 import { TurnLog } from './turnLog'
 import { createPortal } from 'react-dom'
@@ -268,9 +267,15 @@ export function RoomView({
   const waitingTerminal = !!(compose?.terminal && compose.waiting)
   const transport = rooms.main.transport
   const locked = r.locked || rooms.main.locked || !!external?.includes('正在使用')
-  const ready = rooms.restored && !external && !locked
   const lease = rooms.main.lease
-  const canClaim = !side && (lease === 'idle' || lease === 'busy' || lease === 'claiming')
+  const peer = !side && locked && !external && !!lease
+  const automatic = peer && (lease === 'idle' || lease === 'busy' || lease === 'closed')
+  const ready = rooms.restored && !external && (!locked || peer)
+  const owner = rooms.main.leaseDevice
+  const ownerName =
+    owner &&
+    (model.stations.list.find((d) => d.id === owner)?.name ??
+      model.servers.get(slot)?.c.profile.devices.find((d) => d.id === owner || d.route === owner)?.name)
   const available =
     ready &&
     !launching &&
@@ -296,6 +301,7 @@ export function RoomView({
   const canWake =
     !page &&
     !preview &&
+    !locked &&
     ready &&
     !r.busy &&
     !r.wakeLetter &&
@@ -304,8 +310,15 @@ export function RoomView({
     (!r.loaded || !!transport) &&
     !!(r.everLoaded || entries.length || r.modelWait || (side && temporary(r.key))) &&
     !(chat.linkedWorkspace && !chat.workspace)
+  const configuring = ready && r.loaded && !blocked && (r.settings?.applying || r.controls?.saving)
   const canSend =
-    (available || canWake || (launching && ready && !blocked)) &&
+    !!(
+      available ||
+      configuring ||
+      canWake ||
+      (automatic && ready && !r.delivery.rows.length) ||
+      (launching && ready && !blocked)
+    ) &&
     !r.wakeLetter &&
     !r.editing &&
     !r.resuming &&
@@ -387,6 +400,15 @@ export function RoomView({
     rooms.redraw()
   }
   function submit() {
+    if (automatic && canSend) {
+      if (chat.workspace && !model.workspaceOnline(chat.workspace)) return note('请先连接工作区设备')
+      r.wakeLetter = rooms.enqueue(r)
+      if (!r.wakeLetter) return
+      r.follow = true
+      r.requested = true
+      rooms.redraw()
+      return
+    }
     if (canWake && canSend) {
       if (chat.workspace && !model.workspaceOnline(chat.workspace) && model.servers.get(slot))
         return note('请先连接工作区设备')
@@ -890,66 +912,37 @@ export function RoomView({
               <LockKeyhole size={13} />
               当前侧聊只读
             </div>
-          ) : locked && r.phase !== 'opening' ? (
+          ) : locked && !peer && r.phase !== 'opening' ? (
             <section className="pt-lock" role="status">
-              <LockKeyhole size={17} />
-              <div>
-                <strong>{lease ? '已在另一台设备上打开' : '已在另一个应用中打开'}</strong>
-                <p>
-                  {canClaim
-                    ? '当前为只读。'
-                    : lease
-                      ? '在此设备继续前，请先重试。'
-                      : '请先在另一个应用中关闭此对话。'}
-                </p>
-              </div>
+              <LockKeyhole size={16} />
+              <strong>{external || '当前对话暂时只读'}</strong>
               <footer>
-                <button onClick={retry} disabled={lease === 'claiming'}>
-                  重试
-                </button>
-                {canClaim && (
-                  <Tooltip.Provider delayDuration={220} disableHoverableContent>
-                    <Tooltip.Root>
-                      <Tooltip.Trigger asChild>
-                        <span className="pt-claim" tabIndex={lease === 'busy' ? 0 : undefined}>
-                          <button
-                            disabled={lease !== 'idle'}
-                            onClick={() => {
-                              rooms.main.lease = 'claiming'
-                              rooms.redraw()
-                              write({ op: 'claim' })
-                            }}
-                          >
-                            {lease === 'claiming' ? '正在接管' : '接管'}
-                          </button>
-                        </span>
-                      </Tooltip.Trigger>
-                      {lease === 'busy' && (
-                        <Tooltip.Portal>
-                          <Tooltip.Content
-                            className="pt-claim-tip"
-                            side="top"
-                            align="end"
-                            sideOffset={8}
-                            collisionPadding={10}
-                          >
-                            对话正在运行中，请结束后再接管。
-                          </Tooltip.Content>
-                        </Tooltip.Portal>
-                      )}
-                    </Tooltip.Root>
-                  </Tooltip.Provider>
-                )}
+                <button onClick={retry}>重试</button>
               </footer>
             </section>
           ) : (
             <>
+              {peer && lease === 'busy' && (
+                <div className="thread-state" role="status">
+                  正在{ownerName ? ' ' + ownerName + ' ' : '另一台设备'}上运行
+                </div>
+              )}
+              {peer && lease === 'claiming' && (
+                <div className="thread-state" role="status">
+                  正在恢复对话
+                </div>
+              )}
+              {peer && lease === 'unsupported' && (
+                <div className="thread-state" role="status">
+                  暂时无法确认对话状态 <button onClick={retry}>重试</button>
+                </div>
+              )}
               <Queue
                 native={r.nativeQueue}
                 delivery={r.delivery}
                 moveSide={!side && r.caps.sideChat && available ? startSide : undefined}
                 steerTurn={canSteer && !launching && !r.stopping && !r.retrying ? r.turn : undefined}
-                exclude={launch?.letter ?? r.wakeLetter}
+                exclude={launch?.letter ?? (peer ? undefined : r.wakeLetter)}
                 resume={
                   compose?.send ??
                   (r.standby ? (letter) => rooms.beginLaunch(r.standby!, letter) : undefined)
@@ -986,17 +979,19 @@ export function RoomView({
                     update={update}
                     ready={ready}
                     disconnected={
-                      !!transport || (!r.standby && !launching && (!r.loaded || !rooms.main.loaded))
+                      !!locked ||
+                      !!transport ||
+                      (!r.standby && !launching && (!r.loaded || !rooms.main.loaded))
                     }
                     steer={canSteer}
                     busy={launching || r.busy}
                     canSend={canSend}
                     send={() => submit()}
                     stop={stop}
-                    settings={preview?.settings ?? r.settings}
+                    settings={preview?.settings ?? r.displayedSettings}
                     controls={
                       preview?.controls ??
-                      (r.modelWait && r.previousControls ? r.previousControls : r.controls) ??
+                      (r.modelWait && r.previousControls ? r.previousControls : r.displayedControls) ??
                       r.previousControls
                     }
                     chooseControl={(field, value) => {
@@ -1007,9 +1002,9 @@ export function RoomView({
                         rooms.redraw()
                         return
                       }
-                      if (r.controls) r.controls = { ...r.controls, saving: true }
                       note('')
-                      write({ op: 'configure', field, value })
+                      r.selectConfig(field, value, write)
+                      rooms.redraw()
                     }}
                     usage={r.usage}
                     configure={(s) => {
@@ -1019,15 +1014,18 @@ export function RoomView({
                         return
                       }
                       if (s.model !== r.settings?.model) r.usage = undefined
-                      if ((s.policy || s.selectedMode) && !temporary(r.key)) {
-                        if (r.settings) r.settings = { ...r.settings, applying: true }
-                        write(
-                          s.policy
-                            ? { op: 'permission', access: s.policy }
-                            : { op: 'configure', field: 'mode', value: s.selectedMode },
-                        )
-                      } else {
+                      if (temporary(r.key)) {
                         r.settings = s
+                      } else if (s.policy || s.selectedMode) {
+                        if (s.policy) r.selectConfig('permission', s.policy, write)
+                        else if (s.selectedMode) r.selectConfig('mode', s.selectedMode, write)
+                      } else {
+                        r.settings = {
+                          ...s,
+                          access: r.settings?.access,
+                          mode: r.settings?.mode,
+                          applying: r.settings?.applying,
+                        }
                         if (!side) saveSelection()
                       }
                       rooms.redraw()

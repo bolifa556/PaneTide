@@ -6,7 +6,7 @@ import type { SavedDraft, PendingFile } from '../drafts'
 import { DraftQueue } from '../drafts'
 import type { Side } from './Companions'
 import type { AgentRow } from './Agents'
-import type { Settings, ContextRef, Skill, Controls } from './controls'
+import { idOf, type Settings, type ContextRef, type Skill, type Controls } from './controls'
 import type { Usage } from './ContextMeter'
 import type { Decision } from './Approval'
 import type { ImagePacket } from './Images'
@@ -49,7 +49,9 @@ export type Packet = Entry &
   Usage & {
     type: string
     unread?: boolean
+    ownerDevice?: string
     external?: boolean
+    authoritative?: boolean
     matches?: { id: string; snippet: string; turn?: string }[]
     queue?: { id: string; requestId?: string; text: string }[]
     guide?: string
@@ -135,6 +137,7 @@ export class Room {
   stopping = false
   editing?: Revision
   lease?: 'busy' | 'idle' | 'unsupported' | 'claiming' | 'closed'
+  leaseDevice?: string
   locked = false
   resumeTurn?: string
   issue?: import('./sessionStatus').SessionIssue
@@ -217,6 +220,78 @@ export class Room {
   progress = ''
   startupError = false
   previousControls?: Controls
+  // Only the view reads proposed values. Delivery, persistence and policy
+  // checks keep using the last configuration confirmed by the provider.
+  private changes = new Map<string, string>()
+  private applying?: { key: string; value: string; write: (cmd: Command) => void }
+  get displayedControls() {
+    const c = this.controls
+    if (!c || !this.applying) return c
+    return {
+      ...c,
+      saving: false,
+      fields: c.fields.map((f) => {
+        const value = this.changes.get(idOf(f))
+        return value === undefined ? f : { ...f, value }
+      }),
+    }
+  }
+  get displayedSettings() {
+    const s = this.settings
+    if (!s || !this.applying) return s
+    return {
+      ...s,
+      applying: false,
+      access: this.changes.get('permission') ?? s.access,
+      mode: this.changes.get('mode') ?? s.mode,
+    }
+  }
+  selectConfig(key: string, value: string, write: (cmd: Command) => void) {
+    this.changes.set(key, value)
+    if (!this.applying) this.flushConfig(write)
+  }
+  private flushConfig(write: (cmd: Command) => void) {
+    for (const [key, value] of this.changes) {
+      const s = this.settings
+      const f = this.controls?.fields.find((field) => idOf(field) === key)
+      const current = s ? (key === 'permission' ? s.access : s.mode) : f?.value
+      if (current === value) {
+        this.changes.delete(key)
+        continue
+      }
+      const valid = s
+        ? key === 'permission'
+          ? s.profiles?.includes(value)
+          : s.modes?.some((m) => m.value === value)
+        : f?.choices.some((c) => c.value === value)
+      if (!valid) {
+        this.changes.delete(key)
+        this.delivery.pause()
+        this.notice = '当前配置已变化，请重新选择'
+        continue
+      }
+      this.applying = { key, value, write }
+      if (s) this.settings = { ...s, applying: true }
+      else if (this.controls) this.controls = { ...this.controls, saving: true }
+      write(
+        s && key === 'permission'
+          ? { op: 'permission', access: value }
+          : { op: 'configure', field: key, value },
+      )
+      return
+    }
+  }
+  private finishConfig() {
+    const pending = this.applying
+    if (!pending) return
+    this.applying = undefined
+    if (this.changes.get(pending.key) === pending.value) this.changes.delete(pending.key)
+    this.flushConfig(pending.write)
+  }
+  private cancelConfig() {
+    this.applying = undefined
+    this.changes.clear()
+  }
   guidance?: string
   get sending() {
     return this.preview &&
@@ -323,6 +398,7 @@ export class Room {
     })
   }
   reset(phase: 'closed' | 'opening') {
+    this.cancelConfig()
     this.handoff = false
     this.pageReady?.(false)
     if (this.guidance) this.guidance = undefined
@@ -336,6 +412,7 @@ export class Room {
       this.previousControls = { ...this.controls, saving: false }
     this.modelWait = ''
     this.lease = undefined
+    this.leaseDevice = undefined
     this.transport = 0
     this.resumeOnly = false
     this.nativeBusy = this.resuming = false
@@ -439,7 +516,28 @@ export class Room {
         this.usage = { used: p.used, size: p.size }
         break
       case 'controls':
-        if (Array.isArray(p.fields)) this.controls = { fields: p.fields, saving: !!p.saving }
+        if (Array.isArray(p.fields)) {
+          if (!p.fields.length && !p.authoritative) break
+          if (
+            this.applying &&
+            !p.saving &&
+            !this.settings &&
+            !p.fields.some((f) => idOf(f) === this.applying?.key && f.value === this.applying.value)
+          ) {
+            this.delivery.pause()
+            this.cancelConfig()
+            this.notice = 'Agent 未确认修改，请核对当前设置'
+          }
+          if (!p.saving || !this.applying) {
+            this.controls = {
+              fields: p.fields,
+              perModel: p.perModel ?? this.controls?.perModel,
+              saving: !!p.saving,
+            }
+            if (!p.saving) this.previousControls = undefined
+          }
+          if (!p.saving && !this.settings) this.finishConfig()
+        }
         break
       case 'permission':
         if (this.planRequest && p.confirmed) {
@@ -466,6 +564,7 @@ export class Room {
             policy: undefined,
             selectedMode: undefined,
           }
+        if (p.confirmed && this.settings) this.finishConfig()
         break
       case 'historyStart':
         this.older = new TurnLog()
@@ -508,7 +607,7 @@ export class Room {
         this.locked = !!p.locked
         this.lease = undefined
         this.refreshing = false
-        this.previousControls = undefined
+        if (this.controls || p.config) this.previousControls = undefined
         this.caps = p.capabilities || { images: p.imageInput }
         const config = p.config
         if (!config) this.settings = undefined
@@ -637,6 +736,10 @@ export class Room {
             this.delivery.fail(p.requestId, p.message || '请核对对话记录', true)
           }
           break
+        }
+        if (p.op === 'configure' || p.op === 'permission') {
+          if (this.applying) this.delivery.pause()
+          this.cancelConfig()
         }
         if (p.op === 'configure') this.planRequest = undefined
         if (p.op === 'stop') this.stopping = false

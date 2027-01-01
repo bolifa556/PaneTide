@@ -1,6 +1,6 @@
 import { dockRight } from './dockRight'
 import { test, expect, type Page } from '@playwright/test'
-import { mockIpc, startChat } from './ipc'
+import { leaveSettings, mockIpc, startChat } from './ipc'
 
 async function connect(page: Page) {
   await mockIpc(page)
@@ -19,7 +19,7 @@ async function connect(page: Page) {
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
 }
 async function shot(
   page: Page,
@@ -127,6 +127,10 @@ test('five visual themes, light default, compact allowance and sidebar matching 
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'gpt-light')
   await page.getByRole('button', { name: '外观设置' }).click()
   const buttons = page.locator('.themes button')
+  await expect(page.locator('.settings-title .back')).toHaveCount(0)
+  await buttons.nth(4).hover()
+  await expect(page.locator('.theme-preview')).toHaveAttribute('data-sample', 'ocean')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'gpt-light')
   await expect(buttons).toHaveText(['浅色', '深色', '晨雾', '星云', '潮汐'])
   for (const [i, value] of ['gpt-light', 'gpt-dark', 'dawn', 'nebula', 'ocean'].entries()) {
     await buttons.nth(i).click()
@@ -286,7 +290,7 @@ test('local file menu keeps file location through editor selection', async ({ pa
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.locator('.choose-agent').click()
   await page.locator('.agent-options [role=group] [role=menuitem]').last().click()
   await page.getByLabel('选择对话 Agent').click()
@@ -403,11 +407,18 @@ test('offline draft remains centered, reconnectable, and preserves text', async 
   await page.locator('.nav-actions button').first().click()
   const text = page.locator('.new-chat textarea')
   await text.fill('保留这条还没有发出的说明')
+  const bar = page.locator('.new-chat .pt-toolbar')
+  const permission = bar.locator('.permission-button')
+  await expect(permission).toBeVisible()
+  const label = await permission.textContent()
+  const model = bar.locator('.model-trigger')
+  await expect(model).toBeVisible()
+  const modelLabel = await model.textContent()
   await page.getByRole('button', { name: '设备管理', exact: true }).click()
   await page.locator('.server-name').first().click()
   await page.getByRole('button', { name: '断开连接', exact: true }).click()
   await expect(page.locator('.server-row').first()).toContainText('未连接')
-  await page.getByLabel('返回工作区').click()
+  await leaveSettings(page)
   const content = page.locator('.new-chat .pt-reading')
   const message = content.locator('.draft-greeting h2')
   await expect(message).toContainText('未连接')
@@ -415,9 +426,16 @@ test('offline draft remains centered, reconnectable, and preserves text', async 
   expect(Math.abs(a!.x + a!.width / 2 - b!.x - b!.width / 2)).toBeLessThan(2)
   expect(Math.abs(a!.y + a!.height / 2 - b!.y - b!.height / 2)).toBeLessThan(36)
   await expect(text).toHaveValue('保留这条还没有发出的说明')
+  await expect(permission).toHaveText(label!)
+  await expect(permission).toBeDisabled()
+  await expect(model).toHaveText(modelLabel!)
+  await expect(model).toBeDisabled()
+  await expect(text).toBeEditable()
+  await expect(page.locator('.new-chat .thread-send')).toBeDisabled()
   await shot(page, 'offline-draft')
   await content.getByRole('button', { name: /重新连接|连接服务器/ }).click()
   await expect(message).toContainText('构建')
+  await expect(permission).toBeEnabled()
   await expect(text).toHaveValue('保留这条还没有发出的说明')
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
 })
@@ -709,7 +727,7 @@ test('private, relayed and remote allowances keep registration order across disc
   await expect(strips.last()).toHaveAttribute('aria-label', /one@example/)
   await expect(strips.nth(2).locator('.quota-track')).toHaveCount(2)
   await strips.nth(1).hover()
-  await expect(page.locator('.quota-detail .quota-devices')).toContainText('devbox · 经 Mac mini')
+  await expect(page.locator('.quota-detail .quota-devices')).toContainText('devbox')
   await shot(page, 'allowances', { x: 0, y: 300, width: 549, height: 514 })
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '更多额度' }).click()
@@ -793,7 +811,7 @@ test('runtime detail groups checks, shared install directory and workspace witho
   await page.getByRole('button', { name: '返回设备管理', exact: true }).click()
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await page.getByRole('button', { name: '设备管理', exact: true }).click()
   await page.locator('.server-name').first().click()
   await page.getByRole('button', { name: '环境状态', exact: true }).click()
@@ -993,7 +1011,7 @@ for (const relayed of [false, true])
       )
       const link = page.locator('.pt-path').first()
       await link.hover()
-      const location = relayed ? 'devbox · 经 Studio' : 'Studio'
+      const location = relayed ? 'devbox' : 'Studio'
       await expect(page.locator('.pt-file-hint strong')).toHaveText(location)
       await expect(page.locator('.pt-file-hint')).toContainText('reports/report.md:21:2')
       expect(await page.evaluate(() => (window as any).documentCalls || [])).toHaveLength(0)
@@ -1223,7 +1241,7 @@ test('SSH host and Mac relay share one program and one quota query per installat
   await page.goto('/')
   await page.locator('.welcome-add').click()
   await page.locator('.quick-host:enabled').first().click()
-  await page.getByLabel('返回工作区', { exact: true }).click()
+  await leaveSettings(page)
   await expect.poll(() => page.evaluate(() => (window as any).quotaLookups)).toBe(2)
   await expect(page.locator('.quota-strip')).toHaveCount(2)
   await page.locator('.quota-strip').first().hover()
@@ -1238,5 +1256,111 @@ test('SSH host and Mac relay share one program and one quota query per installat
   await page.getByRole('button', { name: '断开连接', exact: true }).click()
   await expect(page.locator('.quota-strip')).toHaveCount(2)
   await page.locator('.quota-strip').first().hover()
-  await expect(page.locator('.quota-detail')).toContainText('经 Mac mini')
+  await expect(page.locator('.quota-detail')).not.toContainText('经 Mac mini')
+  await expect(page.locator('.quota-detail')).toContainText('devbox')
 })
+
+test('reading controls persist, the smaller screen stays contained and resets are scoped', async ({
+  page,
+}) => {
+  await connect(page)
+  await page.setViewportSize({ width: 800, height: 620 })
+  await page.getByText('外观设置', { exact: true }).first().click()
+  const choose = (group: string, label: string) =>
+    page.getByRole('group', { name: group }).getByRole('button', { name: label, exact: true }).click()
+  await choose('背景样式', '壁纸')
+  await page.locator('.backgrounds [title="深海"]').click()
+  await page.locator('.themes button').last().hover()
+  await expect(page.locator('.theme-preview')).toHaveAttribute('data-sample', 'ocean')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'gpt-light')
+  await page.locator('.themes button').nth(2).click()
+  await expect(page.locator('.theme-preview')).toHaveAttribute('data-scene', '1')
+  await page.getByLabel('增大聊天字号').click()
+  await choose('行间距', '宽松')
+  await choose('正文宽度', '宽屏')
+  await choose('侧栏密度', '紧凑')
+  const css = () =>
+    page
+      .locator('html')
+      .evaluate((n) =>
+        ['--chat-size', '--chat-line', '--chat-width', '--row-h'].map((v) =>
+          getComputedStyle(n).getPropertyValue(v).trim(),
+        ),
+      )
+  await expect.poll(css).toEqual(['16px', '30px', '912px', '27px'])
+  const settings = page.locator('.settings')
+  const fonts = page.getByText('代码与终端字体', { exact: true })
+  await fonts.scrollIntoViewIfNeeded()
+  await shot(page, 'look-narrow')
+  const offset = await settings.evaluate((n) => n.scrollTop)
+  await fonts.click()
+  await expect(page.locator('.type-sample')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(fonts).toBeVisible()
+  await expect.poll(() => settings.evaluate((n) => n.scrollTop)).toBeCloseTo(offset, 0)
+  expect(await settings.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThan(2)
+  await page.reload()
+  await expect.poll(css).toEqual(['16px', '30px', '912px', '27px'])
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dawn')
+  if (!(await settings.isVisible())) await page.getByText('外观设置', { exact: true }).first().click()
+  await expect(page.locator('.theme-preview')).toHaveAttribute('data-scene', '1')
+  await page.getByLabel('重置文字与排版').click()
+  await expect.poll(css).toEqual(['15px', '24px', '736px', '27px'])
+  await expect(page.getByLabel('重置文字与排版')).toHaveCount(0)
+  await page.getByLabel('重置界面').click()
+  await expect.poll(css).toEqual(['15px', '24px', '736px', '31px'])
+  await page.getByLabel('重置背景').click()
+  await expect(page.locator('.theme-preview')).toHaveAttribute('data-scene', '2')
+  await page.getByRole('button', { name: '恢复默认', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'gpt-light')
+})
+for (const platform of ['windows', 'linux']) {
+  test(platform + ' compact split menu expands only on the local modifier', async ({ page }) => {
+    await page.addInitScript((platform) => {
+      ;(window as any).desktopPlatform = platform
+    }, platform)
+    await connect(page)
+    await page.setViewportSize({ width: 780, height: 605 })
+    await page.locator('[data-chat=chat0]').first().click()
+    await page.getByLabel('对话操作').click()
+    await page.getByRole('menuitem', { name: '新建分屏' }).hover()
+    const sub = page.locator('.split-options')
+    const rows = sub.locator('[role=menuitem]')
+    await expect(rows.locator('span')).toHaveText([
+      '在左侧新建',
+      '在右侧新建',
+      '在上方新建',
+      '在下方新建',
+    ])
+    await expect(sub.locator('kbd').first()).toHaveCSS('display', 'none')
+    const width = await sub.evaluate((el) => el.clientWidth)
+    expect(width).toBeLessThan(140)
+    await shot(page, 'split-' + platform)
+    await page.keyboard.down('Control')
+    await page.keyboard.down('Alt')
+    await expect(sub.locator('kbd').first()).toBeVisible()
+    await expect(sub.locator('kbd').first()).toHaveText('Ctrl+Alt+←')
+    await expect.poll(() => sub.evaluate((el) => el.clientWidth)).toBeGreaterThan(width)
+    await shot(page, 'split-' + platform + '-held')
+    expect(
+      await rows.evaluateAll((items) =>
+        items.every(
+          (e) =>
+            e.clientHeight <= 36 &&
+            e.scrollWidth <= e.clientWidth &&
+            e.getBoundingClientRect().left >= 0 &&
+            e.getBoundingClientRect().right <= innerWidth,
+        ),
+      ),
+    ).toBe(true)
+    await page.keyboard.up('Alt')
+    await page.keyboard.up('Control')
+    await expect.poll(() => sub.evaluate((el) => el.clientWidth)).toBe(width)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    if (platform === 'linux') {
+      await page.getByText('外观设置', { exact: true }).first().click()
+      await expect(page.getByRole('button', { name: '半透明' })).toBeVisible()
+    }
+  })
+}

@@ -111,7 +111,8 @@ export function useCompose(
   const programs = useMemo(() => (draft ? m.programs(project) : []), [m, !!draft, project])
   const current = programs.find((p) => p.key === page.choice)
   const scope = programScope(page.choice, m.profile.account, project, current)
-  const cache = useKnown(scope)
+  const offline = !!page.choice && !current
+  const cache = useKnown(scope, offline)
   const menuState = useMenuStatus(page.choice)
   const synced = m.shared.settings(page.choice)
   const prior = useMemo<ReturnType<typeof lastSelection>>(
@@ -120,7 +121,7 @@ export function useCompose(
   )
   const menu = useMemo(
     () => (draft ? draftMenu(scope, current) : null),
-    [scope.choice, scope.account, scope.version, current?.catalog, !!current],
+    [!!draft, scope.choice, scope.account, scope.version, current?.catalog, !!current],
   )
   const models = useCatalog(menu)?.models
   const waiting = m.launches.includes(id)
@@ -135,7 +136,6 @@ export function useCompose(
     r.refs.length
   )
   const ready = rooms.restored && !waiting
-  const offline = !!page.choice && !current
   const signedOut = offline && m.agentLogins[page.choice] === false
   const mode =
     current?.type === 'server' && current.server.c.direct
@@ -146,16 +146,17 @@ export function useCompose(
   const slot = page.choice.startsWith('server:') ? page.choice.split(':')[1] : undefined
   const next = programs[0]
   const seed = page.settings ?? prior.settings
+  const displayMode = mode ?? (offline && page.kind ? protocol(page.kind) : undefined)
   const settings = useMemo<Settings | undefined>(
-    () => (mode === 'codex' ? initialCodex(seed, cache.settings, models) : undefined),
-    [mode, seed, cache.settings, models],
+    () => (displayMode === 'codex' ? initialCodex(seed, cache.settings, models) : undefined),
+    [displayMode, seed, cache.settings, models],
   )
   const { controls, fields } = useMemo(
     () =>
-      mode === 'acp'
+      displayMode === 'acp'
         ? draftControls(cache.controls, prior.fields, page.fields)
         : { controls: undefined, fields: undefined },
-    [mode, cache.controls, prior.fields, page.fields],
+    [displayMode, cache.controls, prior.fields, page.fields],
   )
   const imageModel = useModelImages(menu, settings?.model)
   const imageInput = mode === 'codex' ? imageModel : !!cache.caps?.images
@@ -165,7 +166,7 @@ export function useCompose(
     if (draft && rooms.restored && !waiting && dirty !== !!page.dirty)
       m.updatePage(
         id,
-        dirty
+        dirty && !offline
           ? {
               dirty,
               ...selectedOptions(cache.settings ? settings : seed),
@@ -411,7 +412,7 @@ export function useCompose(
         : undefined,
     agent: agentTitle(current?.kind || page.kind || 'custom'),
     ready: rooms.restored && (!waiting || mode !== 'terminal'),
-    disconnected: false,
+    disconnected: offline,
     busy: !!r.launch,
     canSend: !!((ready || r.launch) && valid && current && (!page.projectId || project)),
     send: () => send(),
