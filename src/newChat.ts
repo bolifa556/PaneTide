@@ -5,10 +5,11 @@ import { invoke } from '@tauri-apps/api/core'
 import { onServer, raw, slotOf } from './routes'
 import type { Capabilities } from './chat/room'
 import { useMemo, useSyncExternalStore, useEffect } from 'react'
-import { serverKey, type Machine, type Program } from './useStations'
-import type { AgentKind } from './agents'
+import type { Machine, Program } from './useStations'
 import { ModelCatalog } from './catalog'
 import {
+  serverKey,
+  type AgentKind,
   protocol,
   deviceChoice,
   programLocation,
@@ -125,7 +126,7 @@ export type ProgramOption = ReturnType<typeof availablePrograms>[number]
 export function choosePage(a?: ProgramOption) {
   return { choice: a?.key || '', label: a?.name, kind: a?.kind, settings: undefined, fields: undefined }
 }
-export type Known = {
+type Known = {
   settings?: Settings
   controls?: Controls
   caps?: Capabilities
@@ -133,7 +134,7 @@ export type Known = {
   descriptions?: Record<string, string>
   skills?: Skill[]
 }
-export type CacheScope = { choice: string; version: string; scope: string; account: string }
+type CacheScope = { choice: string; version: string; scope: string; account: string }
 export function programScope(
   choice: string,
   account: string,
@@ -393,7 +394,7 @@ function menuReady(p: CacheScope, kind?: AgentKind) {
       row.value.controls?.fields.some((f) => f.choices?.length),
   )
 }
-export function menuStatus(choice: string) {
+function menuStatus(choice: string) {
   return inFlight.has(choice) ? 'loading' : failures.has(choice) ? 'failed' : undefined
 }
 export function useMenuStatus(choice: string) {

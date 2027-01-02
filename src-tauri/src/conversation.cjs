@@ -5,7 +5,6 @@ function netChanges(diff) {
   if (typeof diff !== 'string') return
   if (!diff.trim()) return []
   const changes = []
-  let budget = 196608
   for (const chunk of diff.split(/^diff --git /m).slice(1)) {
     const header = chunk.split(/^@@ /m, 1)[0]
     const after = /^\+\+\+ (.+)$/m.exec(header)?.[1]
@@ -30,16 +29,28 @@ function netChanges(diff) {
       }
     }
     const path = name.replace(/^[ab]\//, '').replace(/\t$/, '')
-    if (!path || path === '/dev/null' || path.length > 4096 || changes.length >= 1024) return
-    const text = 'diff --git ' + chunk
-    changes.push({ path, diff: text.slice(0, budget), truncated: text.length > budget })
-    budget = Math.max(0, budget - text.length)
+    if (!path || path === '/dev/null' || path.length > 4096) return
+    changes.push({ path, diff: 'diff --git ' + chunk })
   }
   return changes.length ? changes : undefined
 }
 
 function writerConflict(e) {
   return /already has (?:an active|a live local) writer/i.test(e?.message || '')
+}
+function toolResult(e) {
+  const result =
+    e.error?.message ||
+    (e.result?.content || e.contentItems || [])
+      .map((c) => c.text)
+      .filter(Boolean)
+      .join('\n')
+  return (
+    result ||
+    (e.result?.structuredContent != null
+      ? JSON.stringify(e.result.structuredContent, null, 2)
+      : undefined)
+  )
 }
 module.exports = function conversation(ws, call, input, threadId, environment, side = false) {
   const { shortTitle } = require('./revise.cjs')
@@ -99,6 +110,13 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     queueGeneration = 0,
     interrupted,
     queueEnabled = true,
+    canManageQueue = true,
+    queuePhase,
+    queued = [],
+    queueVersion = 0,
+    queueDirty = false,
+    switching = false,
+    pendingSettings,
     searchToken,
     searchEnabled = true
   async function findOccurrences(msg) {
@@ -111,27 +129,12 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       msg.query.length > 4096
     )
       return
-    let cursor
-    const seen = new Set()
+    const { occurrences } = require('./codex-history.cjs')
     try {
-      do {
-        const result = await call('thread/searchOccurrences', {
-          threadId,
-          searchTerm: msg.query,
-          limit: 100,
-          cursor,
-        })
-        if (searchToken !== msg.requestId || !Array.isArray(result?.data)) return
-        const matches = result.data.flatMap((m) =>
-          typeof m.itemId === 'string' && typeof m.snippet === 'string'
-            ? [{ id: m.itemId, turn: m.turnId, snippet: m.snippet.slice(0, 1024) }]
-            : [],
-        )
+      for await (const matches of occurrences(call, threadId, msg.query)) {
+        if (searchToken !== msg.requestId) return
         emit('occurrences', { requestId: msg.requestId, matches })
-        cursor = result.nextCursor
-        if (cursor && seen.has(cursor)) return
-        seen.add(cursor)
-      } while (cursor)
+      }
     } catch (error) {
       if (error?.code === -32601) searchEnabled = false
     }
@@ -154,22 +157,123 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         if (generation !== queueGeneration || !Array.isArray(page?.data)) return
         for (const q of page.data) {
           if (!q.id || !Array.isArray(q.input)) continue
+          const text = q.input.map((c) => (c.type === 'text' ? c.text : '[附件]')).join(' ')
+          const editable =
+            q.input.length === 1 && q.input[0].type === 'text' && !q.input[0].text_elements?.length
           rows.push({
             id: q.id,
             requestId: q.clientUserMessageId,
-            text: q.input
-              .map((c) => (c.type === 'text' ? c.text : '[附件]'))
-              .join(' ')
-              .slice(0, 1024),
+            text,
+            editable,
           })
         }
         cursor = page.nextCursor
         if (cursor && cursors.has(cursor)) return
         cursors.add(cursor)
       } while (cursor)
-      if (generation === queueGeneration) emit('nativeQueue', { queue: rows })
+      if (generation === queueGeneration) {
+        if (queueVersion && require('node:util').isDeepStrictEqual(queued, rows) && !queueDirty) return
+        queueVersion++
+        queueDirty = false
+        queued = rows
+        emit('nativeQueue', { queue: rows, version: queueVersion, manage: canManageQueue })
+      }
     } catch (e) {
+      if (generation !== queueGeneration) return
       if (e?.code === -32601) queueEnabled = false
+      // Never let a failed refresh authorize an edit against an old order.
+      queueDirty = true
+      if (queued.length) emit('nativeQueue', { queue: queued, version: ++queueVersion, manage: false })
+    }
+  }
+  async function changeQueue(msg) {
+    if (
+      !queueEnabled ||
+      !canManageQueue ||
+      queueDirty ||
+      queuePhase ||
+      msg.version !== queueVersion ||
+      !msg.requestId
+    )
+      throw Error('stale queue')
+    const index = queued.findIndex((row) => row.id === msg.id)
+    if (index < 0) throw Error('unknown submission')
+    const row = queued[index]
+    const target = { threadId, queuedSubmissionId: row.id }
+    queuePhase = 'mutating'
+    try {
+      switch (msg.action) {
+        case 'update': {
+          if (!row.editable || typeof msg.text !== 'string' || !msg.text.trim()) throw Error()
+          const result = await call('thread/queue/update', {
+            ...target,
+            input: [{ type: 'text', text: msg.text, text_elements: [] }],
+          })
+          if (result.queuedSubmission?.id !== row.id) throw Error()
+          break
+        }
+        case 'delete':
+          if (!(await call('thread/queue/delete', target)).deleted) throw Error()
+          break
+        case 'move': {
+          if (!Number.isInteger(msg.to) || !queued[msg.to] || index === msg.to) throw Error()
+          const ids = queued.map((q) => q.id)
+          ids.splice(msg.to, 0, ...ids.splice(index, 1))
+          await call('thread/queue/reorder', { threadId, queuedSubmissionIds: ids })
+          break
+        }
+        case 'start':
+          // queue/add normally starts automatically. Only an explicit click
+          // can start an idle entry that the daemon still reports as queued.
+          if (active || sending || requests.size || applying || index !== 0) throw Error()
+          await call('thread/queue/start', target)
+          break
+        default:
+          throw Error()
+      }
+    } catch (error) {
+      if (error?.code === -32601) {
+        canManageQueue = false
+        queueDirty = true
+      }
+      throw error
+    } finally {
+      queuePhase = 'refresh'
+      await fetchQueue()
+      queuePhase = undefined
+    }
+    emit('queueReceipt', { requestId: msg.requestId, id: row.id })
+  }
+  async function switchStep(msg) {
+    pendingSettings = msg
+    if (switching) return
+    switching = true
+    try {
+      while (pendingSettings) {
+        const current = pendingSettings
+        pendingSettings = undefined
+        const turnId = current.expectedTurnId
+        if (!active || turnId !== active || !environment.options?.features?.has('step_model_switching'))
+          continue
+        const { model, effort, tier } = current
+        let applied = false
+        try {
+          const result = await call('turn/settings/update', {
+            threadId,
+            turnId,
+            model,
+            effort,
+            serviceTier: tier || null,
+          })
+          applied = result.status === 'applied'
+        } catch {
+          /* Next-turn defaults are independent of this optional API. */
+        }
+        if (active === turnId && !pendingSettings)
+          emit('stepSettings', { turnId, requestId: current.requestId, applied })
+      }
+    } finally {
+      switching = false
     }
   }
   // This capability is issued only after verifying both the native parent and
@@ -325,6 +429,117 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
   const visible = (e) => !e.moderation?.display || e.moderation.display.mode === 'show'
   const hidden = new Set()
   const runningTools = new Map()
+  // Only deferred entries seen in this thread can be hydrated. Completed
+  // live commands keep their actual output, even if the native journal later
+  // saves a shorter version of it.
+  const deferredItems = new Map(),
+    readTurns = require('./codex-history.cjs').turnReader(call, threadId)
+  let paginated = false,
+    canReadItems = true
+  // The same tool name can refer to a different invocation after a rewrite.
+  // Keep only input identity, never a second copy of the returned output.
+  const invocation = (e) =>
+    e.type === 'commandExecution'
+      ? [e.type, e.command, e.cwd]
+      : [e.type, e.server, e.environmentId, e.tool, e.arguments]
+  async function readOutput({ turnId, itemId, requestId }) {
+    const record = deferredItems.get(turnId)?.get(itemId)
+    const answer = (extra) => emit('itemOutput', { requestId, id: itemId, turnId, ...extra })
+    if (!canReadItems || !record || !requestId) return answer({ status: 'unavailable' })
+    try {
+      const { data } = await call('thread/items/read', {
+        threadId,
+        turnId,
+        itemIds: [itemId],
+        deferImages: true,
+      })
+      const row = data?.find((r) => r.turnId === turnId && r.item?.id === itemId)
+      const tool = row?.item
+      if (
+        !tool ||
+        row.outputDeferred ||
+        tool.status !== 'completed' ||
+        !require('node:util').isDeepStrictEqual(invocation(tool), record) ||
+        deferredItems.get(turnId)?.get(itemId) !== record
+      )
+        throw Error('output unavailable')
+      const output =
+        tool.type === 'commandExecution'
+          ? tool.aggregatedOutput
+          : tool.type === 'mcpToolCall' && tool.result && !tool.error
+            ? toolResult(tool)
+            : undefined
+      if (typeof output !== 'string') throw Error('missing output')
+      for (let pos = 0; pos < output.length;) {
+        let end = Math.min(pos + 65536, output.length)
+        // Never send a lone surrogate to a UTF-8 or strict JSON reader.
+        if (output.codePointAt(end - 1) > 0xffff) end--
+        answer({ text: output.slice(pos, end), status: 'part' })
+        pos = end
+        if (process.stdout.writableNeedDrain) await require('node:events').once(process.stdout, 'drain')
+      }
+      answer({ status: 'completed' })
+    } catch (error) {
+      if (error?.code === -32601) canReadItems = paginated = false
+      answer({ status: canReadItems ? 'failed' : 'unavailable' })
+    }
+  }
+  const terminalLines = new Map()
+  const inputKey = (p, id) => JSON.stringify([p.threadId, p.turnId, id])
+  // Input here is the agent's terminal interaction, scoped to this item.
+  function liveItem(method, p, send) {
+    if (method === 'item/commandExecution/terminalInteraction') {
+      if (typeof p.stdin !== 'string' || !p.stdin || !p.itemId) return true
+      const key = inputKey(p, p.itemId)
+      let rest = terminalLines.get(key) || ''
+      const commands = []
+      // As in Desktop, commit actual lines. Backspace edits the pending line,
+      // Ctrl-C discards it. Never show half a command from a packet boundary.
+      for (const part of p.stdin.split(/([\r\n\b\x7f\x03])/u)) {
+        if (part === '\b' || part === '\x7f') rest = rest.replace(/.$/u, '')
+        else if (part === '\x03') rest = ''
+        else if (part === '\r' || part === '\n') {
+          if (rest.trim()) commands.push(rest.trim())
+          rest = ''
+        } else rest += part
+      }
+      if (rest) terminalLines.set(key, rest)
+      else terminalLines.delete(key)
+      if (commands.length)
+        send({ type: 'interaction', turnId: p.turnId, id: p.itemId, text: commands.join('\n') + '\n' })
+    } else if (method === 'item/fileChange/patchUpdated') {
+      if (!p.itemId || !Array.isArray(p.changes)) return true
+      const rows = []
+      item(
+        { type: 'fileChange', id: p.itemId, status: 'inProgress', changes: p.changes },
+        p.turnId,
+        rows,
+        p.threadId,
+      )
+      for (const row of rows) {
+        if (p.threadId === threadId) runningTools.set(p.itemId, row)
+        send({ type: 'patch', ...row })
+      }
+    } else if (
+      method === 'item/autoApprovalReview/started' ||
+      method === 'item/autoApprovalReview/completed'
+    ) {
+      const status = p.review?.status
+      if (!p.reviewId || !['inProgress', 'approved', 'denied', 'timedOut', 'aborted'].includes(status))
+        return true
+      send({
+        type: 'item',
+        kind: 'automaticApprovalReview',
+        id: 'review:' + p.reviewId,
+        turnId: p.turnId,
+        status,
+        text: '',
+        output:
+          status === 'denied' && typeof p.review.rationale === 'string' ? p.review.rationale : undefined,
+      })
+    } else return false
+    return true
+  }
   const liveChildren = new Set()
   const readCheckpoints = require('./codex-history.cjs').checkpointReader(
     threadId,
@@ -354,7 +569,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     const { id, type, status, durationMs, phase, exitCode } = e
     const peers = e.receiverThreadIds || (e.agentThreadId ? [e.agentThreadId] : undefined)
     for (const peer of peers || []) if (!snapshot && peer !== threadId) children.add(peer)
-    let text, output, changes
+    let text, output, changes, toolInput
     switch (type) {
       case 'userMessage':
         text = e.content
@@ -380,15 +595,12 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         output = e.aggregatedOutput
         break
       case 'fileChange': {
-        let budget = snapshot ? 8192 : 32768
         changes = []
         for (const row of e.changes || []) {
           const path = row?.kind?.movePath || row?.path
           if (typeof path !== 'string' || !path || path.length > 4096) continue
           const diff = typeof row.diff === 'string' ? row.diff : ''
-          const truncated = diff.length > budget
-          changes.push({ path, diff: diff.slice(0, budget), truncated })
-          budget = Math.max(0, budget - diff.length)
+          changes.push({ path, diff })
         }
         text = changes.map((c) => c.path).join('\n')
         break
@@ -396,12 +608,10 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       case 'mcpToolCall':
       case 'dynamicToolCall':
         text = [e.server || e.namespace, e.tool].filter(Boolean).join(' · ')
-        output =
-          e.error?.message ||
-          (e.result?.content || e.contentItems || [])
-            .map((c) => c.text)
-            .filter(Boolean)
-            .join('\n')
+        if (e.arguments != null)
+          toolInput =
+            typeof e.arguments === 'string' ? e.arguments : JSON.stringify(e.arguments, null, 2)
+        output = toolResult(e)
         break
       case 'functionCallOutput':
         text = e.name
@@ -451,7 +661,6 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       default:
         text = typeof e.title === 'string' ? e.title : type
     }
-    const limit = 32768
     const parsed = e.commandActions?.[0]
     // Codex recognizes "pt" as a text search utility. In a PaneTide shell
     // it is the workspace CLI. Let the timeline describe the operation.
@@ -505,9 +714,9 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
             }),
         }),
       requestId: type === 'userMessage' ? e.clientId || e.clientUserMessageId || undefined : undefined,
-      title: status === 'inProgress' ? label?.slice(0, 180) : undefined,
+      title: label?.slice(0, 180),
       images: visible(e) ? images.known(e, origin, turnId) : undefined,
-      text: String(text || '').slice(0, 1048576),
+      text: String(text || ''),
       status,
       durationMs,
       phase,
@@ -520,12 +729,18 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       action:
         /^(?:panetide|pt)$/i.test(e.server || e.namespace || '') && typeof e.tool === 'string'
           ? e.tool
-          : action?.type,
-      output: typeof output === 'string' ? output.slice(-limit) : undefined,
-      truncated: output?.length > limit,
+          : e.tool === 'update_running_summary' ? e.tool : action?.type,
+      toolInput,
+      output: typeof output === 'string' ? output : undefined,
+      truncated: false,
       ...(type === 'contextCompaction' && e.portable
         ? { ...e.portable, status: 'completed', truncated: false }
         : {}),
+    }
+    if (!snapshot && e.deferred && origin === threadId && canReadItems) {
+      if (!deferredItems.has(turnId)) deferredItems.set(turnId, new Map())
+      deferredItems.get(turnId).set(id, invocation(e))
+      value.expandOutput = true
     }
     if (!snapshot && ['commandExecution', 'fileChange'].includes(type)) {
       if (status === 'inProgress') runningTools.set(id, value)
@@ -534,14 +749,18 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     if (snapshot) snapshot.push(value)
     else emit('item', value)
   }
-  function failure(text) {
-    // Provider messages may contain headers or endpoint secrets. Classify locally.
-    if (/disconnect|stream.*closed|connection|network/i.test(text))
-      return '模型连接已中断，请检查网络后重试'
-    if (/timeout|timed out/i.test(text)) return '模型响应超时，请稍后重试'
-    if (/rate.?limit|quota|usage limit|429/i.test(text)) return '已达到用量或请求限制，请稍后重试'
-    if (/authenticat|unauthorized|401/i.test(text)) return '登录已失效，请重新授权'
-    return '本轮执行失败'
+  function failure(error) {
+    const text = String(error?.message ?? '')
+    const summary = /disconnect|stream.*closed|connection|network/i.test(text)
+      ? '模型连接已中断，请检查网络后重试'
+      : /timeout|timed out/i.test(text)
+        ? '模型响应超时，请稍后重试'
+        : /rate.?limit|quota|usage limit|429/i.test(text)
+          ? '已达到用量或请求限制，请稍后重试'
+          : /authenticat|unauthorized|401/i.test(text)
+            ? '登录已失效，请重新授权'
+            : '本轮执行失败'
+    return [summary, text, error?.additionalDetails].filter(Boolean).join('\n')
   }
   function finish(t) {
     emit('item', {
@@ -802,8 +1021,27 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         changes,
       })
   }
+  // Batch bursts from the same terminal. A later completion or approval
+  // must never overtake an earlier delta, even within the same 50 ms window.
+  const deltas = new Map()
+  let flushTimer
+  function flushOutput() {
+    clearTimeout(flushTimer)
+    flushTimer = undefined
+    for (const { send, row } of deltas.values()) send(row)
+    deltas.clear()
+  }
+  function captureOutput(p, send) {
+    const key = inputKey(p, p.itemId)
+    const previous = deltas.get(key)
+    if (previous) previous.row.text += p.delta
+    else
+      deltas.set(key, { send, row: { type: 'output', id: p.itemId, turnId: p.turnId, text: p.delta } })
+    flushTimer ??= setTimeout(flushOutput, 50)
+  }
   function event({ id, method, params: p }) {
     if (environment.readOnly) return false
+    if (deltas.size && method !== 'item/commandExecution/outputDelta') flushOutput()
     // Use explicit account windows only. Token usage, balance and costs
     // never represent a quota and must not enter the allowance rail.
     if (!side && method === 'account/rateLimits/updated' && id == null) {
@@ -852,14 +1090,16 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         return true
       }
       const push = (entry) => emit('workerItem', { worker, entry })
+      if (liveItem(method, p, push)) return true
       if (method === 'item/started' || method === 'item/completed') {
         const items = []
+        if (method === 'item/completed') terminalLines.delete(inputKey(p, p.item.id))
         item(p.item, p.turnId, items, p.threadId)
         for (const row of items) push({ type: 'item', ...row })
       } else if (method === 'item/agentMessage/delta' && !hidden.has(p.itemId)) {
         push({ type: 'delta', kind: 'agentMessage', id: p.itemId, turnId: p.turnId, text: p.delta })
       } else if (method === 'item/commandExecution/outputDelta') {
-        push({ type: 'output', id: p.itemId, turnId: p.turnId, text: p.delta })
+        captureOutput(p, push)
       } else if (method === 'turn/completed') {
         for (const [key, r] of requests)
           if (r.worker === p.threadId && r.turn === p.turn.id) {
@@ -902,8 +1142,10 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
               ? '正在重新连接… ' + counts[1] + '/' + counts[2]
               : '正在重新连接…',
         })
-      else emit('turnError', { turnId: p.turnId, message: failure(text) })
-    } else if (method === 'item/reasoning/summaryTextDelta' && typeof p.delta === 'string') {
+      else emit('turnError', { turnId: p.turnId, message: failure(p.error) })
+    } else if (p.turnId === active && liveItem(method, p, ({ type, ...data }) => emit(type, data)))
+      return true
+    else if (method === 'item/reasoning/summaryTextDelta' && typeof p.delta === 'string') {
       emit('thinking', { id: p.itemId, turnId: p.turnId, part: p.summaryIndex, text: p.delta })
     } else if (method === 'thread/settings/updated' && p.threadSettings) {
       if (policy) {
@@ -920,7 +1162,8 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     } else if (method === 'thread/readState/changed') {
       readState(p.readState)
     } else if (method === 'thread/queue/changed') {
-      void fetchQueue()
+      if (queuePhase !== 'mutating') void fetchQueue()
+      else queueDirty = true
     } else if (method === 'model/rerouted' && p.turnId && typeof p.toModel === 'string') {
       emit('item', {
         kind: 'modelRerouted',
@@ -958,7 +1201,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     } else if (method === 'item/agentMessage/delta' && !hidden.has(p.itemId))
       emit('delta', { id: p.itemId, turnId: p.turnId, text: p.delta })
     else if (method === 'item/commandExecution/outputDelta')
-      emit('output', { id: p.itemId, text: p.delta, turnId: p.turnId })
+      captureOutput(p, ({ type, ...row }) => emit(type, row))
     else if (method === 'turn/plan/updated') {
       const text = [
         p.explanation,
@@ -977,6 +1220,8 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     } else if (method === 'item/plan/delta')
       emit('delta', { id: p.itemId, kind: 'plan', text: p.delta, turnId: p.turnId })
     else if (method === 'item/started' || method === 'item/completed') {
+      if (p.item.type === 'commandExecution' && method === 'item/completed')
+        terminalLines.delete(inputKey(p, p.item.id))
       if (['subAgentActivity', 'collabAgentToolCall'].includes(p.item.type)) observeChild(p.item)
       if (p.item.type === 'contextCompaction' && method === 'item/started') emit('usage')
       item(
@@ -1016,6 +1261,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         startedAt = undefined
       }
       runningTools.clear()
+      terminalLines.clear()
       const compactions = liveCompactions.get(p.turn.id)
       if (compactions) {
         liveCompactions.delete(p.turn.id)
@@ -1033,7 +1279,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       emit('done', {
         status: p.turn.status,
         turnId: p.turn.id,
-        message: p.turn.error ? failure(p.turn.error.message) : undefined,
+        message: p.turn.error ? failure(p.turn.error) : undefined,
       })
     }
     return true
@@ -1049,14 +1295,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     if (!archiveCursor || archiving) return
     archiving = true
     try {
-      const page = await call('thread/turns/list', {
-        threadId,
-        limit: 20,
-        cursor: archiveCursor,
-        sortDirection: 'desc',
-        itemsView: 'full',
-        deferImages: true,
-      })
+      const page = await readTurns(archiveCursor)
       await readCheckpoints(page.data)
       emit('archiveStart')
       for (const turn of page.data.reverse()) {
@@ -1073,14 +1312,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
     }
   }
   async function history() {
-    const page = await call('thread/turns/list', {
-      threadId,
-      limit: 20,
-      cursor,
-      sortDirection: 'desc',
-      itemsView: 'full',
-      deferImages: true,
-    })
+    const page = await readTurns(cursor, paginated)
     await readCheckpoints(page.data)
     emit('historyStart')
     if (!cursor) {
@@ -1144,26 +1376,17 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
   }
   async function listing() {
     const rows = []
-    for (const archived of [false, true]) {
-      let cursor
-      do {
-        const page = await call('thread/list', {
-          attachedToThreadId: threadId,
-          archived,
-          limit: 100,
-          cursor,
-        })
-        for (const t of page.data)
-          if (t.attachedToThreadId === threadId)
-            rows.push({
-              id: t.id,
-              // A fork's preview includes the parent's first question.
-              name: companions.get(t.id)?.title || t.name || '侧边聊天',
-              archived,
-              busy: t.status?.type === 'active',
-            })
-        cursor = page.nextCursor
-      } while (cursor)
+    for await (const { row: t, archived } of require('./codex-history.cjs').attachments(
+      call,
+      threadId,
+    )) {
+      rows.push({
+        id: t.id,
+        // A fork's preview includes the parent's first question.
+        name: companions.get(t.id)?.title || t.name || '侧边聊天',
+        archived,
+        busy: t.status?.type === 'active',
+      })
     }
     emit('sides', { rows })
     return rows
@@ -1228,7 +1451,7 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         if (msg.action === 'rename' && msg.name?.trim()) {
           await call('thread/name/set', { threadId: prior.id, name: msg.name.trim() })
           if (lease) lease.title = msg.name.trim()
-        } else if (['archive', 'unarchive', 'delete'].includes(msg.action)) {
+        } else if (['archive', 'unarchive'].includes(msg.action)) {
           lease?.child.cancelPrediction()
           await call('thread/' + msg.action, { threadId: prior.id })
           if (lease) {
@@ -1343,7 +1566,8 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
       })
       return
     }
-    const canEdit = result?.thread?.historyMode === 'paginated'
+    paginated = result?.thread?.historyMode === 'paginated'
+    const canEdit = paginated
     const discovery = environment.options || discover(call, environment.cwd)
     // TurnStart.summary is sticky. Only opt in on new, unconfigured
     // threads when this app-server actually advertises the field.
@@ -1386,6 +1610,9 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
         steer: true,
         resumeInterrupted: true,
         occurrences: true,
+        itemOutput: true,
+        compact: true,
+        stepModel: !!environment.options?.features?.has('step_model_switching'),
         prediction: !environment.noSamples,
         fork: !side,
         sideChat: !side,
@@ -1446,6 +1673,21 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
           lease.childInput.emit('line', line)
           return
         }
+        if (op === 'compact') {
+          if (!latest || active || applying || sending || requests.size || queued.length || queuePhase)
+            throw Error()
+          sending = true
+          try {
+            cancelPrediction()
+            await call('thread/compact/start', { threadId })
+          } finally {
+            sending = false
+          }
+          return
+        }
+        if (op === 'queue') return await changeQueue(msg)
+        if (op === 'stepSettings') return await switchStep(msg)
+        if (op === 'itemOutput') return await readOutput(msg)
         if (op === 'archivePage') return await archivePage()
         if (op === 'find') return await findOccurrences(msg)
         if (op === 'markRead') {
@@ -1684,7 +1926,10 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
             let discard = false
             for (const turn of loadedTurns) {
               if (turn === msg.beforeTurnId) discard = true
-              if (discard) loadedTurns.delete(turn)
+              if (discard) {
+                loadedTurns.delete(turn)
+                deferredItems.delete(turn)
+              }
             }
             images.retain(threadId, loadedTurns)
             workerTurns.clear()
@@ -1777,7 +2022,31 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
             let started
             if (msg.steer) {
               attempted = true
-              await call('turn/steer', { ...common, expectedTurnId: msg.expectedTurnId })
+              try {
+                await call('turn/steer', { ...common, expectedTurnId: msg.expectedTurnId })
+              } catch (error) {
+                // Never enqueue after a timeout, a rejection by policy, or
+                // an ambiguous receipt. A missing method did not steer.
+                if (error?.code !== -32601) throw error
+                attempted = false
+                if (
+                  !requestId ||
+                  active !== msg.expectedTurnId ||
+                  !queueEnabled ||
+                  !queueVersion ||
+                  queuePhase ||
+                  queueDirty
+                )
+                  throw error
+                attempted = true
+                const result = await call('thread/queue/add', common)
+                if (
+                  !result.queuedSubmission?.id ||
+                  result.queuedSubmission.clientUserMessageId !== requestId
+                )
+                  throw Error()
+                void fetchQueue()
+              }
             } else {
               const permission = policy.fields(msg.access, msg.mode, msg)
               if (msg.continuation) {
@@ -1909,19 +2178,24 @@ module.exports = function conversation(ws, call, input, threadId, environment, s
           await call('turn/interrupt', { threadId, turnId: active })
         } else if (op === 'decide') decide(msg)
         else throw Error('unsupported')
-      } catch {
+      } catch (err) {
         emit('notice', {
           op,
           requestId,
+          ...(op === 'compact' && err?.code === -32601 && { capabilities: { compact: false } }),
           uncertain: attempted,
           message:
-            op === 'permission' || op === 'configure'
-              ? 'Codex 未确认设置，请核对后再试'
-              : op === 'send'
-                ? attempted
-                  ? '发送未确认，请核对对话记录'
-                  : '任务状态已改变，消息未发送'
-                : '请求已失效，请检查当前对话',
+            op === 'compact'
+              ? '暂时无法压缩当前对话'
+              : op === 'queue'
+                ? '排队消息已变化，请核对后再试'
+                : op === 'permission' || op === 'configure'
+                  ? 'Codex 未确认设置，请核对后再试'
+                  : op === 'send'
+                    ? attempted
+                      ? '发送未确认，请核对对话记录'
+                      : '任务状态已改变，消息未发送'
+                    : '请求已失效，请检查当前对话',
         })
       } finally {
         if (uncheckedContext) emit('contextReceipt', { token: uncheckedContext, received: false })

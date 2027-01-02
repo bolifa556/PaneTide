@@ -515,18 +515,13 @@ fn key(task: &Task<'_>) -> String {
     );
     hash[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
-fn ask(
-    task: &Task<'_>,
-    stage: &str,
-    expected: Option<&Value>,
-    user_approved: bool,
-) -> Result<Value, String> {
+fn ask(task: &Task<'_>, stage: &str, expected: Option<&Value>) -> Result<Value, String> {
     let d = crate::servers::owner(task.app, task.owner)?;
-    d.browser.ask(&task.options.browser,json!({"stage":stage,"key":key(task),"op":task.call.tool,"args":task.call.args,"expected":expected,"userApproved":user_approved}),task.cancel)
+    d.browser.ask(&task.options.browser,json!({"stage":stage,"key":key(task),"op":task.call.tool,"args":task.call.args,"expected":expected}),task.cancel)
 }
 pub(crate) fn card(task: &Task<'_>, expected: &Value) -> Result<Output, String> {
     task.check()?;
-    let result = ask(task, "preview", Some(expected), false)?;
+    let result = ask(task, "preview", Some(expected))?;
     Ok(Output {
         text: result["pointer"].to_string(),
         image: result["image"].as_str().map(str::to_owned),
@@ -558,74 +553,12 @@ pub(super) fn plan(task: &Task<'_>) -> Result<Plan, String> {
         }
     }
 
-    if op == "browser_capture" && !task.options.capture {
-        return Err("请在浏览器控制中允许网页截图".into());
-    }
     if op == "browser_tabs" {
-        return Ok(Plan {
-            target: None,
-            confirm: false,
-            expected: None,
-        });
+        return Ok(Plan { expected: None });
     }
-    let reply = ask(task, "plan", None, false)?;
-    let origin = reply["origin"].as_str().ok_or("请检查浏览器扩展")?;
-    let mode = task.options.sites.get(origin).copied().unwrap_or_else(|| {
-        if reply["shared"] == true {
-            Access::Control
-        } else {
-            Access::Ask
-        }
-    });
-    if mode == Access::Block && op != "browser_release" {
-        return Err("此站点禁止访问".into());
-    }
-    let mutation = matches!(
-        op,
-        "browser_click"
-            | "browser_fill"
-            | "browser_key"
-            | "browser_hover"
-            | "browser_choose"
-            | "browser_upload"
-            | "browser_download"
-            | "browser_back"
-            | "browser_forward"
-            | "browser_reload"
-            | "browser_close"
-    );
-    if mutation && mode == Access::Read {
-        return Err("此站点仅允许读取".into());
-    }
-    let safe = matches!(op, "browser_release" | "browser_select");
-    let label = reply["label"].as_str().unwrap_or("");
-    let confirm = !safe
-        && (mode == Access::Ask
-            || (op == "browser_click"
-                && (!reply["navigation"].as_bool().unwrap_or(false) || super::sensitive(label)))
-            || matches!(
-                op,
-                "browser_upload"
-                    | "browser_download"
-                    | "browser_key"
-                    | "browser_choose"
-                    | "browser_back"
-                    | "browser_forward"
-                    | "browser_reload"
-                    | "browser_close"
-            )
-            || (op == "browser_open" && mode != Access::Control));
-    let target = format!(
-        "{} · {origin} {label}",
-        if task.options.browser == "edge" {
-            "Edge"
-        } else {
-            "Chrome"
-        }
-    );
+    let reply = ask(task, "plan", None)?;
+    reply["origin"].as_str().ok_or("请检查浏览器扩展")?;
     Ok(Plan {
-        target: Some(target),
-        confirm,
         expected: Some(reply),
     })
 }
@@ -638,7 +571,7 @@ fn upload(task: &Task<'_>, plan: &Plan) -> Result<Value, String> {
     use std::os::unix::fs::OpenOptionsExt;
     use tauri_plugin_dialog::DialogExt;
     let expected = plan.expected.as_ref().ok_or("网页尚未确认")?;
-    if !plan.confirm || !expected["doc"].is_string() {
+    if !expected["doc"].is_string() {
         return Err("请选择网页上传控件".into());
     }
     let origin = expected["origin"].as_str().ok_or("网页地址已变化")?;
@@ -691,7 +624,7 @@ fn upload(task: &Task<'_>, plan: &Plan) -> Result<Value, String> {
             }
         }
         let part = json!({"id":id,"name":file_name,"size":meta.len(),"offset":offset,"start":offset==0,"done":done,"content":STANDARD.encode(&buf[..count])});
-        let r=d.browser.ask(&task.options.browser,json!({"stage":"run","key":key(task),"op":"browser_upload","args":task.call.args,"expected":expected,"userApproved":true,"upload":part}),task.cancel)?;
+        let r=d.browser.ask(&task.options.browser,json!({"stage":"run","key":key(task),"op":"browser_upload","args":task.call.args,"expected":expected,"upload":part}),task.cancel)?;
         if done {
             return Ok(r);
         }
@@ -702,7 +635,7 @@ pub(super) fn run(task: &Task<'_>, plan: Plan) -> Result<Output, String> {
     let result = if task.call.tool == "browser_upload" {
         upload(task, &plan)?
     } else {
-        ask(task, "run", plan.expected.as_ref(), plan.confirm)?
+        ask(task, "run", plan.expected.as_ref())?
     };
     let image = if task.call.tool == "browser_capture" {
         let bytes = result["image"]

@@ -409,6 +409,8 @@ export async function mockIpc(page: Page) {
           case 'drag_window':
             w.windowDrags = (w.windowDrags || 0) + 1
             return
+          case 'server_ping':
+            return w.serverPing ?? 18
           case 'ssh_alive':
             return !w.deadMaster
           case 'bootstrap':
@@ -618,6 +620,7 @@ export async function mockIpc(page: Page) {
                       ? { nativeDelete: w.nativeDelete }
                       : {
                           recoverable: true,
+                          itemOutput: true,
                           nativeDelete: w.nativeDelete,
                           steer: true,
                           images: true,
@@ -686,6 +689,8 @@ export async function mockIpc(page: Page) {
                 if (msg.op === 'skills')
                   emit({
                     type: 'commands',
+                    side: msg.side,
+                    target: msg.target,
                     skills: [
                       { name: 'daily-review', label: 'Daily review', description: '检查今天的改动' },
                       { name: 'deploy-preview', label: 'deploy-preview' },
@@ -725,7 +730,7 @@ export async function mockIpc(page: Page) {
                     type: 'loaded',
                     side: true,
                     target: msg.text ? 's1' : msg.id,
-                    capabilities: { steer: true, images: true, files: true },
+                    capabilities: { steer: true, images: true, files: true, skills: true },
                     config: {
                       model: 'GPT-5.5',
                       effort: 'high',
@@ -1197,11 +1202,17 @@ export async function mockIpc(page: Page) {
             ;(w.checkedRemovals ??= []).push(args)
             if (w.blockRemoval === args.chatId) throw '对话正在使用'
             return
+          case 'delete_companion':
+            ;(w.removedSides ??= []).push(args)
+            if (w.offlineSide) throw '设备离线'
+            w.sideRows = w.sideRows?.filter((x: any) => x.id !== args.child)
+            return
           case 'delete_chat': {
             if (w.deletionGate) await w.deletionGate
             ;(w.removalTrace ??= []).push('delete')
             w.deleteCalls = (w.deleteCalls || 0) + 1
             ;(w.deletions ??= []).push(args)
+            if (w.deleteError) throw w.deleteError
             if (w.failDeleteAt === w.deleteCalls) throw '测试设备连接已断开'
             if (w.failDelete) throw '此对话正在另一台设备上使用'
             w.deleted = args
@@ -1271,9 +1282,13 @@ export async function mockIpc(page: Page) {
                 (!before || entry.n < before) &&
                 (!status || entry.status === status) &&
                 ((!entry.title && tools.includes(entry.tool)) ||
-                  [entry.title, entry.project, entry.from || label, entry.reason].some((v) =>
-                    v?.toLowerCase().includes(text.toLowerCase()),
-                  )),
+                  [
+                    entry.title,
+                    entry.project,
+                    entry.from || label,
+                    entry.reason,
+                    ...Object.values(entry.args ?? {}),
+                  ].some((v: any) => v?.toLowerCase().includes(text.toLowerCase()))),
             )
             if (w.slowHistory === text) await new Promise((r) => setTimeout(r, 460))
             return {
@@ -1351,6 +1366,10 @@ export async function mockIpc(page: Page) {
             )
           case 'removed_chats':
             w.removedCheck = args.ids
+            if (args.nativeOnly) {
+              w.purgeCheck = args.ids
+              return { purged: w.confirmPurged || [] }
+            }
             return w.confirmRemoved || []
           case 'sync_history': {
             if (w.exchange) return w.exchange(args)
@@ -1540,6 +1559,17 @@ export async function mockIpc(page: Page) {
             return
           }
           case 'station_index': {
+            if (args.input.op?.startsWith('server')) (w.sharedInspections ??= []).push(args.input.op)
+            if (args.input.op === 'serverInfo') return w.sharedDetails
+            if (args.input.op === 'serverRuntime') return w.sharedDetails?.runtime
+            if (args.input.op === 'serverUsage') return w.sharedDetails?.usage
+            if (args.input.op === 'serverPing') {
+              const ssh = w.sharedDetails?.latency
+              const link = w.stations?.find((d: any) => d.id === args.device)?.latency
+              if (ssh != null && link != null)
+                await new Promise((resolve) => setTimeout(resolve, ssh + link))
+              return ssh
+            }
             if (args.input.op === 'checkRemove') return
             if (args.input.op === 'removedChats')
               return args.input.ids.filter((id: string) => w.personalDelete?.id === id)
@@ -1633,7 +1663,6 @@ export async function mockIpc(page: Page) {
             const kind = args.plugin
             if (args.action === 'install') {
               const defaults = {
-                terminalPolicy: 'risk',
                 browser: '',
                 browsers: [] as string[],
                 terminalEnabled: kind === 'terminal',
@@ -1659,7 +1688,7 @@ export async function mockIpc(page: Page) {
                 !preparing[kind] ||
                 (kind === 'browser'
                   ? !w.browserConnected
-                  : w.accessibility === false || !Object.keys(preparing[kind].apps).length)
+                  : w.accessibility === false)
               )
                 throw '尚未授权'
               localPackages[kind] = preparing[kind]

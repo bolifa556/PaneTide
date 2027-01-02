@@ -1,10 +1,11 @@
 """One local, non-exportable signing identity per developer Mac.
 
 Run with --setup once. Packaging never creates or rotates an identity. The
-pinned requirement is also what a Keychain ACL checks after an app update.
+reader is signed independently because macOS also checks the code hash.
 """
 
 import hashlib
+import json
 import os
 import plistlib
 import re
@@ -137,6 +138,7 @@ def sign(path, identifier, keychain, leaf):
     run(
         SIGN,
         "--force",
+        *(["--options", "runtime"] if not identifier.endswith(".network") else []),
         "--sign",
         leaf,
         "--keychain",
@@ -153,8 +155,41 @@ def sign(path, identifier, keychain, leaf):
         sys.exit("应用签名要求发生变化，已停止发布")
 
 
+def build_vault(path, signing, parent=BUNDLE, test_chain=None):
+    keychain, leaf = signing
+    source = Path(__file__).resolve().parents[1] / "src-tauri/src/platform/keychain.m"
+    if test_chain and parent == BUNDLE:
+        sys.exit("测试程序不能使用正式标识")
+    rule = f'identifier "{parent}" and certificate leaf = H"{leaf}"'
+    run(
+        "xcrun",
+        "clang",
+        "-Os",
+        "-mmacosx-version-min=13.0",
+        "-fobjc-arc",
+        "-framework",
+        "Security",
+        "-framework",
+        "Foundation",
+        "-Wno-deprecated-declarations",
+        "-DPT_VAULT_PARENT=" + json.dumps(rule),
+        *(["-DPT_TEST_KEYCHAIN=" + json.dumps(str(test_chain))] if test_chain else []),
+        source,
+        "-o",
+        path,
+    )
+    sign(path, parent + ".vault", keychain, leaf)
+    info = subprocess.check_output(
+        [SIGN, "-d", "--verbose=4", path], stderr=subprocess.STDOUT
+    )
+    return re.search(rb"^CDHash=([a-f0-9]{40})$", info, re.M)[1].decode()
+
+
 if __name__ == "__main__":
     os.umask(0o077)
+    if len(sys.argv) == 3 and sys.argv[1] == "--vault":
+        print(build_vault(Path(sys.argv[2]), identity()))
+        sys.exit()
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 scripts/sign-macos.py --setup | path/to/PaneTide.app")
     if sys.argv[1] == "--setup":
@@ -165,4 +200,8 @@ if __name__ == "__main__":
         info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
         if app.name != "PaneTide.app" or info.get("CFBundleIdentifier") != BUNDLE:
             sys.exit("只允许签署 PaneTide.app")
+        if (BUNDLE + ".vault").encode() not in (
+            app / "Contents/MacOS/panetide"
+        ).read_bytes():
+            sys.exit("缺少稳定的钥匙串组件，请使用 scripts/build-macos.sh 重新构建")
         sign(app, BUNDLE, *identity())

@@ -85,16 +85,6 @@
 .field .icon {
   margin-right: -5px;
 }
-.advanced {
-  margin: -1px 0 0;
-  color: var(--sub);
-  justify-content: start;
-  font-size: 12px;
-}
-.advanced span {
-  margin-left: auto;
-  color: var(--muted);
-}
 .submit {
   width: 100%;
   background: var(--accent);
@@ -114,8 +104,7 @@
 .submit:hover {
   filter: brightness(1.06);
 }
-.login-box .field-feedback,
-.create-note {
+.login-box .field-feedback {
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -125,9 +114,6 @@
   color: var(--danger);
   max-height: 88px;
   overflow: auto;
-}
-.create-note {
-  color: var(--sub);
 }
 @media (max-height: 720px) {
   .login-page {
@@ -280,17 +266,4 @@
 }
 .local-account .directory-row {
   width: 100%;
-}
-.runtime-unavailable {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px 0;
-  color: var(--sub);
-  font-size: 13px;
-}
-.runtime-unavailable .remote-action {
-  color: var(--accent);
 }

@@ -103,6 +103,75 @@ with loopback() as (work, home, sock, env):
                         takeover=False,
                     )
                     assert mapping.exists() and lease.exists()
+                    if native:
+                        # The exact SSH runtime, with a private daemon. Never
+                        # provide a thread path or issue a provider request.
+                        with subprocess.Popen(
+                            [sys.executable, script, "search", packed],
+                            cwd=work,
+                            env=env,
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            bufsize=0,
+                        ) as reader:
+                            reader.stdin.write(
+                                json.dumps(
+                                    {
+                                        "codex": exe,
+                                        "ids": [[str(key), thread]],
+                                        "query": "disposable",
+                                    }
+                                ).encode()
+                                + b"\n"
+                            )
+                            assert reader.wait(12) == 0, reader.stderr.read(512)
+                            lines = reader.stdout.read().splitlines()
+                            assert lines[0].startswith(b"PT_PROGRESS "), lines
+                            found = json.loads(lines[-1])[str(key)]
+                            assert (
+                                found[0]["user"] and found[0]["turn"] and found[0]["id"]
+                            ), found
+                            print(
+                                "PASS native search stream and verified user message location"
+                            )
+                        live.stdin.write(
+                            b'{"op":"side","fresh":true,"text":"temporary side","requestId":"s"}\n'
+                        )
+                        side = event(live, "selected")["id"]
+                        assert event(live, "done")["side"]
+                        live.stdin.write(
+                            json.dumps(
+                                {"op": "side", "action": "release", "id": side}
+                            ).encode()
+                            + b"\n"
+                        )
+                        live.stdin.write(b'{"op":"sides"}\n')
+                        assert any(
+                            r["id"] == side for r in event(live, "sides")["rows"]
+                        )
+                        child = {
+                            "id": str(key),
+                            "codex": exe,
+                            "thread": thread,
+                            "companion": side,
+                        }
+                        assert removed(dict(child, companion=thread))[0] != 0
+                        assert removed(dict(child, thread=str(uuid.uuid4())))[0] != 0
+                        assert list(home.rglob(f"rollout-*{side}.jsonl"))
+                        for _ in range(2):
+                            result = removed(child)
+                            assert result[:2] == (0, b"companion-deleted"), result
+                        assert not list(home.rglob(f"rollout-*{side}.jsonl"))
+                        assert mapping.exists() and lease.exists()
+                        live.stdin.write(
+                            b'{"op":"send","text":"still here","requestId":"b"}\n'
+                        )
+                        assert event(live, "done")["status"] == "completed"
+                        print(
+                            "PASS companion-only removal, wrong target rejected, retry idempotent, original writer remains active",
+                            flush=True,
+                        )
                     foreign = removed(dict(req, owner=str(uuid.uuid4())))
                     print("Another owner:", foreign, flush=True)
                     assert foreign[0] and mapping.exists()

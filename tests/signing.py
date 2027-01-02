@@ -30,25 +30,49 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="panetide-keys-") as directo
     probe = contents / "MacOS" / "probe"
     probe.parent.mkdir(parents=True)
     (contents / "Resources").mkdir()
-    source = temp / "probe.c"
-    source.write_text(r"""
-#include <Security/Security.h>
-#include <stdio.h>
-#include <string.h>
-
-int main(int argc, char **argv) {
-    if (argc != 2 || SecKeychainSetUserInteractionAllowed(false)) return 2;
-    SecKeychainRef keychain = NULL;
-    if (SecKeychainOpen(argv[1], &keychain)) return 3;
-    if (BUILD == 1)
-        return SecKeychainAddGenericPassword(keychain, 2, "qa", 4, "test", 5, "value", NULL) ? 4 : 0;
-    UInt32 size = 0;
-    void *data = NULL;
-    OSStatus result = SecKeychainFindGenericPassword(keychain, 2, "qa", 4, "test", &size, &data, NULL);
-    if (BUILD == 3) return result == errSecAuthFailed || result == errSecInteractionNotAllowed ? 0 : 5;
-    return result || size != 5 || memcmp(data, "value", 5);
+    source = temp / "probe.rs"
+    source.write_text(
+        r"""
+mod storage {
+    pub fn location() -> Option<std::path::PathBuf> {std::env::current_dir().ok()}
 }
-""")
+#[path="VAULT_FILE"]
+mod vault;
+fn main(){
+    let build=env!("QA_BUILD");
+    println!("build {build}");
+    for (service,key,kind) in [
+        ("dev.panetide.desktop.node.v1","00000000-0000-4000-8000-000000000001",1u8),
+        ("dev.panetide.desktop.node.v1","00000000-0000-4000-8000-000000000001.internet",2),
+        ("dev.panetide.desktop.login.v1","00000000-0000-4000-8000-000000000002",3)
+    ]{
+        let value=vec![kind; 32];
+        match build {
+            "1"=>{
+                assert!(vault::read(service,key).unwrap().is_none());
+                vault::save(service,key,&value).unwrap();
+            },
+            "2"=>{
+                assert_eq!(vault::read(service,key).unwrap().unwrap(),value);
+                vault::save(service,key,&[0,kind,0]).unwrap();
+                assert_eq!(vault::read(service,key).unwrap().unwrap(),[0,kind,0]);
+            },
+            "3"=>{
+                assert!(vault::read(service,key).is_err());
+                assert!(vault::save(service,key,&[1,2,3]).is_err());
+                assert!(vault::remove(service,key).is_err());
+            },
+            "4"=>{
+                assert_eq!(vault::read(service,key).unwrap().unwrap(),[0,kind,0]);
+                vault::remove(service,key).unwrap();
+                assert!(vault::read(service,key).unwrap().is_none());
+            },
+            _=>unreachable!(),
+        }
+    }
+}
+""".replace("VAULT_FILE", str(root / "src-tauri/src/platform/macos_vault.rs"))
+    )
     before = subprocess.check_output([security, "list-keychains", "-d", "user"])
     try:
         subprocess.run(
@@ -64,7 +88,29 @@ int main(int argc, char **argv) {
             # Default tests never ask the login keychain for a signing key.
             cert = signing["generate"](chain)
             identity = chain, hashlib.sha1(cert).hexdigest()
-        for build in (1, 2, 3):
+        client = temp / "client.o"
+        subprocess.run(
+            [
+                "xcrun",
+                "clang",
+                "-c",
+                "-fobjc-arc",
+                root / "src-tauri/src/platform/keychain.m",
+                "-o",
+                client,
+            ],
+            check=True,
+        )
+        builds = set()
+        first_hash = None
+        for build in (1, 2, 3, 4):
+            reader = temp / f"build-{build}" / "PaneTide Keychain"
+            reader.parent.mkdir()
+            code_hash = signing["build_vault"](reader, identity, bundle, chain)
+            if first_hash is None:
+                first_hash = code_hash
+            assert first_hash == code_hash
+            print("reader", code_hash, flush=True)
             # Exercise a real .app designated requirement across binary,
             # resources and version changes at the same install location.
             info = {
@@ -78,15 +124,24 @@ int main(int argc, char **argv) {
             (contents / "Resources" / "version.txt").write_text(f"build {build}")
             subprocess.run(
                 [
-                    "clang",
-                    f"-DBUILD={build}",
-                    "-framework",
-                    "Security",
-                    "-Wno-deprecated-declarations",
+                    "rustc",
+                    "--edition=2021",
                     source,
                     "-o",
                     probe,
+                    "-C",
+                    f"link-arg={client}",
+                    "-l",
+                    "framework=Security",
+                    "-l",
+                    "framework=Foundation",
                 ],
+                env=dict(
+                    os.environ,
+                    QA_BUILD=str(build),
+                    PANETIDE_VAULT=str(reader),
+                    PANETIDE_VAULT_HASH=code_hash,
+                ),
                 check=True,
             )
             if build == 3:
@@ -96,6 +151,8 @@ int main(int argc, char **argv) {
                         "--force",
                         "--sign",
                         "-",
+                        "--options",
+                        "runtime",
                         "--identifier",
                         bundle,
                         app,
@@ -104,7 +161,26 @@ int main(int argc, char **argv) {
                 )
             else:
                 signing["sign"](app, bundle, *identity)
-            subprocess.run([probe, chain], check=True, timeout=8)
+            digest = hashlib.sha256(probe.read_bytes()).digest()
+            assert digest not in builds
+            builds.add(digest)
+            if build == 2:
+                # A cleared application directory must not require a new identity.
+                (temp / "PaneTide Keychain").unlink()
+            if build == 4:
+                (temp / "PaneTide Keychain").chmod(0o600)
+            subprocess.run([probe], cwd=temp, check=True, timeout=12)
+            assert (temp / "PaneTide Keychain").read_bytes() == reader.read_bytes()
+            assert (
+                subprocess.run(
+                    [reader],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=3,
+                    check=False,
+                ).returncode
+                == 1
+            )
     finally:
         if chain.is_file():
             subprocess.run([security, "delete-keychain", chain], check=True)

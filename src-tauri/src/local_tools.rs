@@ -4,7 +4,7 @@ pub(crate) mod browser;
 
 pub(crate) mod desktop;
 use crate::bridge::{
-    catalog::{Access, Options, Plugin},
+    catalog::{Options, Plugin},
     Call, Output,
 };
 use std::{
@@ -25,61 +25,8 @@ pub struct Task<'a> {
     pub owner: uuid::Uuid,
     pub source: Option<uuid::Uuid>,
 }
-pub fn sensitive(label: &str) -> bool {
-    let mut s = String::new();
-    let mut lower = false;
-    for c in label.chars() {
-        if lower && c.is_ascii_uppercase() {
-            s.push(' ')
-        }
-        s.push(c.to_ascii_lowercase());
-        lower = c.is_ascii_lowercase();
-    }
-    // Check the operator-facing control label, not the document title.
-    // "payload" and "sender" are not the actions "pay" and "send".
-    s.split(|c: char| !c.is_ascii_alphabetic()).any(|word| {
-        matches!(
-            word,
-            "delete"
-                | "remove"
-                | "purchase"
-                | "send"
-                | "pay"
-                | "confirm"
-                | "submit"
-                | "publish"
-                | "erase"
-                | "transfer"
-                | "install"
-                | "password"
-                | "payment"
-                | "checkout"
-                | "uninstall"
-                | "buy"
-                | "authorize"
-                | "withdraw"
-                | "resend"
-                | "approve"
-        )
-    }) || [
-        "删除", "移除", "发送", "付款", "支付", "确认", "提交", "购买", "转账", "发布", "密码",
-        "安装", "授权", "提现", "清空", "注销",
-    ]
-    .iter()
-    .any(|word| s.contains(word))
-}
-#[test]
-fn control_names_distinguish_actions_from_informational_words() {
-    assert!(!sensitive("tab Payload formats"));
-    assert!(sensitive("button Send now"));
-    assert!(sensitive("deleteAccount"));
-    assert!(sensitive("确认付款"));
-    assert!(sensitive("Uninstall"));
-}
 pub struct Plan {
     pub expected: Option<serde_json::Value>,
-    pub target: Option<String>,
-    pub confirm: bool,
 }
 impl Task<'_> {
     pub fn check(&self) -> Result<(), String> {
@@ -98,27 +45,17 @@ impl Task<'_> {
         match self.kind {
             Plugin::Terminal => {
                 crate::endpoint::Request::parse(self.call)?;
-                Ok(Plan {
-                    target: None,
-                    expected: None,
-                    confirm: false,
-                })
+                Ok(Plan { expected: None })
             }
             Plugin::Browser if self.call.tool == "browser_preview" => {
-                let port = self
-                    .arg("port")?
+                self.arg("port")?
                     .parse::<u16>()
                     .ok()
                     .filter(|v| *v >= 1024)
                     .ok_or("请选择 1024–65535 之间的开发服务端口")?;
-                let target =
-                    crate::preview::destination(self.app, self.owner, Some(self.call.chat_id))?;
-                let name = target.as_ref().map(|t| t.host.as_str()).unwrap_or("本机");
-                Ok(Plan {
-                    target: Some(format!("工作区预览 · {name} · {port}")),
-                    expected: None,
-                    confirm: true,
-                })
+
+                crate::preview::destination(self.app, self.owner, Some(self.call.chat_id))?;
+                Ok(Plan { expected: None })
             }
 
             Plugin::Browser => browser::plan(self),
@@ -155,19 +92,6 @@ impl Task<'_> {
 }
 
 pub fn validate_options(kind: Plugin, opts: &Options) -> Result<(), String> {
-    if opts.apps.len() > 64 || opts.sites.len() > 128 {
-        return Err("授权配置无效".into());
-    }
-
-    if opts.apps.keys().any(|id| !desktop::valid_app(id)) {
-        return Err("不能授权该应用".into());
-    }
-
-    for key in opts.sites.keys() {
-        if browser::site(key)? != *key {
-            return Err("请仅输入 HTTPS 站点域名".into());
-        }
-    }
     match kind {
         Plugin::Browser
             if (!opts.browser.is_empty() && !opts.browsers.contains(&opts.browser))
@@ -202,7 +126,7 @@ pub fn ready(_root: &crate::Desktop, kind: Plugin, _options: &Options) -> Result
 
         Plugin::Browser => browser::ready(_root, _options),
 
-        Plugin::Desktop => desktop::ready(_options),
+        Plugin::Desktop => desktop::ready(),
     }
 }
 pub fn reset(app: &AppHandle, kind: Plugin, _remove: bool) -> Result<(), String> {

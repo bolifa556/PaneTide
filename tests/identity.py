@@ -260,7 +260,8 @@ trust_level = "trusted"
                         # The active sandbox profile is independent of request approvals.
                         assert p["initialAccess"] == "workspace", p.get("initialAccess")
                         observer = runpy.run_path(
-                            str(root / "src-tauri/src/observe.py")
+                            str(root / "src-tauri/src/observe.py"),
+                            init_globals={"session_command": prep["session_command"]},
                         )
                         probe = observer["query_status"](
                             p["daemonSocket"], [], sys.argv[2], access_thread=t
@@ -405,6 +406,8 @@ trust_level = "trusted"
                             cli.wait(timeout=4)
     finally:
         info = daemon("version")
-        if info.get("socketPath", "").startswith(str(home) + "/"):
+        if info.get("socketPath", "").startswith(str(home) + "/") or info.get(
+            "managedCodexPath", ""
+        ).startswith(str(home) + "/"):
             daemon("stop")
         service.shutdown()

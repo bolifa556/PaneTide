@@ -641,8 +641,7 @@ body.resizing.ns * {
 .termhost .xterm-viewport {
   background: transparent !important;
 }
-.term-message,
-.screen > .opening {
+.term-message {
   position: absolute;
   inset: auto 12px 12px;
   display: flex;
@@ -720,35 +719,12 @@ body.resizing.ns * {
     margin: 4px 0 6px;
   }
 }
-.screen > .opening,
-.pt-reading > .opening {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: fit-content;
-  height: fit-content;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  background: none;
-  border: 0;
-  color: var(--muted);
-  font-size: 13px;
-  pointer-events: none;
-  animation: pt-appear 160ms 150ms backwards;
-}
 @keyframes pt-appear {
   from {
     opacity: 0;
   }
   to {
     opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .screen > .opening,
-  .pt-reading > .opening {
-    animation-duration: 1ms;
   }
 }
 .snap-guide {
@@ -896,7 +872,7 @@ body.resizing.ns * {
   background: var(--panel);
   border: 1px solid var(--line);
   padding: 20px;
-  border-radius: 16px;
+  border-radius: var(--pt-card-radius);
   box-shadow: 0 12px 64px #0003;
   outline: none;
   z-index: 52;
@@ -1236,58 +1212,11 @@ body.moving .xterm {
   background: color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
-.recovery-anchor {
-  height: 0;
+.screen > .recovery-note {
+  margin: 0 auto 8px;
+  max-width: calc(100% - 24px);
   flex: none;
-  position: relative;
-  z-index: 4;
-  pointer-events: none;
 }
-.recovery-note {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  position: absolute;
-  bottom: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100% - 22px);
-  width: max-content;
-  background: color-mix(in srgb, var(--panel) 96%, transparent);
-  color: var(--sub);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 6px 11px;
-  font-size: 12px;
-  line-height: 16px;
-  box-shadow: 0 2px 9px #0001;
-  pointer-events: auto;
-}
-.recovery-note span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.recovery-note button {
-  color: var(--accent);
-  font-weight: 550;
-  white-space: nowrap;
-}
-.recovery-note button:hover {
-  text-decoration: underline;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .recovery-note {
-    animation: recovery-in 140ms ease-out;
-  }
-}
-@keyframes recovery-in {
-  from {
-    opacity: 0;
-    translate: 0 2px;
-  }
-}
-
 .termhost .xterm-rows {
   --message-tint: var(--message-bg, color-mix(in srgb, var(--accent) 20%, transparent));
 }

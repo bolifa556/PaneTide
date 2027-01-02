@@ -380,6 +380,8 @@ pub(super) mod tests {
             signed_out: false,
             personal_workspace: "/tmp".into(),
             host_home: "/tmp".into(),
+            host_system: None,
+            versions: Default::default(),
             codex_version: "test".into(),
             catalog: None,
             target: Target::default(),

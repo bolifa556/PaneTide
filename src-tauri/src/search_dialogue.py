@@ -168,5 +168,81 @@ def matches(req):
         db.close()
 
 
-if __name__ == "__main__":
+def search_native(request):
+    """Stream only verified visible messages. Never start a daemon to search."""
+    import select
+    import subprocess
+
+    try:
+        exe = request.pop("codex")
+        socket_path = private_socket(exe, start=False)  # noqa: F821
+        sibling = Path(exe).parent / ".panetide-node"
+        node = str(sibling) if sibling.is_file() else "node"
+        cmd = session_command(node, sys.argv[2])  # noqa: F821
+        with subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+            env={k: v for k, v in os.environ.items() if not k.startswith("NODE_")},
+        ) as process:
+            try:
+                process.stdin.write(
+                    json.dumps({"socket": socket_path, "search": request}).encode()
+                    + b"\n"
+                )
+                deadline = time.monotonic() + 4
+                data = b""
+                while (remaining := deadline - time.monotonic()) > 0:
+                    ready = select.select(
+                        [process.stdout, sys.stdin], [], [], remaining
+                    )[0]
+                    if sys.stdin in ready:
+                        process.stdin.write(b"cancel\n")
+                        try:
+                            process.wait(timeout=0.6)
+                        except subprocess.TimeoutExpired:
+                            pass
+                        return {}
+                    if process.stdout not in ready:
+                        break
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    data += chunk
+                    if len(data) > 1_048_576:
+                        break
+                    while b"\n" in data:
+                        line, data = data.split(b"\n", 1)
+                        if line.startswith(b"PT_PROGRESS "):
+                            print(line.decode(), flush=True)
+                        else:
+                            result = json.loads(line)
+                            if isinstance(result, dict) and "error" not in result:
+                                return result
+                            return None
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, SystemExit):
+        pass
+    return None
+
+
+if (
+    __name__ == "__main__"
+    and "terminal_folder" in globals()
+    and sys.argv[1] == "search"
+):
+    request = json.loads(
+        getattr(sys.stdin.buffer, "raw", sys.stdin.buffer).readline(65536)
+    )
+    output = search_native(request)
+    if output is None:
+        output = matches(request)
+    print(json.dumps(output, ensure_ascii=False))
+    sys.exit(0)
+
+if __name__ == "__main__" and "terminal_folder" not in globals():
     print(json.dumps(matches(json.load(sys.stdin)), ensure_ascii=False))

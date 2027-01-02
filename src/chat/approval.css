@@ -1,7 +1,8 @@
 .thread-column.thread-approvals {
   margin: 0 auto;
   min-height: 0;
-  max-height: min(54%, max(86px, 100% - 128px));
+  flex: 0 1 auto;
+  max-height: min(72%, max(160px, 100% - 116px));
   display: flex;
   container: approval / inline-size;
 }
@@ -38,8 +39,9 @@
   flex: none;
 }
 .thread-origin > span {
-  white-space: nowrap;
+  min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 .approval-pages {
@@ -59,7 +61,7 @@
   flex-direction: column;
   gap: 7px;
   min-height: 0;
-  max-height: 320px;
+  max-height: min(420px, 56cqh);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -80,18 +82,17 @@
   font-size: 12.5px;
 }
 .approval-location {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
-.thread-approval .approval-body pre {
+.thread-approval .approval-body pre,
+.dialog.approval .approval-payload pre {
   margin: 0;
-  font: 12.5px/19px var(--mono);
+  font: var(--pt-caption-size)/19px var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 240px;
-  overflow: auto;
-  scrollbar-width: thin;
+  max-height: none;
+  overflow: visible;
 }
 .approval-preview,
 .approval-body > pre,
@@ -105,17 +106,67 @@
   background: transparent;
   border-radius: 0;
 }
-.thread-approval .approval-preview pre[data-open='false'] {
+.thread-approval .approval-preview pre[data-open='false'],
+.dialog.approval .approval-preview pre[data-open='false'] {
   max-height: 57px;
-  overflow: hidden;
+  overflow: clip;
 }
-.approval-preview button {
-  display: block;
-  margin: 4px 0 -3px auto;
+.approval-toggle {
+  flex: none;
+  min-height: 26px;
+  margin-left: auto;
   font-size: 12px;
   color: var(--sub);
   padding: 3px 7px;
   border-radius: 7px;
+}
+.approval-toggle + .approval-pages {
+  margin-left: 0;
+}
+/* Keep the draft and its controls in view. Let only the review's body
+   shrink as the dock fills, without changing the editor's expanded state. */
+.thread-approvals:has(.thread-approval:not(.plan-confirm, [hidden])) ~ .thread-foot {
+  flex-shrink: 0;
+  max-height: max(135px, 41%);
+  .thread-editor {
+    height: auto;
+  }
+  .thread-editor textarea {
+    flex: none;
+    max-height: calc(2 * var(--chat-line) + 4px);
+  }
+  .thread-files,
+  .pt-pastes {
+    max-height: 40px;
+    overflow: auto;
+    flex-wrap: nowrap;
+  }
+  [data-composer-expand-toggle] {
+    visibility: hidden;
+  }
+  .thread-editor[data-composer-expandable] :is(textarea, .thread-files, .pt-pastes) {
+    padding-right: 4px;
+  }
+}
+/* In a shallow split the review needs the space normally reserved for the
+   composer. Keep the editor mounted so the draft and undo stack survive. */
+@container chat-pane (height < 360px) {
+  .thread-column.thread-approvals:has(.thread-approval:not(.plan-confirm, [hidden])) {
+    max-height: calc(100% - 10px);
+    margin-block: 4px 6px;
+  }
+  .thread-approvals:has(.thread-approval:not(.plan-confirm, [hidden])) ~ .thread-foot {
+    display: none;
+  }
+  .thread-approval .approval-body {
+    max-height: none;
+  }
+  .thread-approval .thread-origin {
+    padding-block-start: 5px;
+  }
+  .thread-approval .pt-decisions {
+    padding-block: 5px 8px;
+  }
 }
 .pt-approval-diff summary {
   cursor: default;
@@ -213,7 +264,7 @@
   padding: 7px 10px;
   font-size: 13px;
   outline: none;
-  border-radius: 8px;
+  border-radius: var(--pt-control-radius);
   white-space: normal;
   overflow-wrap: anywhere;
 }

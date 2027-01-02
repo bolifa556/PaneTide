@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { cleanFailure, locationProblem } from '../src/InstallFeedback'
 
-test('installation diagnostics keep actionable errors and strip credentials before display and copy', () => {
+test('installation details preserve provider output, query strings and copy text', () => {
   const input = [
     'Error: 下载失败（curl 28）',
     'Authorization: Bearer test_value',
@@ -16,12 +16,12 @@ test('installation diagnostics keep actionable errors and strip credentials befo
     '目录不可写 · /Users/test/Apps',
   ].join('\n')
   const clean = cleanFailure(input)
-  expect(clean).not.toContain('test_value')
+  expect(clean).toBe(input.slice('Error: '.length))
   expect(clean).toContain('example.test/foo.tar.gz')
   expect(clean).toContain('下载失败（curl 28）')
   expect(clean).toContain('目录不可写 · /Users/test/Apps')
   expect(cleanFailure(clean)).toBe(clean)
   expect(locationProblem(clean)).toBe(true)
   expect(locationProblem('下载超时')).toBe(false)
-  expect(cleanFailure('x'.repeat(5000))).toHaveLength(3000)
+  expect(cleanFailure('x'.repeat(5000))).toHaveLength(5000)
 })

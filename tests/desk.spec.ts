@@ -81,7 +81,10 @@ test('model card, service tier, per-model effort and compact ordered menu stay o
   await page.keyboard.press('Escape')
   await model(page).click()
   await name.click()
-  expect(await page.locator('.model-options').evaluate((n) => n.scrollTop)).toBe(0)
+  const chosen = card.locator('.model-option[aria-pressed=true]')
+  await expect(chosen).toHaveText('Test model 23')
+  await expect(chosen).toBeInViewport({ ratio: 0.98 })
+  await expect(card.locator('.model-option').nth(25)).toHaveText('Test model 23')
   await expect(card.locator('.model-option').first()).toHaveText('GPT-6.3 Astra')
   await page.keyboard.press('Escape')
   expect(await page.evaluate(() => (window as any).launchCalls || [])).toEqual([])
@@ -938,4 +941,87 @@ test('button labels resist drag selection and modifiers do not draw a pointer fo
   expect(
     await composer(page).evaluate((el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart),
   ).toBe(7)
+})
+
+test('pressing between effort stops never jumps a second time on release', async ({ page }) => {
+  await login(page)
+  await newDraft(page)
+  await model(page).click()
+  const root = page.locator('.effort-slider')
+  const a = (await root.locator('i').nth(2).boundingBox())!
+  const b = (await root.locator('i').nth(3).boundingBox())!
+  const pos = async () => {
+    const el = (await root.locator('.effort-handle').boundingBox())!
+    return el.x + el.width / 2
+  }
+  const center = a.x + a.width / 2
+  await page.mouse.move(center + (b.x - a.x) * 0.39, a.y + 2)
+  await page.mouse.down()
+  await expect.poll(async () => Math.abs((await pos()) - center)).toBeLessThan(1)
+  await page.mouse.up()
+  await page.waitForTimeout(190)
+  expect(Math.abs((await pos()) - center)).toBeLessThan(1)
+  // A rail press stays a discrete choice. Moving the pointer after the
+  // animated thumb arrives must not silently turn it into another drag.
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+  await page.mouse.down()
+  await expect(root.getByRole('slider')).toHaveValue('3')
+  await page.mouse.move(center, a.y + 2)
+  await page.mouse.up()
+  await expect(model(page).locator('em')).toHaveText('极高')
+  await root.getByRole('slider').press('ArrowLeft')
+  await expect.poll(async () => Math.abs((await pos()) - center)).toBeLessThan(1)
+  const last = (await root.locator('i').last().boundingBox())!
+  const y = a.y + 2
+  await page.mouse.move(center, y)
+  await page.mouse.down()
+  await page.mouse.move(last.x + 88, y)
+  await expect(root).toHaveAttribute('data-pulling', 'true')
+  await page.mouse.move(last.x + 40, y)
+  await expect(root).not.toHaveAttribute('data-pulling')
+  await page.mouse.move(last.x + 88, y)
+  const orbit = page.locator('.persistent')
+  const display = page.locator('.model-strength')
+  const committed = model(page).locator('em')
+  await expect(orbit).toHaveAttribute('data-holding', 'true')
+  await expect(root.locator('.effort-join path')).toBeVisible()
+  const contour = (await root.locator('.effort-join path').boundingBox())!
+  const viewport = (await root.locator('.effort-join').boundingBox())!
+  expect(contour.x - viewport.x).toBeGreaterThan(2)
+  expect(contour.width).toBeGreaterThan(49)
+  expect(contour.x + contour.width).toBeLessThan(viewport.x + viewport.width - 2)
+  await expect(orbit).toHaveCSS('box-shadow', 'none')
+  await expect(display).toHaveText('Persistent')
+  await expect(committed).toHaveText('高')
+  await expect(root.locator('.effort-handle,.effort-join')).toHaveCount(0)
+  await page.mouse.up()
+  await expect(orbit).toHaveAttribute('aria-pressed', 'true')
+  await expect(committed).toHaveText('Persistent')
+  await expect(root.getByRole('slider')).toHaveAttribute('aria-valuetext', 'Persistent')
+  await orbit.click()
+  await expect(committed).toHaveText('高')
+  await orbit.click()
+  const knob = (await orbit.boundingBox())!
+  const start = knob.x + knob.width / 2
+  await page.mouse.move(start, y)
+  await page.mouse.down()
+  await page.mouse.move(start - 7, y)
+  await page.mouse.up()
+  await expect(committed).toHaveText('Persistent')
+  await page.mouse.move(start, y)
+  await page.mouse.down()
+  await page.mouse.move(start - 16, y)
+  await expect(orbit).toHaveAttribute('aria-pressed', 'false')
+  await expect(committed).toHaveText('Persistent')
+  await page.mouse.move(center, y)
+  await expect(display).toHaveText('高')
+  await page.mouse.up()
+  await expect(committed).toHaveText('高')
+  await orbit.click()
+  await expect(committed).toHaveText('Persistent')
+  await orbit.dispatchEvent('wheel', { deltaY: 30, bubbles: true, cancelable: true })
+  await expect(root.getByRole('slider')).toHaveValue('5')
+  await root.dispatchEvent('wheel', { deltaY: -30, bubbles: true, cancelable: true })
+  await expect(root.getByRole('slider')).toHaveValue('5')
+  await expect(orbit).toHaveAttribute('aria-pressed', 'false')
 })

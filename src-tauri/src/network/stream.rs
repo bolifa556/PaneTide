@@ -39,6 +39,7 @@ pub struct Link {
     pub(super) control_cards: bool,
     pub(super) choices: bool,
     pub(super) server_directory: bool,
+    pub(super) journal_notice: bool,
     tx: mpsc::Sender<Vec<u8>>,
     stop: watch::Sender<bool>,
     rtt: Arc<AtomicU64>,
@@ -80,6 +81,7 @@ impl Quality {
 #[derive(Serialize, Deserialize)]
 pub(super) enum Message {
     Info(Introduction),
+    JournalChanged(Uuid),
     Reference {
         id: String,
         item: personal::Record,
@@ -538,6 +540,7 @@ impl Node {
             control_cards,
             choices,
             server_directory,
+            journal_notice: incoming.journal_notice,
             tx,
             stop,
             rtt: Default::default(),
@@ -685,6 +688,11 @@ impl Node {
                             q.probe = None;
                         }
                     }
+                    Message::JournalChanged(chat) if link.journal_notice => {
+                        if let Some(app) = self.app.lock().unwrap().as_ref() {
+                            let _ = app.emit("journal-changed", chat);
+                        }
+                    }
                     Message::Info(intro) => {
                         intro.validate(&self.station.id)?;
                         if intro.info.id != link.peer {
@@ -775,6 +783,7 @@ mod selection_tests {
             control_cards: true,
             choices: true,
             server_directory: true,
+            journal_notice: true,
             tx,
             stop,
             rtt: Arc::new(AtomicU64::new(milliseconds)),

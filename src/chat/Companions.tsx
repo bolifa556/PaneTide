@@ -38,6 +38,7 @@ type Props = {
   agents: AgentRow[]
   shell?: () => void
   closeTab: (key: string, others?: boolean) => void
+  removeSide?: (key: string) => void
   switchTo: (key: string) => void
   inspect: () => void
   write: (cmd: { op: string; [k: string]: unknown }) => void
@@ -56,6 +57,7 @@ export function Companions({
   agents,
   shell,
   closeTab,
+  removeSide,
   switchTo,
   inspect,
   write,
@@ -67,7 +69,7 @@ export function Companions({
   const slot = useContext(CompanionSlot)
   const [open, set] = useState(false),
     [all, more] = useState(false)
-  const [edit, change] = useState<{ row: Side; action: string; value: string }>()
+  const [edit, change] = useState<{ row: Side; value: string }>()
   const list = useRef<HTMLDivElement>(null)
   const live = rows.filter((r) => !r.archived).sort((a, b) => Number(!!b.waiting) - Number(!!a.waiting))
   const unread = live.some((r) => r.unread && (!visible || r.id !== current))
@@ -86,14 +88,18 @@ export function Companions({
     else switchTo(key)
   }
   function action(row: Side, name: string) {
-    if (name === 'rename' || name === 'delete') {
-      change({ row, action: name, value: row.name })
+    if (name === 'delete') {
+      removeSide?.(row.id)
+      set(false)
+    } else if (name === 'rename') {
+      change({ row, value: row.name })
       set(true)
     } else write({ op: 'side', action: name, id: row.id })
   }
   function context(row: Side, tab = false) {
     const active = current === row.id
-    const persisted = !readOnly && !row.draft && row.id !== terminalTab.id
+    const persisted = !row.draft && row.id !== terminalTab.id && !row.id.startsWith('worker:')
+    const editable = persisted && !readOnly
     return (
       <Context.Root key={row.id} modal={false}>
         <Context.Trigger asChild>
@@ -132,10 +138,10 @@ export function Companions({
             {row.archived && !readOnly && <small>恢复</small>}
           </button>
         </Context.Trigger>
-        {(tab || persisted) && (
+        {(tab || editable || (persisted && removeSide)) && (
           <Context.Portal>
             <Context.Content className="menu">
-              {persisted && (
+              {editable && (
                 <Context.Item disabled={row.busy} onSelect={() => action(row, 'rename')}>
                   重命名
                 </Context.Item>
@@ -148,7 +154,7 @@ export function Companions({
                   )}
                 </>
               )}
-              {persisted && (
+              {editable && (
                 <>
                   <Context.Separator />
                   <Context.Item
@@ -157,14 +163,16 @@ export function Companions({
                   >
                     {row.archived ? '恢复' : '归档'}
                   </Context.Item>
-                  <Context.Item
-                    disabled={row.busy || row.waiting}
-                    className="danger"
-                    onSelect={() => action(row, 'delete')}
-                  >
-                    删除
-                  </Context.Item>
                 </>
+              )}
+              {persisted && removeSide && (
+                <Context.Item
+                  disabled={row.busy || row.waiting}
+                  className="danger"
+                  onSelect={() => action(row, 'delete')}
+                >
+                  删除
+                </Context.Item>
               )}
             </Context.Content>
           </Context.Portal>
@@ -209,29 +217,23 @@ export function Companions({
               <form
                 onSubmit={(e) => {
                   e.preventDefault()
-                  write({ op: 'side', action: edit.action, id: edit.row.id, name: edit.value.trim() })
+                  write({ op: 'side', action: 'rename', id: edit.row.id, name: edit.value.trim() })
                   change(undefined)
                   set(false)
                 }}
               >
-                <p>{edit.action === 'delete' ? '删除侧聊及其原始记录？' : '重命名侧边聊天'}</p>
-                {edit.action !== 'delete' && (
-                  <input
-                    autoFocus
-                    value={edit.value}
-                    onChange={(e) => change({ ...edit, value: e.target.value })}
-                  />
-                )}
+                <p>重命名侧边聊天</p>
+                <input
+                  autoFocus
+                  value={edit.value}
+                  onChange={(e) => change({ ...edit, value: e.target.value })}
+                />
                 <div>
                   <button type="button" onClick={() => change(undefined)}>
                     取消
                   </button>
-                  <button
-                    className={edit.action === 'delete' ? 'danger' : ''}
-                    type="submit"
-                    disabled={!edit.value.trim()}
-                  >
-                    {edit.action === 'delete' ? '确认删除' : '保存'}
+                  <button type="submit" disabled={!edit.value.trim()}>
+                    保存
                   </button>
                 </div>
               </form>

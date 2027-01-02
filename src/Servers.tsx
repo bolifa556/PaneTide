@@ -2,10 +2,8 @@ import { useState } from 'react'
 import { MessageCircle, ChevronRight, FolderClosed, LoaderCircle, Plus, Server } from 'lucide-react'
 import { HoverCard } from 'radix-ui'
 import type { Model } from './useWorkspace'
-import { agentTitle } from './agents'
-import { AgentEditor } from './AgentEditor'
-import { serverAddress, serverKey } from './useStations'
-import { SettingLine } from './SettingLine'
+import { agentTitle, serverAddress } from './agents'
+import { sharedHost, useServerInfo } from './serverInfo'
 import type { Chat } from './types'
 import { agentName } from './useServers'
 import { slotOf } from './routes'
@@ -39,76 +37,6 @@ export function Location({ m, id, path, chat }: { m: Model; id: string; path: st
   )
 }
 
-export function sharedHost(m: Model, id: string, program?: string) {
-  const r = m.servers.records.get(id)
-  if (!r) return
-  return m.stations.list.find(
-    (d) =>
-      d.online &&
-      d.agents.some(
-        (p) =>
-          !p.problem &&
-          p.server &&
-          serverKey(p.server) === serverKey(r) &&
-          (!program || p.key === 'ssh:' + program),
-      ),
-  )
-}
-export function SyncedServer({ m }: { m: Model }) {
-  const { servers, scope } = m
-  const info = servers.records.get(scope)!
-  const [busy, setBusy] = useState(false)
-  const local = servers.saved.some((s) => s.id === scope && !s.station)
-  async function connect() {
-    setBusy(true)
-    try {
-      if (local) await servers.connect(scope)
-      else await servers.connectRegistered(info)
-    } catch (e) {
-      m.setToast(String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="remote-detail">
-      <section className="remote-group">
-        <div className="server-heading">
-          <h3>SSH 连接</h3>
-          <ServerStatus m={m} id={scope} />
-        </div>
-        <div className="remote-card">
-          <SettingLine name="主机">{serverAddress(info)}</SettingLine>
-          <SettingLine name="SSH 用户">{info.user}</SettingLine>
-          {info.directory && <SettingLine name="默认工作目录">{info.directory}</SettingLine>}
-          <button className="remote-action" disabled={busy} onClick={() => void connect()}>
-            {busy ? <LoaderCircle className="spin" /> : null}在本机连接
-          </button>
-        </div>
-      </section>
-      <section className="remote-group">
-        <h3>Agent 列表</h3>
-        <div className="remote-card">
-          {Object.entries(info.programs).map(([instance, kind]) => {
-            const peer = sharedHost(m, scope, instance)
-            const key = 'ssh:' + instance
-            return (
-              <AgentEditor
-                key={instance}
-                m={m}
-                readOnly
-                device={peer ? { id: peer.id, key } : undefined}
-                candidate={{ name: agentTitle(kind), kind, path: '', version: '', problem: '' }}
-              />
-            )
-          })}
-          {!Object.keys(info.programs).length && <p className="quiet">尚未添加 Agent</p>}
-        </div>
-      </section>
-    </div>
-  )
-}
-
 export function ServerStatus({ m, id }: { m: Model; id: string }) {
   const s = m.servers
   const c = s.get(id)?.c
@@ -130,9 +58,9 @@ export function ServerStatus({ m, id }: { m: Model; id: string }) {
   )
 }
 
-export function ServerRow({ m, id }: { m: Model; id: string }) {
+function ServerRow({ m, id }: { m: Model; id: string }) {
   const s = m.servers
-  const saved = s.saved.find((x) => x.id === id)
+  const { saved, system } = useServerInfo(m, id)
   const c = s.get(id)?.c
   const r = s.records.get(id)
   const address = r ? serverAddress(r) : saved?.address
@@ -148,7 +76,14 @@ export function ServerRow({ m, id }: { m: Model; id: string }) {
       <Server />
       <span>
         <b>{s.name(id)}</b>
-        <small>{address && address !== s.name(id) && user ? user + '@' + address : user || 'SSH'}</small>
+        <small>
+          {[
+            system?.name,
+            address && address !== s.name(id) && user ? user + '@' + address : user || 'SSH',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </small>
       </span>
       <ServerStatus m={m} id={id} />
       <ChevronRight />
@@ -194,15 +129,7 @@ export function Servers({ m }: { m: Model }) {
   )
 }
 
-export function PaneInfo({
-  m,
-  chat,
-  children,
-}: {
-  m: Model
-  chat: import('./types').Chat
-  children: React.ReactElement
-}) {
+export function PaneInfo({ m, chat, children }: { m: Model; chat: Chat; children: React.ReactElement }) {
   if (m.servers.list.length === 1 && !chat.workspace) return children
   return (
     <HoverCard.Root openDelay={540} closeDelay={100}>

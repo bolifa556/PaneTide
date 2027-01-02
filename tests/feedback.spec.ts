@@ -74,11 +74,11 @@ test('compact update failure and long diagnostics are legible in all five palett
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    await expect(line.locator('.failure-details')).not.toContainText('private-example')
+    await expect(line.locator('.failure-details')).toContainText('Authorization: Bearer private-example')
     await line.getByLabel('复制详情').click()
     const copied = await page.evaluate(() => (window as any).copiedDetails)
     expect(copied).toContain('ETIMEDOUT')
-    expect(copied).not.toContain('private-example')
+    expect(copied).toBe(await page.evaluate(() => (window as any).updateError))
     await line.evaluate((el) =>
       el
         .getAnimations({ subtree: true })

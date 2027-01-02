@@ -67,8 +67,6 @@ def public_history(rows, session=""):
                 output=text,
                 checkpoint=checkpoint,
             )
-        if len(json.dumps(item, ensure_ascii=False).encode()) > 800000:
-            raise ValueError("native entry cannot be represented in one packet")
         yield item
 
 

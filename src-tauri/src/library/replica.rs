@@ -19,7 +19,7 @@ struct Index {
     files: BTreeMap<String, String>,
     lengths: BTreeMap<String, usize>,
 }
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 struct Room {
     id: String,
     complete: bool,
@@ -320,6 +320,155 @@ fn part(h: &str, n: usize) -> String {
     format!("{h}-{n}")
 }
 type SendRequest<'a> = dyn Fn(Value) -> Result<Value, String> + 'a;
+fn publish(
+    index: &Index,
+    previous: &Index,
+    known: Option<&str>,
+    batch: BTreeMap<String, String>,
+    send: &SendRequest,
+) -> Result<(String, String), String> {
+    let remove: Vec<_> = previous
+        .lengths
+        .iter()
+        .filter(|(k, _)| !index.lengths.contains_key(*k))
+        .flat_map(|(k, n)| (0..n.div_ceil(SIZE)).map(move |i| part(k, i)))
+        .collect();
+
+    let head = index.encoded()?;
+    let version = digest(head.as_bytes());
+    let reply =
+        send(json!({"v":version,"head":head,"put":batch,"remove":remove,"expected":known}))?;
+    if reply["ok"] != true {
+        return Err(CHANGED.into());
+    }
+    Ok((version, head))
+}
+fn fetch_missing(
+    index: &Index,
+    next: &Index,
+    v: &str,
+    send: &SendRequest,
+) -> Result<HashMap<String, Vec<u8>>, String> {
+    let mut incoming = HashMap::new();
+    let local = index.keys().collect::<std::collections::HashSet<_>>();
+    let mut parts = Vec::new();
+    let mut length = 0;
+    let fetch = |keys: &[String], out: &mut HashMap<String, Vec<u8>>| -> Result<(), String> {
+        let data = send(json!({"get":keys,"expected":v}))?;
+        let values = data["data"]
+            .as_array()
+            .filter(|r| r.len() == keys.len())
+            .ok_or(CHANGED)?;
+        for (k, encoded) in keys.iter().zip(values) {
+            let chunk = encoded
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= SIZE)
+                .ok_or("缺少部分聊天记录")?;
+            out.entry(k[..64].to_string())
+                .or_default()
+                .extend_from_slice(chunk.as_bytes());
+        }
+        Ok(())
+    };
+    for (h, n) in &next.lengths {
+        if local.contains(h) {
+            continue;
+        }
+        for i in 0..n.div_ceil(SIZE) {
+            let part_len = SIZE.min(n - i * SIZE);
+            if length + part_len > LIMIT || parts.len() >= 512 {
+                fetch(&parts, &mut incoming)?;
+                parts.clear();
+                length = 0;
+            }
+            parts.push(part(h, i));
+            length += part_len;
+        }
+    }
+    if !parts.is_empty() {
+        fetch(&parts, &mut incoming)?
+    }
+    for (h, bytes) in &mut incoming {
+        if next.lengths.get(h) != Some(&bytes.len()) {
+            return Err("聊天记录分块不完整".into());
+        }
+        *bytes = unpack(std::str::from_utf8(bytes).map_err(reason)?)?;
+        if digest(bytes) != *h {
+            return Err("记录校验失败，已保留本机数据".into());
+        }
+    }
+    Ok(incoming)
+}
+
+// Remove only the selected companion from the latest remote snapshot. A
+// concurrent writer may have appended unrelated turns since we went offline.
+// Do not advance its bookmark or publish a stale copy of the main chat.
+fn retire_room(
+    lib: &Library,
+    path: &Path,
+    chat: &str,
+    room: &str,
+    send: &SendRequest,
+) -> Result<bool, String> {
+    if room.is_empty() {
+        return Err("缺少侧聊编号".into());
+    }
+    let current = send(json!({"inspect":true,"known":null}))?;
+    if current["current"] == true {
+        return Ok(false);
+    }
+    let version = current["v"].as_str().ok_or(CHANGED)?;
+    let head = current["head"].as_str().ok_or(CHANGED)?;
+    let previous = Index::decode(version, head)?;
+    if !previous.rooms.iter().any(|r| r.id == room) {
+        return Ok(false);
+    }
+    let mut next = Index {
+        rooms: previous
+            .rooms
+            .iter()
+            .filter(|r| r.id != room)
+            .cloned()
+            .collect(),
+        ..Default::default()
+    };
+    for (_, hash) in next.rooms.iter().flat_map(|r| &r.turns) {
+        next.lengths.insert(hash.clone(), previous.lengths[hash]);
+    }
+    if !previous.files.is_empty() {
+        // Only read missing turn metadata, never attachment bytes.
+        let local = lib.access(path, |db| Index::load(db, chat))?;
+        let incoming = fetch_missing(&local, &next, version, send)?;
+        let names=lib.access(path,|db|{
+            let mut names=std::collections::HashSet::new();
+            let mut refs=db.prepare_cached("SELECT f.name,t.digest FROM file_refs f JOIN turns t USING(chat,room,turn) WHERE f.chat=?")?;
+            for row in refs.query_map([chat],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?{
+                let (name,hash)=row?;
+                if next.lengths.contains_key(&hash){names.insert(name);}
+            }
+            for bytes in incoming.values(){
+                let items:Vec<Value>=serde_json::from_slice(bytes).map_err(|_|rusqlite::Error::InvalidQuery)?;
+                names.extend(file_keys(&items));
+            }
+            Ok(names)
+        })?;
+        for (name, hash) in &previous.files {
+            if names.contains(name) {
+                next.files.insert(name.clone(), hash.clone());
+                next.lengths.insert(hash.clone(), previous.lengths[hash]);
+            }
+        }
+    }
+    let (v, updated) = publish(&next, &previous, Some(version), BTreeMap::new(), send)?;
+    lib.access(path, |db| {
+        db.execute(
+            "UPDATE bookmarks SET version=?,head=? WHERE chat=? AND version=?",
+            params![v, updated, chat, version],
+        )?;
+        Ok(())
+    })?;
+    Ok(true)
+}
 fn run(
     lib: &Library,
     path: &Path,
@@ -377,20 +526,8 @@ fn run(
                 bytes += chunk.len()
             }
         }
-        let remove: Vec<_> = previous
-            .lengths
-            .iter()
-            .filter(|(k, _)| !lengths.contains_key(*k))
-            .flat_map(|(k, n)| (0..n.div_ceil(SIZE)).map(move |i| part(k, i)))
-            .collect();
         index.lengths = lengths;
-        let head = index.encoded()?;
-        let version = digest(head.as_bytes());
-        let reply =
-            send(json!({"v":version,"head":head,"put":batch,"remove":remove,"expected":known}))?;
-        if reply["ok"] != true {
-            return Err(CHANGED.into());
-        }
+        let (version, head) = publish(&index, &previous, known.map(String::as_str), batch, send)?;
         lib.access(path, |db| remember(db, chat, &version, &head))?;
         return Ok(true);
     }
@@ -405,54 +542,7 @@ fn run(
     if !index.accepts(&previous, &next) {
         return Err(CHANGED.into());
     }
-    let mut incoming = HashMap::new();
-    let local = index.keys().collect::<std::collections::HashSet<_>>();
-    let mut parts = Vec::new();
-    let mut length = 0;
-    let fetch = |keys: &[String], out: &mut HashMap<String, Vec<u8>>| -> Result<(), String> {
-        let data = send(json!({"get":keys,"expected":v}))?;
-        let values = data["data"]
-            .as_array()
-            .filter(|r| r.len() == keys.len())
-            .ok_or(CHANGED)?;
-        for (k, encoded) in keys.iter().zip(values) {
-            let chunk = encoded
-                .as_str()
-                .filter(|s| !s.is_empty() && s.len() <= SIZE)
-                .ok_or("缺少部分聊天记录")?;
-            out.entry(k[..64].to_string())
-                .or_default()
-                .extend_from_slice(chunk.as_bytes());
-        }
-        Ok(())
-    };
-    for (h, n) in &next.lengths {
-        if local.contains(h) {
-            continue;
-        }
-        for i in 0..n.div_ceil(SIZE) {
-            let part_len = SIZE.min(n - i * SIZE);
-            if length + part_len > LIMIT || parts.len() >= 512 {
-                fetch(&parts, &mut incoming)?;
-                parts.clear();
-                length = 0;
-            }
-            parts.push(part(h, i));
-            length += part_len;
-        }
-    }
-    if !parts.is_empty() {
-        fetch(&parts, &mut incoming)?
-    }
-    for (h, bytes) in &mut incoming {
-        if next.lengths.get(h) != Some(&bytes.len()) {
-            return Err("聊天记录分块不完整".into());
-        }
-        *bytes = unpack(std::str::from_utf8(bytes).map_err(reason)?)?;
-        if digest(bytes) != *h {
-            return Err("记录校验失败，已保留本机数据".into());
-        }
-    }
+    let incoming = fetch_missing(&index, &next, v, send)?;
     if !lib.access(path, |db| {
         install(db, chat, &index, &next, &incoming, v, head)
     })? {
@@ -549,8 +639,15 @@ pub(crate) fn station(st: &station::Station, chat: &str, msg: &Value) -> Result<
     if root.data != st.dir {
         return Err("设备账号已改变".into());
     }
-    root.library
-        .access(&root.data, |db| exchange(db, chat, msg))
+    let result = root
+        .library
+        .access(&root.data, |db| exchange(db, chat, msg))?;
+    if result["ok"] == true && !msg["head"].is_null() {
+        if let (Some(node), Ok(id)) = (root.network.get(), Uuid::parse_str(chat)) {
+            node.journal_changed(id);
+        }
+    }
+    Ok(result)
 }
 pub(crate) fn ssh(auth: &crate::profile::Auth, id: Uuid, msg: Value) -> Result<Value, String> {
     let c = &auth.conn;
@@ -601,12 +698,24 @@ pub async fn sync_history(
     root: tauri::State<'_, Desktop>,
     chat: Uuid,
     push: bool,
+    remove_room: Option<Uuid>,
 ) -> Result<bool, String> {
     let path = root.data.clone();
     let lib = root.library.clone();
     let source = state.inner().clone();
+    let network = root.network.clone();
     blocking(move || {
         let id = chat.to_string();
+        let synchronize = |send: &SendRequest| {
+            if let Some(room) = remove_room {
+                if room.is_nil() || room == chat || !push {
+                    return Err("无效的侧聊编号".into());
+                }
+                retire_room(&lib, &path, &id, &room.to_string(), send)
+            } else {
+                run(&lib, &path, &id, push, send)
+            }
+        };
         if let Some(s) = &source.station {
             let node = source.node()?;
             if s.node == node.station.id
@@ -630,7 +739,7 @@ pub async fn sync_history(
                 )?;
                 serde_json::from_str(&response.text).map_err(|_| "设备记录不完整".into())
             };
-            return run(&lib, &path, &id, push, &send);
+            return synchronize(&send);
         }
         let auth = source
             .session
@@ -638,7 +747,13 @@ pub async fn sync_history(
             .unwrap()
             .clone()
             .ok_or("服务器已断开")?;
-        run(&lib, &path, &id, push, &|msg| ssh(&auth, chat, msg))
+        let changed = synchronize(&|msg| ssh(&auth, chat, msg))?;
+        if push && changed {
+            if let Some(node) = network.get() {
+                node.journal_changed(chat);
+            }
+        }
+        Ok(changed)
     })
     .await
 }
@@ -681,6 +796,92 @@ mod tests {
         ahead.lengths.remove("x");
         ahead.rooms[0].turns.push(("a".to_string(), h));
         assert!(check(&ahead).is_err());
+    }
+    #[test]
+    fn deleting_one_room_preserves_new_remote_turns_and_shared_files() {
+        let a = super::super::tests::root();
+        let b = super::super::tests::root();
+        let host = super::super::tests::root();
+        let origin = Library::default();
+        let reader = Library::default();
+        let mirror = Library::default();
+        let send = |msg: Value| mirror.access(&host, |db| exchange(db, "chat", &msg));
+        let add = |room: &str, id: &str, image: &str| {
+            let query = Query {
+                op: "write".into(),
+                chat: "chat".into(),
+                room: room.into(),
+                turns: vec![Turn {
+                    id: id.into(),
+                    items: vec![
+                        json!({"kind":"userMessage","id":id,"text":id,"images":[{"id":image}]}),
+                    ],
+                }],
+                complete: Some(true),
+                ..Default::default()
+            };
+            origin.access(&a, |db| apply(db, &query)).unwrap();
+            origin
+                .access(&a, |db| {
+                    asset(db, "chat", &format!("pic:{image}"), image.as_bytes())
+                })
+                .unwrap();
+        };
+        add("", "first", "both");
+        add("side", "question", "both");
+        add("side", "answer", "exclusive");
+        assert!(run(&origin, &a, "chat", true, &send).unwrap());
+        assert!(run(&reader, &b, "chat", false, &send).unwrap());
+        let deletion = Query {
+            op: "removeRoom".into(),
+            chat: "chat".into(),
+            room: "side".into(),
+            ..Default::default()
+        };
+        reader.access(&b, |db| apply(db, &deletion)).unwrap();
+        // The stale native page cannot write a deleted companion back.
+        let late = Query {
+            op: "write".into(),
+            ..deletion
+        };
+        reader.access(&b, |db| apply(db, &late)).unwrap();
+        assert_eq!(
+            reader
+                .access(&b, |db| Index::load(db, "chat"))
+                .unwrap()
+                .rooms
+                .len(),
+            1
+        );
+        add("", "second", "new");
+        assert!(run(&origin, &a, "chat", true, &send).unwrap());
+        let conflict = |msg: Value| {
+            if msg.get("head").is_some() {
+                Ok(json!({"conflict":true}))
+            } else {
+                send(msg)
+            }
+        };
+        assert!(retire_room(&reader, &b, "chat", "side", &conflict).is_err());
+        assert!(retire_room(&reader, &b, "chat", "side", &send).unwrap());
+        assert!(!retire_room(&reader, &b, "chat", "side", &send).unwrap());
+        assert!(run(&reader, &b, "chat", false, &send).unwrap());
+        let kept = reader.access(&b, |db| Index::load(db, "chat")).unwrap();
+        assert_eq!(kept.rooms.len(), 1);
+        assert_eq!(kept.rooms[0].turns[1].0, "second");
+        assert_eq!(
+            kept.files.keys().map(String::as_str).collect::<Vec<_>>(),
+            vec!["pic:both", "pic:new"]
+        );
+        assert!(run(&origin, &a, "chat", false, &send).unwrap());
+        assert!(origin
+            .access(&a, |db| load_asset(db, "chat", "pic:exclusive"))
+            .unwrap()
+            .is_none());
+        drop((origin, reader, mirror));
+        for dir in [a, b, host] {
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
     #[test]
     fn sync_is_incremental_checks_conflicts_and_never_installs_partial_files() {

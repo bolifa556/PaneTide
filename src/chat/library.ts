@@ -8,8 +8,8 @@ import type { Room, Packet } from './room'
 import type { Chat } from '../types'
 import type { Picture } from './pictureStream'
 
-export type StoredBlock = Pick<Block, 'id' | 'items'>
-export type Page = {
+type StoredBlock = Pick<Block, 'id' | 'items'>
+type Page = {
   turns: StoredBlock[]
   before?: number | null
   complete: boolean
@@ -50,11 +50,11 @@ const scheduled = new Map<string, number>()
 const destinations = new Map<string, string>()
 const pulls = new Map<string, Promise<boolean>>()
 const unsynced = new Set<string>()
-export function syncHistory(id: string, push = false) {
+export function syncHistory(id: string, push = false, removeRoom?: string) {
   const chat = historyKey(id)
   const previous = synchronizing.get(chat)
   if (!push && previous && pulls.get(chat) === previous) return previous
-  if (push) {
+  if (push && !removeRoom) {
     clearTimeout(scheduled.get(chat))
     scheduled.delete(chat)
     destinations.delete(chat)
@@ -64,6 +64,7 @@ export function syncHistory(id: string, push = false) {
     .then(async () => {
       await writing.get(chat)
       const request = onServer(slotOf(id))
+      if (removeRoom) return request<boolean>('sync_history', { chat, push: true, removeRoom })
       if (!push && unsynced.has(id)) {
         // The remote CAS check rejects a divergent history before writing.
         await request<boolean>('sync_history', { chat, push: true })
@@ -193,6 +194,8 @@ export function publicItem(e: Entry): Entry {
     cwd,
     action,
     children,
+    stdin,
+    toolInput,
     output,
     truncated,
     states,
@@ -232,6 +235,8 @@ export function publicItem(e: Entry): Entry {
     cwd,
     action,
     children,
+    stdin,
+    toolInput,
     output,
     truncated,
     states,
@@ -351,7 +356,7 @@ export class HistoryWriter {
     } else if (
       room.loaded &&
       !this.pending.has(room) &&
-      ['item', 'delta', 'output', 'accepted'].includes(p.type)
+      ['item', 'delta', 'output', 'interaction', 'patch', 'accepted'].includes(p.type)
     ) {
       this.pending.set(
         room,
@@ -367,9 +372,6 @@ export class HistoryWriter {
       }
     }
     this.meta.delete(key)
-    void saveHistory(historyKey(this.id), { op: 'removeRoom', room: key })
-      .then(() => publishHistory(this.id, this.notify))
-      .catch(this.fail)
   }
   flush(room: Room) {
     this.commit(room, room.loaded && !room.more ? 'snapshot' : '')

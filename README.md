@@ -2,15 +2,15 @@
 
 把本机、其他个人设备和 SSH 服务器上的编程 Agent 放进同一个工作台。你可以在左边检查本机改动，右边让服务器跑测试，再开一条侧聊核对结果。每个面板独立保留草稿、进度和阅读位置。
 
-## 下载 0.41.4
+## 下载 0.41.5
 
 | 系统 | 下载 ZIP | 解压后打开 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.4/PaneTide-0.41.4-macOS-arm64.zip) | `PaneTide.app` |
-| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.4/PaneTide-0.41.4-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
-| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.4/PaneTide-0.41.4-Linux-x64.zip) | `PaneTide/PaneTide` |
+| macOS 13 及以上，Apple Silicon | [macOS arm64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.5/PaneTide-0.41.5-macOS-arm64.zip) | `PaneTide.app` |
+| Windows 10 22H2、Windows 11，x64 | [Windows x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.5/PaneTide-0.41.5-Windows-x64.zip) | `PaneTide/PaneTide.exe` |
+| Ubuntu Desktop 24.04、26.04，x64 | [Linux x64](https://github.com/bolifa556/PaneTide/releases/download/v0.41.5/PaneTide-0.41.5-Linux-x64.zip) | `PaneTide/PaneTide` |
 
-[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.41.4) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
+[发布说明与 SHA-256 校验文件](https://github.com/bolifa556/PaneTide/releases/tag/v0.41.5) · [界面图集](SCREENS.md) · [连接指南](CONNECTION.md)
 
 将整个压缩包解压到有写入权限的本地目录。移动时保留完整文件夹，应用数据随系统账号保存。请从本仓库的 Release 下载，核对校验值并保留系统安全保护。
 
@@ -38,6 +38,12 @@
 | 跨设备工作 | Agent 可以和项目目录位于不同设备。用 `pt` 访问绑定工作区、指定设备或复制文件。[查看示例](CONNECTION.md#在不同设备上工作) |
 
 [深色](docs/0.36/review/workspace-dark.png) · [晨雾](docs/0.36/review/workspace-mist.png) · [星云](docs/0.36/review/workspace-nebula.png) · [潮汐](docs/0.36/review/workspace-ocean.png)
+
+## 0.41.5 对话与工具展示
+
+- 每轮仅在最终回复下显示操作栏和时间。连续的命令、搜索和文件读取可在同一处展开。
+- 断线时保留最近的额度记录，恢复连接后自动刷新。
+- 已授权设备上的插件不再逐次询问。安装并启用终端、浏览器或电脑控制前，请确认连接的设备及服务器可信。
 
 ## 0.41.4 外观、设备与对话
 

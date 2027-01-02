@@ -58,7 +58,7 @@ export function onHost(c: Connection, instance = c.instance) {
     Object.entries(c.profile.instances ?? {}).some(([k, v]) => v === instance && k.startsWith('host/'))
   )
 }
-export type Registered = {
+type Registered = {
   signedOut?: boolean
   published?: import('./types').Publication
   native?: boolean

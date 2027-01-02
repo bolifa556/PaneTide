@@ -1,22 +1,8 @@
-// Run once for the preview and the copyable diagnostic. Raw provider output
-// is never put into a title attribute or the clipboard.
+// The compact first line and expanded details refer to the same error.
 export function cleanFailure(value: unknown) {
   return String(value ?? '')
     .replace(/^Error:\s*/i, '')
-    .replace(/-----BEGIN [^\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY-----|$)/gi, '•••')
-    .replace(
-      /((?:authorization|proxy-authorization|cookie|set-cookie)["']?[ \t]*[:=][ \t]*)[^\r\n]+/gi,
-      '$1•••',
-    )
-    .replace(
-      /((?:bearer|basic)[ \t]+|(?:secret|api[_-]?key|token|password|passwd|passphrase|密码|令牌|密钥)["']?[ \t]*[:=：][ \t]*|--(?:password|token|api-key)\s+)(?:•••|"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;]+)/gi,
-      '$1•••',
-    )
-    .replace(/\b(gh[pousr]_|github_pat_|sk-)[\w-]{12,}/g, '•••')
-    .replace(/(\b[a-z][a-z\d+.-]{0,18}:\/\/)[^\s/]+@/gi, '$1•••@')
-    .replace(/(https?:\/\/[^\s?#]+)[?#]\S+/gi, '$1')
     .trim()
-    .slice(0, 3000)
 }
 
 export function failureSummary(value: string) {

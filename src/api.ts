@@ -1,6 +1,6 @@
 import { open } from '@tauri-apps/plugin-dialog'
 import { homeDir, join } from '@tauri-apps/api/path'
-import type { Bootstrap, Connection, LoginParams } from './types'
+import type { Account, Chat, Project, Bootstrap, Connection, LoginParams } from './types'
 import { slotOf, raw, onServer } from './routes'
 export const loginApi = (slot = '') => {
   const invoke = onServer(slot)
@@ -16,8 +16,6 @@ export const loginApi = (slot = '') => {
     logout: () => invoke<void>('logout'),
   }
 }
-export const api = loginApi()
-import type { Account, Chat, Project } from './types'
 export type Change =
   | import('./sharedChoices').Preferences
   | { type: 'removeProject'; id: string; native?: boolean }

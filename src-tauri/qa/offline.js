@@ -289,15 +289,16 @@
     )
     await snap('desktop-terminal')
     await emit('qa-terminal-failure')
-    await until(() => q('.tool-activity .control-stop'), '控制提示')
+    await until(() => q('.operation-outcome[data-result="running"]'), '终端操作记录')
+    if (q('.tool-activity')) throw Error('普通命令不应显示独立控制条')
     await until(() => q('.operation-outcome[data-result="failed"]'), '退出状态')
     await click('.operation-summary')
     await until(() => q('.operation-reason')?.textContent.includes('退出码 7'), '退出码')
     await click('.operation-summary')
     await emit('qa-terminal-stop')
-    await click('.tool-activity .control-stop')
+    await click('.operation-item .inline-stop')
     await until(() => q('.operation-outcome[data-result="stopped"]'), '停止终端')
-    await until(() => !q('.tool-activity'), '停止后收起')
+    if (q('.tool-activity')) throw Error('普通命令停止后不应显示独立控制条')
     await emit('verified terminal failure, cancellation and history')
     await snap('desktop-receipts')
     if (window.qaSettings) {
@@ -466,45 +467,34 @@
         await snap('desktop-repeated-idle')
       }
     }
-    await newChat('Claude Code')
-    await until(() => q('.new-chat textarea:enabled'), '本地终端草稿')
-    if (q('.termhost')) throw Error('终端提前启动')
-    const draft = q('.new-chat textarea')
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(
-      draft,
-      '只在提示就绪后提交',
-    )
-    draft.dispatchEvent(new Event('input', { bubbles: true }))
-    await click('.new-chat .thread-send')
-    await wait(1000)
-    await emit(
-      'PTY attached ' +
-        !!q('.termhost') +
-        ' text ' +
-        (q('.xterm-rows')?.textContent || q('.term-message')?.textContent || '').slice(0, 110),
-    )
-    await until(() => q('.xterm-rows')?.textContent.includes('LOCAL-PTY-READY'), 'native PTY')
-    await until(() => q('.xterm-rows')?.textContent.includes('当前操作设备'), 'session CLI', 96).catch(
-      (e) => {
-        throw Error(String(e) + ' · ' + (q('.xterm-rows')?.textContent || '').slice(0, 380))
-      },
-    )
-    if (q('.xterm-rows')?.textContent.includes('只在提示就绪后提交'))
-      throw Error('普通终端不应自动发送到未知输入框')
-    await snap('desktop-pty')
-    const original = q('.xterm-screen')
+    // Registered desktop agents now speak ACP or the Codex protocol. Check
+    // the mounted session instead of trying to open Claude as a raw TTY.
+    const editor = q('.thread-main textarea')
+    const response = q('.thread-main article')
+    const text = '恢复后继续核对附件'
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, text)
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+    await until(() => q('.thread-main .thread-send:enabled'), '保留未提交草稿')
     for (const phase of ['qa-park', 'qa-park', 'qa-expire']) {
       window.qaWake = false
       await emit(phase)
       for (let i = 0; i < 60 && !window.qaWake; i++) await wait(60)
       if (
         !window.qaWake ||
-        q('.xterm-screen') !== original ||
-        !q('.xterm-rows')?.textContent.includes('LOCAL-PTY-READY')
+        q('.thread-main textarea') !== editor ||
+        editor.value !== text ||
+        !response?.isConnected ||
+        !response.textContent.includes('核对上传')
       )
-        throw Error('local terminal was replaced on ' + phase)
+        throw Error('mounted ACP session was replaced on ' + phase)
     }
-    await emit('same native PTY after close, reopen and forced expiry')
+    await click('.thread-main .thread-send')
+    await until(
+      () => q('.thread-main')?.textContent.includes('已接续原图片对话'),
+      '恢复后的 ACP 会话',
+      85,
+    )
+    await emit('verified draft, mounted ACP history and another response after hide and reopen')
     await emit('ok')
   } catch (e) {
     await emit('failed step ' + String(e))

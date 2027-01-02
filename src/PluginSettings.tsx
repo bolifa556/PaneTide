@@ -1,39 +1,15 @@
-import { InlineError, FieldError } from './Feedback'
+import { InlineError } from './Feedback'
 import { localOS } from './devicePath'
 import { Arrow, FoldPanel } from './Disclosure'
 import { useCallback, useEffect, useState, useRef } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { onServer } from './routes'
-import { ArrowUpRight, Check, ChevronDown, Folder, LoaderCircle, Plus, RefreshCw, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronDown, Folder, LoaderCircle, RefreshCw } from 'lucide-react'
 import { DropdownMenu as Menu } from 'radix-ui'
 import { SettingLine } from './SettingLine'
-import type { Access, Bridge, Options, Plugin } from './bridge'
+import type { Bridge, Options, Plugin } from './bridge'
 import type { Model } from './useWorkspace'
 type Settings = { b: Bridge; opts: Options }
-type ToggleProps = {
-  label: string
-  tip?: string
-  disabled?: boolean
-  value: boolean
-  b: Bridge
-  change: (next: boolean) => unknown
-}
-export function Toggle({ label, tip, disabled, value, b, change }: ToggleProps) {
-  return (
-    <SettingLine name={label} tip={tip}>
-      <button
-        className="switch"
-        role="switch"
-        aria-label={label}
-        aria-checked={value}
-        disabled={!!b.working || disabled}
-        onClick={() => change(!value)}
-      >
-        <i />
-      </button>
-    </SettingLine>
-  )
-}
 type Choices = {
   label: string
   value: string
@@ -153,24 +129,6 @@ export function TerminalSettings({ b, opts, m }: Settings & { m: Model }) {
         )}
       </SettingLine>
       {opts.terminalEnabled && <VerifyConnection m={m} />}
-      <SettingLine name="命令执行权限">
-        <Choice
-          label="命令执行权限"
-          value={opts.terminalPolicy || 'risk'}
-          disabled={!!b.working}
-          entries={{ ask: '每次询问', risk: '仅高风险时询问', allow: '始终允许' }}
-          change={(value) =>
-            void b.configure('terminal', { terminalPolicy: value as Options['terminalPolicy'] })
-          }
-        />
-      </SettingLine>
-      <p className="setting-foot">
-        {opts.terminalPolicy === 'allow'
-          ? '受信任的设备可直接以你的系统账号执行命令。'
-          : opts.terminalPolicy === 'ask'
-            ? '执行命令或开启交互终端前询问。'
-            : '只自动执行明确安全的查询。其他命令和交互终端会请求确认。'}
-      </p>
     </section>
   )
 }
@@ -182,34 +140,6 @@ type BrowserState = {
   folder: string
 }
 type App = { id: string; name: string; running: boolean }
-function AppChoice({
-  apps,
-  value = '',
-  label,
-  change,
-  disabled,
-}: {
-  apps: App[]
-  value?: string
-  label: string
-  change: (value: string) => void
-  disabled: boolean
-}) {
-  const sorted = [...apps].sort(
-    (a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name),
-  )
-  return (
-    <Choice
-      label={label}
-      value={value}
-      placeholder={apps.length ? '选择应用' : '暂无其他应用'}
-      change={change}
-      disabled={disabled || !sorted.length}
-      running={new Set(sorted.filter((a) => a.running).map((a) => a.id))}
-      entries={Object.fromEntries(sorted.map((a) => [a.id, a.name]))}
-    />
-  )
-}
 type DesktopState = {
   wayland?: boolean
   accessibility: boolean
@@ -296,7 +226,6 @@ export function usePluginStatus(b: Bridge, visible: boolean) {
   )
   const mac = useProvider<DesktopState>(b, 'desktop', '', visible && desktop ? 'list' : 'off')
   const connected = browser?.browsers.filter((n) => web.info?.connected?.includes(n)).length
-  const targets = Object.values(desktop?.apps ?? {}).some((permission) => permission !== 'block')
   return {
     terminal: terminal && !terminal.terminalEnabled ? '已暂停' : '',
     browser:
@@ -311,13 +240,11 @@ export function usePluginStatus(b: Bridge, visible: boolean) {
       ? '需检查'
       : !mac.info
         ? ''
-        : !mac.info.accessibility || (desktop?.capture && mac.info.canCapture && !mac.info.screen)
+        : !mac.info.accessibility
           ? '需要授权'
-          : !targets
-            ? '未选应用'
-            : mac.info.paused
-              ? '已暂停'
-              : '',
+          : mac.info.paused
+            ? '已暂停'
+            : '',
   }
 }
 
@@ -339,10 +266,9 @@ export function PluginSetup({
     background && browser ? 'watch' : 'detail',
   )
   const target = opts.browser || opts.browsers[0]
-  const present = info?.applications?.find((a) => opts.apps[a.id] && opts.apps[a.id] !== 'block')
   const connected = !!(browser
     ? target && info?.connected?.includes(target)
-    : info?.accessibility && !info.paused && present && (!opts.capture || info.screen))
+    : info?.accessibility && !info.paused)
   const error = b.installError?.plugin === id
   const attempted = useRef(false)
   const done = () => void b.manage(id, { type: 'verify' })
@@ -418,179 +344,7 @@ export function PluginSetup({
           <span>电脑控制已暂停</span>
           <button onClick={() => void execute('resume')}>恢复</button>
         </>
-      ) : opts.capture && !info.screen ? (
-        <>
-          <span>截图需要屏幕录制权限</span>
-          <button onClick={() => void execute('screen')}>
-            系统设置
-            <ArrowUpRight />
-          </button>
-        </>
-      ) : (
-        <>
-          <span>选择允许操作的应用，默认每次询问。</span>
-          {info.applications?.length ? (
-            <AppChoice
-              label="选择允许的应用"
-              apps={info.applications}
-              disabled={!!b.working}
-              change={(id) => void b.configure('desktop', { apps: { ...opts.apps, [id]: 'ask' } })}
-            />
-          ) : (
-            <button onClick={() => void execute()}>重新检测应用</button>
-          )}
-        </>
-      )}
-    </section>
-  )
-}
-
-function Permissions({ b, opts, apps }: { b: Bridge; opts: Options; apps?: App[] }) {
-  const web = apps === undefined
-  const rules = web ? opts.sites : opts.apps
-  const [site, setSite] = useState('')
-  const [invalid, setInvalid] = useState('')
-  const [adding, add] = useState(false)
-  const [chosen, choose] = useState('')
-  const candidates =
-    apps
-      ?.filter((a) => !Object.hasOwn(rules, a.id))
-      .sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name)) || []
-  function update(id: string, mode?: Access) {
-    const next = { ...rules }
-    if (mode) next[id] = mode
-    else delete next[id]
-    return web ? b.configure('browser', { sites: next }) : b.configure('desktop', { apps: next })
-  }
-  async function submit() {
-    let key = chosen
-    if (web) {
-      try {
-        const parsed = new URL(site.includes('://') ? site.trim() : 'https://' + site.trim())
-        if (
-          parsed.protocol !== 'https:' ||
-          parsed.username ||
-          parsed.password ||
-          parsed.port ||
-          !parsed.hostname.includes('.') ||
-          parsed.pathname !== '/' ||
-          parsed.search ||
-          parsed.hash
-        )
-          throw Error()
-        key = parsed.origin
-      } catch {
-        setInvalid('请输入 HTTPS 网站域名，例如 github.com')
-        return
-      }
-    }
-    if (!key) return
-    if (Object.hasOwn(rules, key)) {
-      setInvalid('此项已在列表中')
-      return
-    }
-    if (await update(key, 'read')) {
-      setSite('')
-      choose('')
-      add(false)
-      setInvalid('')
-    }
-  }
-  const choices: Record<string, string> = web
-    ? { block: '禁止', ask: '每次询问', read: '只读', control: '允许操作' }
-    : { read: '只读', ask: '每次询问', control: '允许操作' }
-  return (
-    <section className="scope-settings">
-      <h3>
-        {web ? '网站权限' : '允许的应用'}
-        <button
-          className="text-action"
-          disabled={!!b.working || adding}
-          onClick={() => {
-            setInvalid('')
-            add(true)
-          }}
-        >
-          <Plus />
-          {web ? '添加网站' : '添加应用'}
-        </button>
-      </h3>
-      {adding && (
-        <form
-          className="scope-form"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void submit()
-          }}
-        >
-          {web ? (
-            <input
-              required
-              aria-label="网站域名"
-              placeholder="example.com"
-              value={site}
-              onChange={(e) => setSite(e.target.value)}
-              autoCapitalize="off"
-              spellCheck={false}
-              autoFocus
-              maxLength={253}
-            />
-          ) : (
-            <AppChoice
-              label="选择应用"
-              apps={candidates}
-              value={chosen}
-              disabled={!!b.working}
-              change={choose}
-            />
-          )}
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              add(false)
-              setInvalid('')
-            }}
-          >
-            取消
-          </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={!!b.working || !(web ? site.trim() : chosen)}
-          >
-            添加
-          </button>
-        </form>
-      )}
-      {invalid && <FieldError message={invalid} />}
-      {Object.entries(rules).map(([key, mode]) => {
-        const name = web ? key.replace('https://', '') : apps?.find((a) => a.id === key)?.name || key
-        return (
-          <SettingLine key={key} name={name}>
-            <Choice
-              label={name + '权限'}
-              value={mode}
-              entries={choices}
-              disabled={!!b.working}
-              change={(m) => void update(key, m as Access)}
-            />
-            <button
-              className="icon"
-              aria-label={'移除 ' + name}
-              onClick={() => void update(key)}
-              disabled={!!b.working}
-            >
-              <X />
-            </button>
-          </SettingLine>
-        )
-      })}
-      <p className="setting-foot">
-        {web
-          ? '扩展中共享的页面可直接操作，提交等操作另行确认。'
-          : '添加后默认只读，允许操作后可连续使用普通控件。'}
-      </p>
+      ) : null}
     </section>
   )
 }
@@ -778,21 +532,12 @@ export function BrowserSettings({ b, opts }: Settings) {
         {(fault || b.caps.browserFault) && (
           <InlineError className="plugin-error" message={fault || b.caps.browserFault} />
         )}
-        <Toggle
-          label="允许网页截图"
-          tip="仅截取共享的可见标签页。"
-          value={opts.capture}
-          b={b}
-          change={(capture) => edit({ capture })}
-        />
       </section>
-      <Permissions opts={opts} b={b} />
     </>
   )
 }
-export function ComputerSettings({ b, opts }: Settings) {
+export function ComputerSettings({ b }: Settings) {
   const { info, pending, fault, execute } = useProvider<DesktopState>(b, 'desktop')
-  const edit = (patch: Partial<Options>) => b.configure('desktop', patch)
   const auth = (label: string, granted: boolean | undefined, action: string) => (
     <SettingLine name={label}>
       {granted === undefined ? (
@@ -837,29 +582,8 @@ export function ComputerSettings({ b, opts }: Settings) {
         {info?.canCapture && auth('屏幕录制', info.screen, 'screen')}
         {fault && <InlineError className="plugin-error" message={fault} />}
       </section>
-      <Permissions b={b} opts={opts} apps={info?.applications || []} />
       <section>
         <h3>操作方式</h3>
-        {info?.canCapture && (
-          <Toggle
-            b={b}
-            label="允许窗口截图"
-            tip="仅截取已授权的目标窗口。"
-            value={opts.capture}
-            change={(capture) => edit({ capture })}
-          />
-        )}
-        <Toggle
-          b={b}
-          label="允许前台操作"
-          tip={
-            localOS() === 'macos'
-              ? '切换窗口、鼠标和按键需要确认。⌘ ⇧ Esc 可紧急停止。'
-              : '切换窗口、鼠标和按键需要确认。可在控制提示或托盘菜单中停止。'
-          }
-          value={opts.foreground}
-          change={(foreground) => edit({ foreground })}
-        />
         {info?.paused && (
           <SettingLine name="前台控制已暂停">
             <button className="secondary" onClick={() => void execute('resume')}>

@@ -61,21 +61,32 @@ export function directorySession(
             ? localInvoke<Page>('device_folders', { device, request })
             : invoke<Page>('browse_directory', { route, picker, request })
     if (request.offset || request.filter || request.create || request.project) return run()
-    const key = JSON.stringify([
-      request.path,
-      !!request.initial,
-      !!request.hidden,
-      !!request.includeFiles,
-    ])
+    const pageKey = (path: string, initial = false) =>
+      JSON.stringify([path, initial, !!request.hidden, !!request.includeFiles])
+    const key = pageKey(request.path, !!request.initial)
     const cached = pages.get(key)
     if (!refresh && cached && cached.until > performance.now()) return cached.result
     const result = run()
+    const entry = { until: Infinity, result }
     pages.delete(key)
     if (pages.size >= 16) pages.delete(pages.keys().next().value!)
-    pages.set(key, { until: performance.now() + 8000, result })
-    void result.catch(() => {
-      if (pages.get(key)?.result === result) pages.delete(key)
-    })
+    pages.set(key, entry)
+    void result.then(
+      (page) => {
+        if (pages.get(key) !== entry) return
+        entry.until = performance.now() + 8000
+        // The picker navigates back to the resolved path. A starting path
+        // may be "~", a missing directory, or an explicitly selected file.
+        if (request.initial && page.path && !page.selected) {
+          const canonical = pageKey(page.path)
+          if (!pages.has(canonical) || pages.get(canonical)!.until <= performance.now())
+            pages.set(canonical, entry)
+        }
+      },
+      () => {
+        if (pages.get(key) === entry) pages.delete(key)
+      },
+    )
     return result
   }
   return {

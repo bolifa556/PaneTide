@@ -1353,11 +1353,16 @@ test('app cards route by session, preserve a decoded frame, stop at handoff and 
       id: 'x',
       tool: 'desktop_click',
       title: '检查文档标题',
+      args: { x: '234', y: '98', window: '1.42' },
       ticket: 'document',
     }),
   )
   await expect(page.locator('.pt-app-card[data-kind=desktop] .pt-live-frame img')).toBeVisible()
   await shot(page, 'desktop-card')
+  const details = page.locator('.pt-app-card[data-kind=desktop]')
+  await details.locator('.pt-card-title').click()
+  await expect(details.locator('pre')).toContainText('"window": "1.42"')
+  await details.locator('.pt-card-title').click()
   // Returning from another app can deliver events in reverse order.
   await page.evaluate(() => {
     const run = (window as any).operation
@@ -1452,6 +1457,10 @@ test('viewing does not transfer a lease, an explicit send waits for idle and tra
   await shot(page, 'busy-claim')
   await emit(page, { type: 'lease', state: 'idle' })
   await expect.poll(() => count('claim')).toBe(1)
+  await expect(page.locator('.thread-main .thread-log .pt-work')).toHaveText('正在恢复对话')
+  await expect(page.locator('.thread-main .thread-state')).toHaveCount(1)
+  await expect(page.locator('.thread-main .pt-letter')).toHaveCount(0)
+  await expect(page.locator('.thread-main .pt-pending')).toContainText('再发一条')
   expect(await count('send')).toBe(0)
   await emit(page, { type: 'acquired' }, { type: 'loaded', capabilities: { files: true } })
   await expect.poll(() => count('send')).toBe(1)
@@ -1581,7 +1590,7 @@ test('same message matches, native queue and model reroute preserve chat configu
     { type: 'nativeQueue', queue: [{ id: 'q', text: '稍后检查' }] },
   )
   await expect(page.getByText('本轮改用 备用模型')).toBeVisible()
-  await expect(page.locator('.pt-native-queue')).toContainText('稍后检查')
+  await expect(page.getByLabel('待发送消息')).toContainText('稍后检查')
   await field.press('Meta+f')
   await page.getByLabel('在对话中查找').fill('工作区')
   await expect(page.locator('.pt-find small')).toHaveText('1 / 2')
@@ -1734,9 +1743,470 @@ test('one net change summary replaces tool totals and disappears when the final 
   const toggle = page.getByRole('button', { name: /已修改 1 个文件/ })
   await expect(toggle).toHaveCount(1)
   await expect(toggle).toContainText('+1−1')
+  await expect(page.locator('.pt-changes')).toHaveCount(0)
   await toggle.click()
   await expect(page.locator('.pt-changes pre')).toHaveCount(1)
   await shot(page, 'net-diff')
   await emit(page, event('turnDiff', 'diff:one', ''))
   await expect(toggle).toHaveCount(0)
+  await expect(page.locator('.pt-changes')).toHaveCount(0)
+})
+
+test('terminal receipt leaves one full width command, including completed replay', async ({ page }) => {
+  await open(page)
+  const turnId = 'shell'
+  const item = {
+    type: 'item',
+    kind: 'commandExecution',
+    id: 'cmd',
+    text: 'pt @dev run "df -h /work/private-dir"',
+    turnId,
+  }
+  await emit(
+    page,
+    { type: 'working', turnId },
+    { type: 'item', kind: 'userMessage', id: 'input', turnId, text: '核对磁盘用量' },
+    { ...item, status: 'inProgress' },
+  )
+  await page.evaluate(() => {
+    const w = window as any
+    const event = {
+      chatId: w.created.at(-1).id,
+      channel: w.lastChatChannel,
+      id: 'job',
+      tool: 'terminal_connect',
+      device: '测试',
+      title: 'df -h /work/private-dir',
+      state: 'running',
+    }
+    w.emitPane('panetide-running', event)
+    w.emitPane('panetide-control', event)
+  })
+  const log = page.locator('.thread-main .thread-log')
+  await expect(log.getByText('正在运行命令', { exact: true })).toBeVisible()
+  await expect(page.locator('.pt-app-card,.tool-activity,.pt-work')).toHaveCount(0)
+  await expect(page.locator('button[aria-label^=停止]:visible')).toHaveCount(1)
+  await page.evaluate(() => (window as any).emitPane('panetide-ended', { id: 'job', status: 'success' }))
+  await emit(
+    page,
+    { type: 'interaction', id: 'cmd', turnId: 'another', text: 'wrong turn' },
+    { type: 'interaction', id: 'cmd', turnId, text: '--filter=' },
+    { type: 'interaction', id: 'cmd', turnId, text: 'project-42\n' },
+    { ...item, status: 'completed', output: 'Disk C 20 GB\n' + 'path'.repeat(140) },
+    { type: 'item', id: 'response', kind: 'agentMessage', text: '检查完毕', turnId },
+    { type: 'item', kind: 'turnEnd', turnId, id: 'end', status: 'completed' },
+    { type: 'done', turnId, status: 'completed' },
+  )
+  const button = log.locator('.pt-fold > button')
+  await expect(button).toHaveCount(1)
+  await button.click()
+  await expect(log.locator('.pt-shell pre')).toContainText('Disk C')
+  await expect(log.locator('.pt-command')).toContainText('df -h /work/private-dir')
+  await expect(log.locator('.pt-command')).toContainText('--filter=project-42')
+  await expect(log).not.toContainText('wrong turn')
+  for (const width of [1280, 790]) {
+    await page.setViewportSize({ width, height: 824 })
+    await expect
+      .poll(() =>
+        log.locator('.pt-shell pre').evaluate((el) => {
+          const w = el.closest('.thread-column')!.clientWidth
+          return el.scrollWidth > el.clientWidth && el.clientWidth > w - 4
+        }),
+      )
+      .toBe(true)
+    const start = await button.evaluate(
+      (el) =>
+        el.querySelector('svg')!.getBoundingClientRect().left -
+        el.closest('.thread-column')!.getBoundingClientRect().left,
+    )
+    expect(start).toBeLessThan(2)
+    expect(start).toBeGreaterThanOrEqual(-1)
+    await shot(page, 'full-command-' + width)
+  }
+})
+
+test('long shell lines expand in place and copy separately from the scrollable output', async ({
+  page,
+}) => {
+  await open(page)
+  const command = 'git status -- ' + 'folder/long-path/'.repeat(30) + 'project'
+  const output = Array.from({ length: 50 }, (_, i) => 'row ' + i).join('\n')
+  await emit(
+    page,
+    { type: 'working', turnId: 'tool' },
+    {
+      type: 'item',
+      kind: 'commandExecution',
+      turnId: 'tool',
+      id: 'line',
+      text: command,
+      status: 'completed',
+      output,
+    },
+  )
+  const shell = page.locator('.pt-shell')
+  await page.locator('[data-message="line"] > button').click()
+  const line = shell.locator('.pt-command div')
+  await expect(line).toHaveAttribute('aria-expanded', 'false')
+  expect((await line.boundingBox())!.height).toBeLessThanOrEqual(42)
+  await line.press('Enter')
+  expect((await line.boundingBox())!.height).toBeGreaterThan(50)
+  const block = shell.locator('pre')
+  expect((await block.boundingBox())!.height).toBeLessThanOrEqual(145)
+  await expect
+    .poll(() =>
+      block.evaluate(
+        (el) => el.getBoundingClientRect().bottom - el.firstElementChild!.getBoundingClientRect().bottom,
+      ),
+    )
+    .toBeGreaterThanOrEqual(-1)
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText(text: string) {
+          ;(window as any).copied = text
+        },
+      },
+    }),
+  )
+  for (const [name, value] of [
+    ['复制命令', command],
+    ['复制输出', output],
+  ]) {
+    const copy = shell.getByRole('button', { name, exact: true })
+    await copy.hover()
+    await expect(copy).toHaveCSS('opacity', '1')
+    await copy.click()
+    await expect.poll(() => page.evaluate(() => (window as any).copied)).toBe(value)
+  }
+  await block.evaluate((e) => {
+    e.scrollTop = -e.scrollHeight
+  })
+  await expect.poll(() => block.evaluate((e) => e.style.getPropertyValue('--fade-top'))).toBe('0px')
+})
+
+test('long tool output loads on expansion, validates the item, retries and reuses the response', async ({
+  page,
+}) => {
+  await open(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.onInput = (msg: any, send: any) => {
+      if (msg.op !== 'itemOutput') return false
+      const result = { type: 'itemOutput', id: msg.itemId, turnId: msg.turnId, requestId: msg.requestId }
+      send({ ...result, id: 'wrong', status: 'part', text: 'wrong data' })
+      if (!w.count) {
+        w.count = 1
+        send({ ...result, status: 'failed' })
+      } else {
+        w.count++
+        send({ ...result, status: 'part', text: 'complete part 1' })
+        send({ ...result, status: 'part', text: ' and part 2' })
+        send({ ...result, status: 'completed' })
+      }
+      return true
+    }
+  })
+  await emit(page, { type: 'loaded', capabilities: { itemOutput: true } }, ...prior, {
+    type: 'item',
+    kind: 'commandExecution',
+    id: 'huge',
+    turnId: 'another',
+    text: 'cat output.log',
+    output: 'end-only',
+    truncated: true,
+    expandOutput: true,
+    status: 'completed',
+    exitCode: 0,
+  })
+  const row = page.locator('[data-message="huge"] > button').first()
+  await expect(row).toBeVisible()
+  expect(await page.evaluate(() => (window as any).count)).toBeUndefined()
+  await row.click()
+  await expect(page.locator('.pt-shell pre')).toContainText('end-only')
+  await page.getByRole('button', { name: '重新读取输出' }).click()
+  await expect(page.locator('.pt-shell pre')).toContainText('complete part 1 and part 2')
+  await expect(page.locator('.pt-shell pre')).not.toContainText('wrong data')
+  await row.click()
+  await expect(page.locator('.pt-shell pre')).toHaveCount(0)
+  await row.click()
+  await expect(page.locator('.pt-shell pre')).toContainText('complete part 1 and part 2')
+  expect(await page.evaluate(() => (window as any).count)).toBe(2)
+  // Hydrating a native item must outlast the open fold and the connection.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const chat = (window as any).created.at(-1).id
+        return JSON.parse(sessionStorage.getItem('library:' + chat + ':') || '{}')
+          .turns?.flatMap((t: any) => t.items)
+          .find((i: any) => i.id === 'huge')?.output
+      }),
+    )
+    .toBe('complete part 1 and part 2')
+})
+test('the native queue shares one row layout and never converts attachment messages into text', async ({
+  page,
+}) => {
+  await open(page)
+  const queue = [
+    { id: 'q', text: '第一个', editable: true },
+    { id: 'image', text: '[附件]', editable: false },
+  ]
+  await page.evaluate((initial) => {
+    const w = window as any
+    let version = 10,
+      rejected = false
+    w.onInput = (msg: any, send: any) => {
+      if (msg.op !== 'queue') return false
+      if (!rejected) {
+        rejected = true
+        send({
+          type: 'notice',
+          op: 'queue',
+          requestId: msg.requestId,
+          message: '排队消息已变化，请核对后再试',
+        })
+        return true
+      }
+      const index = initial.findIndex((q) => q.id === msg.id)
+      if (msg.action === 'update') initial[index].text = msg.text
+      if (msg.action === 'delete') initial.splice(index, 1)
+      if (msg.action === 'move') initial.splice(msg.to, 0, ...initial.splice(index, 1))
+      send({ type: 'nativeQueue', queue: structuredClone(initial), version: ++version, manage: true })
+      send({ type: 'queueReceipt', id: msg.id, requestId: msg.requestId })
+      return true
+    }
+  }, queue)
+  await emit(page, { type: 'nativeQueue', queue, version: 10, manage: true })
+  const rows = page.getByLabel('待发送消息').locator('.pt-letter')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.last().getByLabel('编辑消息')).toHaveCount(0)
+  await rows.first().getByLabel('编辑消息').click()
+  const editor = rows.first().locator('textarea')
+  const text = '消息'.repeat(23000) + '末行'
+  await editor.fill(text)
+  await expect(editor).toHaveValue(text)
+  await editor.fill('已更改')
+  await editor.press('Enter')
+  await expect(editor).toHaveValue('已更改')
+  const header = page.locator('.pt-queue-head')
+  await header.click()
+  await expect(rows).toHaveCount(0)
+  await header.click()
+  await expect(editor).toHaveValue('已更改')
+  await editor.press('Enter')
+  await expect(rows.first()).toContainText('已更改')
+  await rows.first().getByLabel('调整顺序').press('ArrowDown')
+  await expect(rows.last()).toContainText('已更改')
+  await rows.first().getByLabel('取消排队').click()
+  await expect(rows).toHaveCount(1)
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).inputs
+          .filter((v: any) => v.op === 'queue')
+          .map((v: any) => [v.id, v.action, v.version, v.text || v.to || '']),
+      ),
+    )
+    .toEqual([
+      ['q', 'update', 10, '已更改'],
+      ['q', 'update', 10, '已更改'],
+      ['q', 'move', 11, 1],
+      ['image', 'delete', 12, ''],
+    ])
+  await emit(page, { type: 'nativeQueue', queue: [], version: 14, manage: true })
+  await expect(rows).toHaveCount(0)
+})
+test('live patches replace the preview and compact calls the native operation once without sending text', async ({
+  page,
+}) => {
+  const field = await open(page)
+  await emit(page, { type: 'loaded', capabilities: { compact: true } }, ...prior)
+  await field.fill('/compact')
+  await expect(page.locator('.pt-commands')).toContainText('压缩当前对话')
+  await field.press('Enter')
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).inputs.filter((v: any) => v.op === 'compact').length),
+    )
+    .toBe(1)
+  await expect(field).toHaveValue('')
+  await expect(page.getByText('正在压缩上下文', { exact: true })).toHaveCount(1)
+  await emit(page, { type: 'notice', op: 'compact', message: '暂时无法压缩当前对话' })
+  await expect(page.getByText('正在压缩上下文', { exact: true })).toHaveCount(0)
+  const update = {
+    type: 'patch',
+    turnId: 'edit',
+    id: 'p',
+    status: 'inProgress',
+    kind: 'fileChange',
+    text: 'some.ts',
+  }
+  await emit(
+    page,
+    { type: 'working', turnId: 'edit' },
+    { ...update, changes: [{ path: 'some.ts', diff: '+old' }] },
+  )
+  await page.locator('[data-message="p"] > button').first().click()
+  await expect(page.locator('.pt-patch')).toContainText('+old')
+  await emit(page, { ...update, changes: [{ path: 'some.ts', diff: '+new' }] })
+  await expect(page.locator('.pt-patch')).toContainText('+new')
+  await expect(page.locator('.pt-patch')).not.toContainText('+old')
+  const huge = '+start\n' + '+测文件差异\n'.repeat(31000) + '+最后一行'
+  await emit(page, { ...update, changes: [{ path: 'some.ts', diff: huge }] })
+  await expect
+    .poll(() => page.locator('.pt-patch').evaluate((node) => node.textContent?.includes('+最后一行')))
+    .toBe(true)
+  await emit(
+    page,
+    { ...update, type: 'item', status: 'completed', changes: [{ path: 'some.ts', diff: '+end' }] },
+    { ...update, changes: [{ path: 'some.ts', diff: '+late' }] },
+  )
+  await expect(page.locator('.thread-log')).not.toContainText('+late')
+})
+
+test('out-of-order receipts attach to one native command, failures keep their outcome', async ({
+  page,
+}) => {
+  await open(page)
+  await emit(
+    page,
+    { type: 'working', turnId: 'early' },
+    { type: 'item', kind: 'userMessage', id: 'input', turnId: 'early', text: '查看目录' },
+  )
+  const log = page.locator('.thread-main .thread-log')
+  const operation = (id: string, tool: string, status?: string) =>
+    page.evaluate(
+      ({ id, tool, status }) => {
+        const w = window as any
+        if (status) w.emitPane('panetide-ended', { id, status })
+        else
+          w.emitPane('panetide-running', {
+            chatId: w.created.at(-1).id,
+            channel: w.lastChatChannel,
+            id,
+            tool,
+          })
+      },
+      { id, tool, status },
+    )
+  await operation('job-early', 'server_ssh')
+  await expect(log.getByText('正在运行命令', { exact: true })).toHaveCount(1)
+  const item = {
+    type: 'item',
+    kind: 'commandExecution',
+    turnId: 'early',
+    id: 'cmd',
+    text: 'pt @host pwd',
+  }
+  await emit(page, { ...item, status: 'inProgress' })
+  await operation('job-early', 'server_ssh', 'success')
+  await expect(log.getByText('正在运行命令', { exact: true })).toHaveCount(1)
+  await expect(log.locator('.pt-app-card')).toHaveCount(0)
+  await emit(page, { ...item, status: 'completed', output: '/workspace' })
+  await expect(log.locator('.pt-fold > button')).toHaveCount(1)
+  await log.locator('.pt-fold > button').click()
+  await expect(log.locator('pre')).toContainText('/workspace')
+  await operation('job-file', 'file_transfer')
+  await operation('job-file', 'file_transfer', 'failed')
+  await expect(log.getByText('传输文件未完成', { exact: true })).toBeVisible()
+})
+
+test('a split large result does not disconnect the channel or damage the following UTF-8 text', async ({
+  page,
+}) => {
+  await open(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitChat({ type: 'working', turnId: 'split-result' })
+    // The input may contain a large structured payload. Only the displayed
+    // fields should become part of the text view or of the saved journal.
+    w.emitChat({
+      type: 'item',
+      kind: 'agentMessage',
+      turnId: 'split-result',
+      id: 'first',
+      extra: 'x'.repeat(16 * 1024 * 1024 + 8192),
+      text: '第一条好',
+    })
+    w.emitChat({
+      type: 'item',
+      kind: 'agentMessage',
+      turnId: 'split-result',
+      id: 'next',
+      text: '下一条完整😀',
+    })
+  })
+  await expect(page.locator('.thread-log')).toContainText('第一条好')
+  await expect(page.locator('.thread-log')).toContainText('下一条完整😀')
+  await expect(page.locator('.thread-log')).not.toContainText('会话数据异常')
+})
+
+test('after completion, related operations have one summary and expand directly to the original tools', async ({
+  page,
+}) => {
+  await open(page)
+  const turnId = 'run'
+  const rows = ['q1', 'q2'].map((id) => ({
+    type: 'item',
+    kind: 'commandExecution',
+    id,
+    turnId,
+    text: 'pt chat read ' + id,
+    status: 'completed',
+    output: 'found ' + id,
+    exitCode: 0,
+  }))
+  await emit(
+    page,
+    { type: 'working', turnId },
+    { type: 'item', id: 'u', turnId, kind: 'userMessage', text: '对照两条对话' },
+    ...rows,
+    { type: 'item', id: 'a', turnId, kind: 'agentMessage', text: '已核对。' },
+    { type: 'item', kind: 'turnEnd', turnId, id: 'end', status: 'completed' },
+    { type: 'done', turnId, status: 'completed' },
+  )
+  const timeline = page.locator('.thread-main .thread-log')
+  const summary = timeline.getByText('已查阅对话', { exact: true })
+  await expect(summary).toHaveCount(1)
+  await summary.click()
+  await expect(timeline.locator('.pt-run > .pt-fold')).toHaveCount(2)
+})
+
+test('a manual compaction queues a follow-up until its native turn ends without starting a second turn early', async ({
+  page,
+}) => {
+  const editor = await open(page)
+  await emit(page, { type: 'loaded', capabilities: { compact: true, steer: true } }, ...prior)
+  const compact = {
+    type: 'item',
+    kind: 'contextCompaction',
+    turnId: 'manual',
+    text: '压缩上下文',
+    id: 'compact-item',
+  }
+  const sends = () =>
+    page.evaluate(() =>
+      (window as any).inputs
+        .filter((v: any) => v.op === 'send' && v.text === '继续之前的工作')
+        .map((v: any) => v.expectedTurnId || 'fresh'),
+    )
+  await editor.fill('/compact')
+  await editor.press('Enter')
+  const state = page.getByText('正在压缩上下文', { exact: true })
+  await expect(state).toHaveCount(1)
+  await emit(page, { type: 'working', turnId: 'manual' }, { ...compact, status: 'inProgress' })
+  await expect(state).toHaveCount(1)
+  await editor.fill('继续之前的工作')
+  await editor.press('Enter')
+  await expect(page.locator('.pt-letter-snapshot')).toContainText('继续之前的工作')
+  expect(await sends()).toEqual([])
+  await emit(
+    page,
+    { ...compact, status: 'completed' },
+    { type: 'item', id: 'end:manual', turnId: 'manual', kind: 'turnEnd', text: '', status: 'completed' },
+    { type: 'done', turnId: 'manual', status: 'completed' },
+  )
+  await expect.poll(sends).toEqual(['fresh'])
+  await expect(state).toHaveCount(0)
 })

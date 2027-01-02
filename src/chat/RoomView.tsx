@@ -19,7 +19,6 @@ import { InlineError } from '../Feedback'
 import { ChatView, Folds } from './viewState'
 import { useReading } from './reading'
 import { useState, useMemo, useContext, useEffect, useReducer, useLayoutEffect, useRef } from 'react'
-import { LockKeyhole } from 'lucide-react'
 import { Editor } from './Editor'
 import { DraftGoal, Folders } from './AddMenu'
 import { folderSource, attachRef, type FolderSource } from './context'
@@ -250,7 +249,20 @@ export function RoomView({
       }
     }
   })
-  const folds = useMemo(() => ({ view: memory, room: r.key, hit: find.hit }), [memory, r.key, find.hit])
+  const outputWrite = useRef(write)
+  outputWrite.current = write
+  const canLoadOutput = r.loaded && !r.locked && !rooms.main.transport && !!r.caps.itemOutput
+  const loadOutput = useMemo(
+    () =>
+      canLoadOutput
+        ? (e: import('./turnLog').Entry) => r.outputs.read(e, outputWrite.current)
+        : undefined,
+    [r, canLoadOutput],
+  )
+  const folds = useMemo(
+    () => ({ view: memory, room: r.key, hit: find.hit, output: loadOutput }),
+    [memory, r.key, find.hit, loadOutput],
+  )
   const root = useRef<HTMLDivElement>(null)
   const compose = useCompose(model, page, rooms, root, foreground)
   const catalog = useContext(CatalogContext)
@@ -278,6 +290,7 @@ export function RoomView({
       model.servers.get(slot)?.c.profile.devices.find((d) => d.id === owner || d.route === owner)?.name)
   const available =
     ready &&
+    !locked &&
     !launching &&
     !blocked &&
     (r.loaded || !!r.standby) &&
@@ -310,7 +323,8 @@ export function RoomView({
     (!r.loaded || !!transport) &&
     !!(r.everLoaded || entries.length || r.modelWait || (side && temporary(r.key))) &&
     !(chat.linkedWorkspace && !chat.workspace)
-  const configuring = ready && r.loaded && !blocked && (r.settings?.applying || r.controls?.saving)
+  const configuring =
+    ready && !locked && r.loaded && !blocked && (r.settings?.applying || r.controls?.saving)
   const canSend =
     !!(
       available ||
@@ -328,7 +342,8 @@ export function RoomView({
     (!r.busy || !r.caps.steer || !!r.turn) &&
     !r.files.some((f) => f.missing) &&
     (r.hasText || !!r.files.length || !!r.refs.length)
-  const canSteer = !!((launching && caps.steer) || (r.busy && r.caps.steer && r.turn && !r.waiting))
+  const canSteer =
+    !r.manualCompact && !!((launching && caps.steer) || (r.busy && r.caps.steer && r.turn && !r.waiting))
   // Request just once for a live completion. Replaying history or returning
   // from a hidden tab must not spend another model request.
   const eligible = foreground && available && r.canPredict
@@ -433,7 +448,7 @@ export function RoomView({
     if (r.files.some((f) => !(f.image ? caps.images : caps.files)))
       return note('当前 Agent 不支持此附件')
     if (r.standby) rooms.beginLaunch(r.standby)
-    else rooms.enqueue(r, r.busy && r.caps.steer ? r.turn : undefined)
+    else rooms.enqueue(r, r.busy && canSteer ? r.turn : undefined)
     r.notice = ''
     if (!r.busy && !launching) {
       r.placePrompt = !!r.transcript.size
@@ -450,6 +465,7 @@ export function RoomView({
   const canRevise =
     !!r.caps.edit &&
     available &&
+    !r.manualCompact &&
     !r.busy &&
     !r.waiting &&
     !r.fetching &&
@@ -642,6 +658,8 @@ export function RoomView({
   const opening = offline && model.servers.loading.includes(slot)
   const issue = offline && model.servers.errors[slot]
   const auth = issue && issue.includes('需要验证')
+  const claiming = peer && lease === 'claiming'
+  const pendingWake = !peer || claiming ? r.wakeLetter : undefined
   const resuming =
     !page &&
     !preview &&
@@ -655,7 +673,7 @@ export function RoomView({
   const reason =
     !side && chat.missingRuntime
       ? '当前 Agent 不可用，请连接所在设备或切换 Agent'
-      : resuming || (silent && (issue || r.issue || r.notice === '设备连接已断开'))
+      : resuming || (silent && (issue || r.issue || r.notice.startsWith('设备连接已断开')))
         ? ''
         : auth
           ? '需要验证身份'
@@ -712,7 +730,6 @@ export function RoomView({
         <div
           ref={log}
           className="thread-log"
-          data-with-history={entries.length > 0 || undefined}
           data-streaming={
             (r.busy && !transport && !r.stopping && !r.retrying && !r.approvals.size) || undefined
           }
@@ -750,7 +767,6 @@ export function RoomView({
                             value={{
                               visible: visible && foreground,
                               paused: !!transport || r.stopping || !!r.approvals.size || !!r.retrying,
-                              stop,
                               title: r.activityTitle,
                             }}
                           >
@@ -774,11 +790,11 @@ export function RoomView({
                     </AgentDirectory.Provider>
                   </Folds.Provider>
                   {inTranscript && notice}
-                  {changing && (r.wakeLetter || pendingLaunch || r.sending) && (
+                  {changing && (pendingWake || pendingLaunch || r.sending) && (
                     <ProviderChange agent={agent} />
                   )}
-                  {r.wakeLetter ? (
-                    <PendingMessage item={r.wakeLetter} />
+                  {pendingWake ? (
+                    <PendingMessage item={pendingWake} />
                   ) : waitingTerminal ? (
                     <PendingMessage item={r} />
                   ) : pendingLaunch ? (
@@ -801,7 +817,9 @@ export function RoomView({
                     room={r}
                     agent={agent}
                     starting={launching || waitingTerminal}
-                    resuming={resuming}
+                    resuming={resuming || claiming}
+                    peer={peer ? lease : undefined}
+                    owner={ownerName}
                     transport={transport}
                     device={execution?.host || ''}
                     retry={retry}
@@ -907,168 +925,188 @@ export function RoomView({
             </div>
           )}
           {!empty && !inTranscript && notice}
-          {side && (rooms.main.locked || (!rooms.main.loaded && rooms.main.phase === 'closed')) ? (
-            <div className="thread-state pt-side-readonly" role="status">
-              <LockKeyhole size={13} />
-              当前侧聊只读
-            </div>
-          ) : locked && !peer && r.phase !== 'opening' ? (
-            <section className="pt-lock" role="status">
-              <LockKeyhole size={16} />
-              <strong>{external || '当前对话暂时只读'}</strong>
-              <footer>
-                <button onClick={retry}>重试</button>
-              </footer>
-            </section>
-          ) : (
-            <>
-              {peer && lease === 'busy' && (
-                <div className="thread-state" role="status">
-                  正在{ownerName ? ' ' + ownerName + ' ' : '另一台设备'}上运行
-                </div>
-              )}
-              {peer && lease === 'claiming' && (
-                <div className="thread-state" role="status">
-                  正在恢复对话
-                </div>
-              )}
-              {peer && lease === 'unsupported' && (
-                <div className="thread-state" role="status">
-                  暂时无法确认对话状态 <button onClick={retry}>重试</button>
-                </div>
-              )}
-              <Queue
-                native={r.nativeQueue}
-                delivery={r.delivery}
-                moveSide={!side && r.caps.sideChat && available ? startSide : undefined}
-                steerTurn={canSteer && !launching && !r.stopping && !r.retrying ? r.turn : undefined}
-                exclude={launch?.letter ?? (peer ? undefined : r.wakeLetter)}
-                resume={
-                  compose?.send ??
-                  (r.standby ? (letter) => rooms.beginLaunch(r.standby!, letter) : undefined)
+          <Queue
+            native={r.nativeQueue}
+            editNative={(id, value) => {
+              const row = r.nativeQueue.find((item) => item.id === id)
+              if (row?.editable) {
+                row.revision = value
+                rooms.redraw()
+              }
+            }}
+            idle={!r.busy && !r.nativeBusy && !r.delivery.pending}
+            change={
+              available && !r.waiting && !r.queueRequest && r.queueVersion != null
+                ? (id, action, details) => {
+                    if (r.queueRequest) return
+                    r.queueRequest = crypto.randomUUID()
+                    write({
+                      op: 'queue',
+                      id,
+                      action,
+                      ...details,
+                      version: r.queueVersion,
+                      requestId: r.queueRequest,
+                    })
+                    rooms.redraw()
+                  }
+                : undefined
+            }
+            delivery={r.delivery}
+            moveSide={!side && r.caps.sideChat && available ? startSide : undefined}
+            steerTurn={canSteer && !launching && !r.stopping && !r.retrying ? r.turn : undefined}
+            exclude={launch?.letter ?? pendingWake}
+            resume={
+              compose?.send ??
+              (r.standby ? (letter) => rooms.beginLaunch(r.standby!, letter) : undefined)
+            }
+            enabled={compose?.ready ?? (available && !r.waiting)}
+          />
+          {visible &&
+            r.busy &&
+            r.started != null &&
+            !r.retrying &&
+            !r.approvals.size &&
+            (r.settings?.effort === 'persistent' ||
+              r.controls?.fields.some((f) => f.field === 'effort' && f.value === 'persistent')) && (
+              <PersistentStatus key={r.turn} started={r.started} />
+            )}
+          <div
+            ref={root}
+            className="pt-compose-wrap"
+            onPointerDownCapture={(e) => {
+              if (canWake && (e.target as HTMLElement).closest('button:disabled:not(.thread-send)'))
+                wake()
+            }}
+          >
+            <CatalogContext.Provider value={compose?.menu ?? preview?.menu ?? catalog}>
+              <Editor
+                room={r}
+                book={rooms}
+                id={id}
+                side={side}
+                agent={agent}
+                model={model}
+                prompts={() => r.transcript.prompts()}
+                value={waitingTerminal ? '' : r.text}
+                update={update}
+                ready={rooms.restored}
+                disconnected={
+                  !!locked ||
+                  !!transport ||
+                  (!r.standby && !launching && (!r.loaded || !rooms.main.loaded))
                 }
-                enabled={compose?.ready ?? (available && !r.waiting)}
-              />
-              {visible &&
-                r.busy &&
-                r.started != null &&
-                !r.retrying &&
-                !r.approvals.size &&
-                (r.settings?.effort === 'persistent' ||
-                  r.controls?.fields.some((f) => f.field === 'effort' && f.value === 'persistent')) && (
-                  <PersistentStatus key={r.turn} started={r.started} />
-                )}
-              <div
-                ref={root}
-                className="pt-compose-wrap"
-                onPointerDownCapture={(e) => {
-                  if (canWake && (e.target as HTMLElement).closest('button:disabled:not(.thread-send)'))
-                    wake()
+                steer={canSteer}
+                busy={launching || r.busy}
+                canSend={canSend}
+                send={() => submit()}
+                stop={stop}
+                settings={preview?.settings ?? r.displayedSettings}
+                controls={preview?.controls ?? r.displayedControls ?? r.previousControls}
+                chooseControl={(field, value) => {
+                  if (r.standby) {
+                    r.standby.controls = draftControls(r.standby.controls, undefined, {
+                      [field]: value,
+                    }).controls
+                    rooms.redraw()
+                    return
+                  }
+                  note('')
+                  r.selectConfig(field, value, write)
+                  rooms.redraw()
                 }}
+                usage={r.usage}
+                configure={(s) => {
+                  if (r.standby) {
+                    r.standby.settings = { ...s, changed: true }
+                    rooms.redraw()
+                    return
+                  }
+                  if (s.model !== r.settings?.model) r.usage = undefined
+                  if (temporary(r.key)) {
+                    r.settings = s
+                  } else if (s.policy || s.selectedMode) {
+                    if (s.policy) r.selectConfig('permission', s.policy, write)
+                    else if (s.selectedMode) r.selectConfig('mode', s.selectedMode, write)
+                  } else {
+                    r.settings = {
+                      ...s,
+                      access: r.settings?.access,
+                      mode: r.settings?.mode,
+                      applying: r.settings?.applying,
+                    }
+                    if (r.busy && r.turn && r.caps.stepModel) {
+                      r.stepRequest = crypto.randomUUID()
+                      write({
+                        op: 'stepSettings',
+                        expectedTurnId: r.turn,
+                        requestId: r.stepRequest,
+                        model: s.model,
+                        effort: s.effort === 'default' ? undefined : s.effort,
+                        tier: s.tier,
+                      })
+                    }
+                    if (!side) saveSelection()
+                  }
+                  rooms.redraw()
+                }}
+                add={caps.files || imageInput ? add : undefined}
+                picturesOnly={!caps.files}
+                useImages={imageInput}
+                workspace={
+                  chat.structured
+                    ? folderSource(
+                        model,
+                        chat.projectId,
+                        slot,
+                        model.servers.get(slot)?.c.station?.device,
+                        chat.instance,
+                      )
+                    : undefined
+                }
+                refs={r.refs}
+                reference={(refs) => rooms.reference(r, refs)}
+                skills={tools.skills}
+                goal={
+                  !r.key && r.caps.goal
+                    ? { objective: goal?.objective, status: goal?.status, write }
+                    : undefined
+                }
+                prediction={eligible ? r.prediction : undefined}
+                choices={tools.commands}
+                descriptions={tools.descriptions}
+                query={tools.caps.skills && !tools.commands ? () => querySkills(tools) : undefined}
+                commands={{
+                  ...(r.caps.sideChat ? { '/side': startSide } : {}),
+                  ...(r.busy ? { '/stop': stop } : {}),
+                  ...(r.caps.compact &&
+                  available &&
+                  !r.manualCompact &&
+                  !r.nativeBusy &&
+                  !r.busy &&
+                  !r.waiting &&
+                  !r.editing &&
+                  !r.delivery.rows.length &&
+                  !r.nativeQueue.length &&
+                  entries.some((b) => !!b.completed)
+                    ? {
+                        '/compact': () => {
+                          if (r.manualCompact) return
+                          r.manualCompact = 'pending'
+                          r.dismissPrediction()
+                          write({ op: 'compact' })
+                          rooms.redraw()
+                        },
+                      }
+                    : {}),
+                }}
+                {...compose?.editor}
               >
-                <CatalogContext.Provider value={compose?.menu ?? preview?.menu ?? catalog}>
-                  <Editor
-                    room={r}
-                    book={rooms}
-                    id={id}
-                    side={side}
-                    agent={agent}
-                    model={model}
-                    prompts={() => r.transcript.prompts()}
-                    value={waitingTerminal ? '' : r.text}
-                    update={update}
-                    ready={ready}
-                    disconnected={
-                      !!locked ||
-                      !!transport ||
-                      (!r.standby && !launching && (!r.loaded || !rooms.main.loaded))
-                    }
-                    steer={canSteer}
-                    busy={launching || r.busy}
-                    canSend={canSend}
-                    send={() => submit()}
-                    stop={stop}
-                    settings={preview?.settings ?? r.displayedSettings}
-                    controls={
-                      preview?.controls ??
-                      (r.modelWait && r.previousControls ? r.previousControls : r.displayedControls) ??
-                      r.previousControls
-                    }
-                    chooseControl={(field, value) => {
-                      if (r.standby) {
-                        r.standby.controls = draftControls(r.standby.controls, undefined, {
-                          [field]: value,
-                        }).controls
-                        rooms.redraw()
-                        return
-                      }
-                      note('')
-                      r.selectConfig(field, value, write)
-                      rooms.redraw()
-                    }}
-                    usage={r.usage}
-                    configure={(s) => {
-                      if (r.standby) {
-                        r.standby.settings = { ...s, changed: true }
-                        rooms.redraw()
-                        return
-                      }
-                      if (s.model !== r.settings?.model) r.usage = undefined
-                      if (temporary(r.key)) {
-                        r.settings = s
-                      } else if (s.policy || s.selectedMode) {
-                        if (s.policy) r.selectConfig('permission', s.policy, write)
-                        else if (s.selectedMode) r.selectConfig('mode', s.selectedMode, write)
-                      } else {
-                        r.settings = {
-                          ...s,
-                          access: r.settings?.access,
-                          mode: r.settings?.mode,
-                          applying: r.settings?.applying,
-                        }
-                        if (!side) saveSelection()
-                      }
-                      rooms.redraw()
-                    }}
-                    add={caps.files || imageInput ? add : undefined}
-                    picturesOnly={!caps.files}
-                    useImages={imageInput}
-                    workspace={
-                      chat.structured
-                        ? folderSource(
-                            model,
-                            chat.projectId,
-                            slot,
-                            model.servers.get(slot)?.c.station?.device,
-                            chat.instance,
-                          )
-                        : undefined
-                    }
-                    refs={r.refs}
-                    reference={(refs) => rooms.reference(r, refs)}
-                    skills={tools.skills}
-                    goal={
-                      !r.key && r.caps.goal
-                        ? { objective: goal?.objective, status: goal?.status, write }
-                        : undefined
-                    }
-                    prediction={eligible ? r.prediction : undefined}
-                    choices={tools.commands}
-                    descriptions={tools.descriptions}
-                    query={tools.caps.skills && !tools.commands ? () => querySkills(tools) : undefined}
-                    commands={{
-                      ...(r.caps.sideChat ? { '/side': startSide } : {}),
-                      ...(r.busy ? { '/stop': stop } : {}),
-                    }}
-                    {...compose?.editor}
-                  >
-                    {r.quote && <Quoted key={r.source} text={r.quote} clear={() => rooms.quote(r)} />}
-                    <Attachments files={waitingTerminal ? [] : r.files} save={save} />
-                  </Editor>
-                </CatalogContext.Provider>
-              </div>
-            </>
-          )}
+                {r.quote && <Quoted key={r.source} text={r.quote} clear={() => rooms.quote(r)} />}
+                <Attachments files={waitingTerminal ? [] : r.files} save={save} />
+              </Editor>
+            </CatalogContext.Provider>
+          </div>
         </div>
       )}
     </div>

@@ -55,6 +55,9 @@ export type Entry = {
   action?: string
   children?: string[]
   output?: string
+  expandOutput?: boolean
+  stdin?: string
+  toolInput?: string
   truncated?: boolean
 }
 type Event = Entry & { type?: string }
@@ -77,11 +80,62 @@ function slotKey(e: Event) {
   return e.turnId && replyEvent(e) ? messageKey({ id: e.id, turn: e.turnId }) : e.id
 }
 
+// A hydrated completion belongs to exactly one native entry. Replaying a
+// lightweight history page must not erase a result or submitted interactions.
+export function restoreTool(old: Entry, row: Entry): Entry {
+  if (
+    !old.turnId ||
+    old.turnId !== row.turnId ||
+    old.id !== row.id ||
+    old.kind !== row.kind ||
+    (row.runtime && old.runtime && row.runtime !== old.runtime) ||
+    (row.toolInput != null && old.toolInput != null && row.toolInput !== old.toolInput) ||
+    old.text !== row.text
+  )
+    return row
+  if (row.kind !== 'commandExecution' && row.kind !== 'mcpToolCall' && row.kind !== 'dynamicToolCall')
+    return row
+  const keep =
+    old.status === row.status &&
+    (row.status === 'completed' || row.status === 'failed' || row.status === 'interrupted') &&
+    old.output != null &&
+    !old.truncated &&
+    (row.expandOutput ||
+      row.output == null ||
+      (old.output.length > row.output.length && row.output.includes('truncated for persistence ...')))
+  const inputs = (old.stdin && !row.stdin) || (old.toolInput && !row.toolInput)
+  if (!keep && !inputs) return row
+  return {
+    ...row,
+    ...(inputs ? { stdin: row.stdin ?? old.stdin, toolInput: row.toolInput ?? old.toolInput } : {}),
+    ...(keep ? { output: old.output, expandOutput: undefined, truncated: false } : {}),
+  }
+}
+
 function merged(prev: Entry | undefined, p: Event): Entry | undefined {
+  if (
+    p.type === 'patch' &&
+    prev &&
+    (prev.kind !== 'fileChange' || prev.status !== 'inProgress' || prev.turnId !== p.turnId)
+  )
+    return
+  if (p.type === 'interaction') {
+    if (
+      prev?.kind !== 'commandExecution' ||
+      prev.turnId !== p.turnId ||
+      prev.status !== 'inProgress' ||
+      !p.text
+    )
+      return
+    return { ...prev, stdin: (prev.stdin ?? '') + p.text }
+  }
   if (p.type === 'output') {
     if (!prev) return
+    // This is only the in-progress window. The completion replaces it.
     const output = (prev.output || '') + p.text
-    return { ...prev, output: output.slice(-32768), truncated: prev.truncated || output.length > 32768 }
+    let start = Math.max(0, output.length - 20000)
+    if (start && output.charCodeAt(start) >= 0xdc00 && output.charCodeAt(start) <= 0xdfff) start++
+    return { ...prev, output: output.slice(start), truncated: prev.truncated || start > 0 }
   }
   if (p.type !== 'delta') {
     if (
@@ -92,6 +146,20 @@ function merged(prev: Entry | undefined, p: Event): Entry | undefined {
       p.status === 'completed'
     )
       return { ...p, checkpoint: prev.checkpoint, output: prev.output }
+    if (prev) {
+      p = restoreTool(prev, p)
+      if (
+        prev.kind === 'commandExecution' &&
+        prev.status === 'inProgress' &&
+        p.text === prev.text &&
+        p.kind === prev.kind &&
+        p.turnId === prev.turnId &&
+        p.output == null &&
+        !p.expandOutput &&
+        prev.output
+      )
+        p = { ...p, output: prev.output, truncated: prev.truncated }
+    }
     if (prev?.action?.startsWith('chat') && prev.kind === p.kind)
       return { ...p, action: prev.action, chatOutcome: p.chatOutcome ?? prev.chatOutcome }
     if (
@@ -200,6 +268,11 @@ export class TurnLog {
       for (const e of this.values()) if (e.kind === 'userMessage') this.points.push(e.id)
     }
     return this.points
+  }
+  item(id: string) {
+    this.restore()
+    const slot = this.slots.get(id)
+    return slot?.bucket.items[slot.index]
   }
   preview(id: string) {
     this.restore()
@@ -361,6 +434,16 @@ export class TurnLog {
     this.slots.set(slotKey(item), { bucket, index: bucket.items.length })
     bucket.runningTools += activeTool(item)
     bucket.items.push(item)
+  }
+  // A bridge receipt can arrive ahead of its native tool. Replace the
+  // transient id in place so the actual command owns all later output.
+  replacePlaceholder(before: string, after: string, turn: string) {
+    const slot = this.slots.get(before)
+    if (!before.startsWith('lookup:') || !slot || slot.bucket.id !== turn || this.slots.has(after))
+      return false
+    this.slots.delete(before)
+    this.slots.set(after, slot)
+    return true
   }
   apply(p: Event) {
     this.restore()

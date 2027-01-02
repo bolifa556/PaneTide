@@ -4,18 +4,12 @@ import { onServer, local } from './routes'
 import { listen } from '@tauri-apps/api/event'
 
 export type Plugin = 'terminal' | 'browser' | 'desktop'
-export type Access = 'ask' | 'read' | 'control' | 'block'
 export type Options = {
-  terminalPolicy?: 'ask' | 'risk' | 'allow'
   browser: string
   browsers: string[]
   terminalEnabled: boolean
-  foreground: boolean
-  capture: boolean
-  sites: Record<string, Access>
-  apps: Record<string, Access>
 }
-export type Permissions = {
+type Permissions = {
   link: boolean
   online: boolean
   preparing?: Partial<Record<Plugin, Options>>
@@ -27,16 +21,9 @@ export type Permissions = {
 }
 type Change = { type: 'install' | 'verify' | 'uninstall' } | { type: 'configure'; options: Options }
 export type Transfer = { path: string; basename: string; recursive: boolean; write: boolean }
-type Approval = {
-  transfer?: Transfer
-  route?: string
-  origin?: { name: string }
-  id: string
-  call: { tool: string; chatId: string; args: Record<string, string> }
-  target: string | null
-  expires: number
-}
 export type Operation = {
+  args?: Record<string, string>
+  interactive?: boolean
   route?: string
   id: string
   tool: string
@@ -77,7 +64,7 @@ export const actions: Record<string, string> = {
   browser_scroll: '滚动网页',
   browser_capture: '截取网页画面',
   browser_release: '停止共享标签页',
-  desktop_apps: '查看授权应用',
+  desktop_apps: '查看应用',
   desktop_open: '打开本机应用',
   desktop_windows: '查看应用窗口',
   desktop_read: '读取窗口控件',
@@ -109,6 +96,32 @@ const empty: Permissions = {
   syncPending: false,
   version: '',
 }
+
+// Shared transport subscription for the running tools view, history and
+// conversation transcript. Each subscriber still checks its own scope.
+type Ended = { id: string; status: string }
+type Operations = { started: (operation: Operation) => void; ended: (operation: Ended) => void }
+const observers = new Set<Operations>()
+let watching: Promise<() => void>[] = []
+export function observeOperations(observer: Operations) {
+  observers.add(observer)
+  if (!watching.length)
+    watching = [
+      listen<Operation>('panetide-running', ({ payload }) => {
+        for (const o of observers) o.started(payload)
+      }),
+      listen<Ended>('panetide-ended', ({ payload }) => {
+        for (const o of observers) o.ended(payload)
+      }),
+    ]
+  return () => {
+    observers.delete(observer)
+    if (!observers.size) {
+      for (const subscription of watching) void subscription.then((stop) => stop())
+      watching = []
+    }
+  }
+}
 export function useBridge(
   notify: (s: string) => void,
   route: string,
@@ -119,7 +132,6 @@ export function useBridge(
   const invoke = onServer(slot)
   const device = slot === '@device'
   const [caps, setCaps] = useState(empty)
-  const [requests, setRequests] = useState<Approval[]>([])
   const [revision, changed] = useState<Partial<Record<Plugin, string>>>({})
   const [running, setRunning] = useState<Operation[]>([])
   const [working, setWorking] = useState<Plugin | null>(null)
@@ -159,6 +171,17 @@ export function useBridge(
   }, [refresh])
   useEffect(() => {
     if (!route) return
+    const unwatch = observeOperations({
+      started: (p) => {
+        if (device || p.route === route || (!p.route && !slot))
+          setRunning((q) => [
+            ...q.filter((x) => x.id !== p.id),
+            { ...p, chatId: device ? p.chatId : local(slot, p.chatId) },
+          ])
+      },
+      ended: ({ id }) =>
+        setRunning((q) => (q.some((x) => x.id === id) ? q.filter((x) => x.id !== id) : q)),
+    })
     const events = [
       listen<{ route: string; message: string }>('panetide-bridge-error', ({ payload }) => {
         if (payload.route === route) {
@@ -166,30 +189,11 @@ export function useBridge(
           notify('暂时无法回连 · ' + payload.message)
         }
       }),
-      listen<Approval>('panetide-approval', ({ payload: p }) => {
-        if (p.route === route || (!p.route && !slot)) activity.current = Date.now()
-        if (p.route === route || (!p.route && !slot))
-          setRequests((q) => [...q, { ...p, call: { ...p.call, chatId: local(slot, p.call.chatId) } }])
-      }),
-      listen<string>('panetide-resolved', (e) =>
-        setRequests((q) => q.filter((a) => a.id !== e.payload)),
-      ),
-      listen<string>('panetide-ended', ({ payload }) =>
-        setRunning((q) => q.filter((x) => x.id !== payload)),
-      ),
-      listen<Operation>('panetide-running', ({ payload: p }) => {
-        if (device || p.route === route || (!p.route && !slot))
-          setRunning((q) => [
-            ...q.filter((x) => x.id !== p.id),
-            { ...p, chatId: device ? p.chatId : local(slot, p.chatId) },
-          ])
-      }),
       listen<{ route: string; tool: string; id: string; saved: boolean }>(
         'panetide-receipt',
         ({ payload }) => {
           if (!device && route !== payload.route) return
           activity.current = Date.now()
-          setRunning((q) => q.filter((x) => x.id !== payload.id))
           if (device && !payload.saved) notify('本次操作记录未能保存在本机')
           changed((old) => ({ ...old, [payload.tool.split('_', 1)[0]]: payload.id }))
         },
@@ -199,6 +203,7 @@ export function useBridge(
       }),
     ]
     return () => {
+      unwatch()
       for (const ev of events) void ev.then((stop) => stop())
     }
   }, [notify, route])
@@ -256,15 +261,6 @@ export function useBridge(
       document.removeEventListener('visibilitychange', attempt)
     }
   }, [route, caps.link, caps.online, caps.syncPending, hidden, working, apply])
-  const approval = requests[0] ?? null
-  useEffect(() => {
-    if (!approval) return
-    const t = setTimeout(
-      () => setRequests((q) => q.filter((x) => x.expires > Date.now())),
-      Math.max(1, approval.expires - Date.now() + 1),
-    )
-    return () => clearTimeout(t)
-  }, [approval])
   const manage = async (plugin: Plugin, action: Change) => {
     if (!device || changing.current) return false
     changing.current = true
@@ -302,15 +298,6 @@ export function useBridge(
     if (!opts) return Promise.resolve(false)
     return manage(plugin, { type: 'configure', options: { ...opts, ...fields } })
   }
-  const decide = async (approve: boolean) => {
-    if (!approval) return
-    setRequests((q) => q.filter((x) => x.id !== approval.id))
-    try {
-      await invoke('decide', { id: approval.id, approve })
-    } catch (e) {
-      notify(String(e))
-    }
-  }
   const stop = async (id?: string) => {
     try {
       await invoke('plugin_stop', { id: id ?? null })
@@ -322,13 +309,10 @@ export function useBridge(
     slot,
     guide,
     caps,
-    approval,
-    requests,
     working,
     revision,
     running,
 
-    decide,
     manage,
     configure,
     stop,

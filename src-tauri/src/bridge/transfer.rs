@@ -1,4 +1,4 @@
-//! Approval metadata for the exact worker shipped by this installation.
+//! Receipt metadata for the exact worker shipped by this installation.
 //! An arbitrary shell command with similar arguments must remain visible in full.
 use serde::Serialize;
 use std::sync::LazyLock;

@@ -8,7 +8,7 @@ import { Server, ChevronRight, Eye, EyeOff, FolderOpen, LoaderCircle, KeyRound, 
 import { loginApi } from './api'
 import type { Bootstrap, Connection, Target, Host } from './types'
 
-export function parseAddress(raw: string, localUser: string) {
+function parseAddress(raw: string, localUser: string) {
   const match = raw.trim().match(/^(?:([\w.-]+)@)?(?:\[([a-fA-F\d:]+)\]|([\w.-]+))(?::(\d{1,5}))?$/)
   if (!match) throw Error('请填写有效地址，例如 user@host:22')
   const [, user = localUser, ipv6, domain, port = '22'] = match

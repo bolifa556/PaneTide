@@ -45,7 +45,7 @@ else
   npm test
   cargo test --locked --manifest-path src-tauri/Cargo.toml
   # The final signer is selected and checked by this script alone.
-  (panetide_release_paths; APPLE_SIGNING_IDENTITY=- npm run package)
+  (panetide_release_paths; PANETIDE_SIGN_VAULT=1 APPLE_SIGNING_IDENTITY=- npm run package)
   app="$CARGO_TARGET_DIR/release/bundle/macos/PaneTide.app"
 fi
 panetide_check_paths "$app/Contents/MacOS/panetide"

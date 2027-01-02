@@ -9,7 +9,6 @@ import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactP
 import {
   Redo2,
   Server,
-  History,
   ChevronDown,
   Columns2,
   Rows2,
@@ -23,6 +22,7 @@ import { arrange, ids, setRatio, type Rect, type Tree } from './layout'
 import { finishBoardMotion } from './boardMotion'
 import { ChatActions, ChatContext, LayoutActions, HidePane } from './ConversationMenu'
 import { Terminal } from './Terminal'
+import { ResumeStatus } from './chat/WorkStatus'
 import { lazy, Suspense } from 'react'
 import { PaneFrame } from './PaneFrame'
 import { DraftHeader } from './ComposePane'
@@ -431,21 +431,21 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
                   </>
                 }
               >
-                {opening ? <History aria-hidden /> : <Server />}
-                <b>
-                  {opening
-                    ? '正在恢复对话…'
-                    : binding
-                      ? '设备已离线'
-                      : auth
-                        ? '需要验证身份'
-                        : issue
-                          ? '连接失败'
-                          : '连接已断开'}
-                </b>
-                {!opening && <span>{m.servers.name(slot)}</span>}
-                {!opening && (
+                {opening ? (
+                  <ResumeStatus />
+                ) : (
                   <>
+                    <Server />
+                    <b>
+                      {binding
+                        ? '设备已离线'
+                        : auth
+                          ? '需要验证身份'
+                          : issue
+                            ? '连接失败'
+                            : '连接已断开'}
+                    </b>
+                    <span>{m.servers.name(slot)}</span>
                     {issue && !auth && <InlineError message={issue} />}
                     <button
                       className="secondary"

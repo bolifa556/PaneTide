@@ -1,3 +1,4 @@
+import { chatMenu } from './menuPosition'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
 import {
   ArrowLeft,
@@ -312,8 +313,7 @@ export function AddMenu({
             side="top"
             align="start"
             sideOffset={5}
-            collisionPadding={8}
-            collisionBoundary={anchor.current?.closest('.thread-main,.thread-companion') || undefined}
+            {...chatMenu(anchor.current)}
             onOpenAutoFocus={(e) => {
               e.preventDefault()
               ;(e.currentTarget as HTMLElement)

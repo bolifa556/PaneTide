@@ -174,24 +174,15 @@ pub(super) fn preflight() -> Result<(), String> {
     }
     Ok(())
 }
-pub(super) fn ready(opts: &crate::bridge::catalog::Options) -> Result<bool, String> {
+pub(super) fn ready() -> Result<bool, String> {
     let status = native(json!({"op":"status","apps":true}), &AtomicBool::new(false))?;
-    if !status["accessibility"].as_bool().unwrap_or(false)
-        || status["paused"] == true
-        || (opts.capture && status["screen"] != true)
-    {
+    if !status["accessibility"].as_bool().unwrap_or(false) || status["paused"] == true {
         return Ok(false);
     }
     let apps = status["applications"]
         .as_array()
         .ok_or("无法读取可用应用，请重新打开设备设置")?;
-    Ok(apps.iter().filter_map(|a| a["id"].as_str()).any(|id| {
-        valid_app(id)
-            && opts
-                .apps
-                .get(id)
-                .is_some_and(|access| *access != crate::bridge::catalog::Access::Block)
-    }))
+    Ok(apps.iter().filter_map(|a| a["id"].as_str()).any(valid_app))
 }
 pub(crate) fn valid_app(id: &str) -> bool {
     if id.len() > 180
@@ -242,16 +233,6 @@ pub(crate) fn valid_app(id: &str) -> bool {
     .iter()
     .any(|blocked| name.contains(blocked))
 }
-fn rule(options: &Options, id: &str, write: bool) -> Result<Access, String> {
-    if !valid_app(id) {
-        return Err("此应用不可授权".into());
-    }
-    match options.apps.get(id).copied() {
-        Some(Access::Read) if write => Err("此应用仅授权读取".into()),
-        Some(mode @ (Access::Ask | Access::Read | Access::Control)) => Ok(mode),
-        _ => Err("请先在电脑控制详情中选择要操作的应用".into()),
-    }
-}
 fn foreground(op: &str) -> bool {
     matches!(
         op,
@@ -265,10 +246,7 @@ fn foreground(op: &str) -> bool {
             | "desktop_double_click"
     )
 }
-fn validate(op: &str, a: &Value, options: &Options) -> Result<(), String> {
-    if foreground(op) && !options.foreground {
-        return Err("请先在电脑控制中允许前台操作".into());
-    }
+fn validate(op: &str, a: &Value) -> Result<(), String> {
     let number = |field: &str, min: i32, max: i32| {
         a[field]
             .as_str()
@@ -335,14 +313,9 @@ fn validate(op: &str, a: &Value, options: &Options) -> Result<(), String> {
         ),
         "desktop_scroll" => matches!(a["direction"].as_str(), Some("up" | "down")),
         "desktop_fill" => a["text"].as_str().is_some_and(|s| s.len() <= 4096),
-        "desktop_capture" => {
-            if !options.capture {
-                return Err("请先在电脑控制中允许窗口截图".into());
-            }
-            a["region"].as_str().is_none_or(|r| {
-                r.split(',').count() == 4 && r.split(',').all(|n| n.parse::<u16>().is_ok())
-            })
-        }
+        "desktop_capture" => a["region"].as_str().is_none_or(|r| {
+            r.split(',').count() == 4 && r.split(',').all(|n| n.parse::<u16>().is_ok())
+        }),
         _ => true,
     };
     if safe {
@@ -356,21 +329,15 @@ fn owner(task: &Task<'_>) -> Owner {
 }
 pub(super) fn plan(task: &Task<'_>) -> Result<Plan, String> {
     let op = task.call.tool.as_str();
-    validate(op, &task.call.args, task.options)?;
+    validate(op, &task.call.args)?;
     if op == "desktop_apps" {
-        return Ok(Plan {
-            target: None,
-            expected: None,
-            confirm: false,
-        });
+        return Ok(Plan { expected: None });
     }
     if let Some(app) = task.call.args["app"].as_str() {
-        let mode = rule(task.options, app, op == "desktop_open")?;
-        return Ok(Plan {
-            target: Some(app.into()),
-            confirm: mode == Access::Ask,
-            expected: None,
-        });
+        if !valid_app(app) {
+            return Err("应用不可用".into());
+        }
+        return Ok(Plan { expected: None });
     }
     let desktop = crate::servers::owner(task.app, task.owner)?;
     let slot = desktop.controller.window(task.arg("window")?)?;
@@ -378,48 +345,16 @@ pub(super) fn plan(task: &Task<'_>) -> Result<Plan, String> {
     if !window.available(owner(task)) || window.free() {
         return Err("窗口已过期或正在其他对话中使用".into());
     }
-    let write = !matches!(
-        op,
-        "desktop_read"
-            | "desktop_wait"
-            | "desktop_find"
-            | "desktop_menu"
-            | "desktop_capture"
-            | "desktop_release"
-    );
-    let mode = rule(task.options, &window.app, write)?;
-    let mut target = format!("{} · {}", window.app, window.title);
+    if !valid_app(&window.app) {
+        return Err("应用不可用".into());
+    }
     let mut expected = json!({"title":window.title,"app":window.app});
     if let Some(id) = task.call.args["ref"].as_str() {
         let node = window.refs.get(id).ok_or("请先重新读取目标窗口")?;
-        target.push_str(&format!(" · {}", node["name"].as_str().unwrap_or("")));
         expected["node"] = node.clone();
     }
-    let confirm = op != "desktop_release"
-        && (mode == Access::Ask
-            || (op == "desktop_press"
-                && (expected["node"]["name"]
-                    .as_str()
-                    .is_none_or(|s| s.trim().is_empty() || super::sensitive(s))))
-            || matches!(
-                op,
-                "desktop_menu_press"
-                    | "desktop_minimize"
-                    | "desktop_restore"
-                    | "desktop_click"
-                    | "desktop_drag"
-                    | "desktop_double_click"
-                    | "desktop_right_click"
-            )
-            || (op == "desktop_key"
-                && matches!(
-                    task.call.args["key"].as_str(),
-                    Some("return" | "space" | "cmd+s" | "cmd+z" | "cmd+shift+z")
-                )));
     Ok(Plan {
-        target: Some(target),
         expected: Some(expected),
-        confirm,
     })
 }
 // Poll only when a tool explicitly asks to wait. Preserve the last list of
@@ -457,10 +392,6 @@ pub(crate) fn card(task: &Task<'_>, mut expected: Value) -> Result<Output, Strin
         || window.owner != Some(owner(task))
         || expected["app"] != window.app
         || expected["title"] != window.title
-        || !matches!(
-            rule(task.options, &window.app, false)?,
-            Access::Read | Access::Control
-        )
     {
         return Err("窗口已变化".into());
     }
@@ -487,22 +418,25 @@ pub(super) fn run(task: &Task<'_>, plan: Plan) -> Result<Output, String> {
     let key = owner(task);
     let op = task.call.tool.as_str();
     if op == "desktop_apps" {
-        let list = task
-            .options
-            .apps
-            .iter()
-            .filter(|(id, _)| rule(task.options, id, false).is_ok())
-            .map(|(id, m)| format!("{id} {m:?}"))
+        let status = native(json!({"op":"status","apps":true}), task.cancel)?;
+        let list = status["applications"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["id"].as_str())
+            .filter(|id| valid_app(id))
             .collect::<Vec<_>>();
         return Ok(if list.is_empty() {
-            "请先授权一个应用".to_owned()
+            "没有可用应用".to_owned()
         } else {
             list.join("\n")
         }
         .into());
     }
     if let Some(app) = task.call.args["app"].as_str() {
-        rule(task.options, app, op == "desktop_open")?;
+        if !valid_app(app) {
+            return Err("应用不可用".into());
+        }
         if op == "desktop_open" {
             native(json!({"op":"available"}), task.cancel)?;
             #[cfg(not(target_os = "macos"))]
@@ -649,7 +583,6 @@ mod tests {
     }
     #[test]
     fn permission_and_input_boundaries() {
-        let mut opts = Options::defaults(Plugin::Desktop);
         for denied in [
             "com.apple.Terminal",
             "dev.panetide.desktop",
@@ -659,60 +592,26 @@ mod tests {
         ] {
             assert!(!valid_app(denied));
         }
-        let app = "com.apple.TextEdit";
-        assert!(rule(&opts, app, false).is_err());
-        opts.apps.insert(app.into(), Access::Read);
-        assert!(rule(&opts, app, false).is_ok());
-        assert!(rule(&opts, app, true).is_err());
-        assert!(validate("desktop_click", &json!({"x":"2","y":"4"}), &opts).is_err());
-        assert!(validate("desktop_capture", &json!({}), &opts).is_err());
-        opts.capture = true;
-        opts.foreground = true;
+        assert!(valid_app("com.apple.TextEdit"));
         for key in ["cmd+v", "cmd+w", "cmd+q", "cmd+space", "cmd+tab"] {
-            assert!(validate("desktop_key", &json!({"key":key}), &opts).is_err());
+            assert!(validate("desktop_key", &json!({"key":key})).is_err());
         }
         for key in ["cmd+f", "cmd+s", "cmd+a", "cmd+shift+z", "shift+tab"] {
-            assert!(validate("desktop_key", &json!({"key":key}), &opts).is_ok());
+            assert!(validate("desktop_key", &json!({"key":key})).is_ok());
         }
-        assert!(validate(
-            "desktop_menu_press",
-            &json!({"title":"文件","item":"保存"}),
-            &opts
-        )
-        .is_ok());
-        assert!(validate(
-            "desktop_menu_press",
-            &json!({"title":"文件","item":""}),
-            &opts
-        )
-        .is_err());
-        assert!(validate("desktop_windows", &json!({"timeout":"8001"}), &opts).is_err());
-        assert!(validate(
-            "desktop_windows",
-            &json!({"title":"文档","timeout":"4000"}),
-            &opts
-        )
-        .is_ok());
-        assert!(validate(
-            "desktop_wait",
-            &json!({"text":"done","timeout":"9000"}),
-            &opts
-        )
-        .is_err());
-        assert!(validate(
-            "desktop_wait",
-            &json!({"text":"done","timeout":"100"}),
-            &opts
-        )
-        .is_ok());
+        assert!(validate("desktop_menu_press", &json!({"title":"文件","item":"保存"}),).is_ok());
+        assert!(validate("desktop_menu_press", &json!({"title":"文件","item":""}),).is_err());
+        assert!(validate("desktop_windows", &json!({"timeout":"8001"})).is_err());
+        assert!(validate("desktop_windows", &json!({"title":"文档","timeout":"4000"}),).is_ok());
+        assert!(validate("desktop_wait", &json!({"text":"done","timeout":"9000"}),).is_err());
+        assert!(validate("desktop_wait", &json!({"text":"done","timeout":"100"}),).is_ok());
         assert!(validate(
             "desktop_drag",
             &json!({"x":"2","y":"4","toX":"-1","toY":"7"}),
-            &opts
         )
         .is_err());
-        assert!(validate("desktop_capture", &json!({"region":"1,2,3,444"}), &opts).is_ok());
-        assert!(validate("desktop_capture", &json!({"region":"-1,2,3,4"}), &opts).is_err());
+        assert!(validate("desktop_capture", &json!({"region":"1,2,3,444"})).is_ok());
+        assert!(validate("desktop_capture", &json!({"region":"-1,2,3,4"})).is_err());
     }
     #[test]
     fn waiting_is_explicit_scoped_and_cancellable() {

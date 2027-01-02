@@ -2,8 +2,8 @@
 // Keep every xterm at the same DOM depth even when its parent split changes.
 export type Axis = 'x' | 'y'
 export type Edge = 'left' | 'right' | 'top' | 'bottom' | 'center'
-export type Leaf = { kind: 'leaf'; id: string }
-export type Branch = { kind: 'split'; id: string; axis: Axis; ratio: number; a: Tree; b: Tree }
+type Leaf = { kind: 'leaf'; id: string }
+type Branch = { kind: 'split'; id: string; axis: Axis; ratio: number; a: Tree; b: Tree }
 export type Tree = Leaf | Branch
 export type Rect = { x: number; y: number; w: number; h: number }
 export type Sash = {

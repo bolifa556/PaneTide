@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -67,21 +67,6 @@ struct Origin {
     route: Uuid,
     name: String,
 }
-#[derive(Clone, Serialize)]
-struct Approval {
-    route: Uuid,
-    origin: Option<Origin>,
-    id: Uuid,
-    call: Call,
-    target: Option<String>,
-
-    expires: u64,
-}
-struct Pending {
-    expires: u64,
-    plugin: Plugin,
-    decision: mpsc::Sender<bool>,
-}
 impl Running {
     fn stop(&self) {
         self.cancel.store(true, Ordering::Release);
@@ -107,7 +92,6 @@ struct Inner {
     sync_pending: bool,
     permissions: Capabilities,
     seen: HashMap<Uuid, u64>,
-    pending: HashMap<Uuid, Pending>,
     running: HashMap<Uuid, Running>,
     link: Option<unix::Link>,
     connecting: Option<Uuid>,
@@ -134,14 +118,6 @@ impl Inner {
                 link.gate.revoke(None);
             }
         }
-        self.pending.retain(|_, p| {
-            if plugin.is_none_or(|k| k == p.plugin) {
-                let _ = p.decision.send(false);
-                false
-            } else {
-                true
-            }
-        });
         for p in self
             .running
             .values()
@@ -568,77 +544,6 @@ fn process(app: &AppHandle, mut call: Call, owner: Uuid) -> Result<Output, Strin
     }
     run_local(app, call, owner, None)
 }
-fn confirm(
-    app: &AppHandle,
-    bridge: &Bridge,
-    kind: Plugin,
-    approval: Approval,
-    cancel: &AtomicBool,
-) -> Result<bool, String> {
-    #[derive(Clone, Serialize)]
-    struct Display<'a> {
-        #[serde(flatten)]
-        approval: &'a Approval,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        transfer: Option<transfer::Transfer>,
-    }
-    let payload = Display {
-        approval: &approval,
-        transfer: if kind == Plugin::Terminal {
-            approval.call.args["command"]
-                .as_str()
-                .and_then(transfer::describe)
-        } else {
-            None
-        },
-    };
-    let rx = {
-        let mut inner = bridge.0.lock().unwrap();
-        if cancel.load(Ordering::Acquire) {
-            return Err("授权已撤销".into());
-        }
-        if inner.route != approval.route {
-            return Err("连接已改变".into());
-        }
-        let (tx, rx) = mpsc::channel();
-        let request = Pending {
-            expires: approval.expires,
-            plugin: kind,
-            decision: tx,
-        };
-        inner.pending.insert(approval.id, request);
-        if app.emit_to("main", "panetide-approval", payload).is_err() {
-            inner.pending.remove(&approval.id);
-            return Err("本机审批窗口不可用".into());
-        }
-        rx
-    };
-    if let Some(w) = app.get_webview_window("main") {
-        if w.is_visible().ok() == Some(false) {
-            crate::background::show(app)
-        }
-        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
-    }
-    let limit = std::time::Instant::now() + Duration::from_secs(75);
-    let decision = loop {
-        if cancel.load(Ordering::Acquire) {
-            break Ok(false);
-        }
-        match rx.recv_timeout(Duration::from_millis(250)) {
-            Err(mpsc::RecvTimeoutError::Timeout) if std::time::Instant::now() < limit => continue,
-            value => break value,
-        }
-    };
-    bridge.0.lock().unwrap().pending.remove(&approval.id);
-    let _ = app.emit_to("main", "panetide-resolved", approval.id);
-    if approval.expires < now() || matches!(decision, Err(mpsc::RecvTimeoutError::Timeout)) {
-        return Err("确认已超时".into());
-    }
-    if decision != Ok(true) {
-        return Err("用户拒绝了操作".into());
-    }
-    Ok(true)
-}
 fn run_local(
     app: &AppHandle,
     call: Call,
@@ -811,34 +716,12 @@ fn execute_call(
             };
             card = Some(visual::Control::new(&task, id, &name, title, recipient))
         }
-        let mut plan = task.plan()?;
+        let plan = task.plan()?;
         if let Some(c) = card.as_mut() {
             c.bind(&task, &plan, revision)
         }
-        if kind == Plugin::Terminal {
-            plan.confirm = policy::ask(options.terminal_policy, &call);
-            plan.target = Some(
-                call.args["cwd"]
-                    .as_str()
-                    .map(|p| format!("{name} · {p}"))
-                    .unwrap_or_else(|| name.clone()),
-            );
-        }
         summary.target(plan.expected.as_ref());
-        if plan.confirm {
-            let approval = Approval {
-                route: owner,
-                origin: origin.clone(),
-                id,
-                call: call.clone(),
-                target: plan.target.clone(),
-
-                expires: now() + 75000,
-            };
-            if confirm(app, &desktop.bridge, kind, approval, &cancel)? {
-                revalidate()?;
-            }
-        }
+        revalidate()?;
         {
             let mut inner = desktop.bridge.0.lock().unwrap();
             if inner.route != owner
@@ -897,21 +780,6 @@ fn execute_call(
 }
 
 #[tauri::command]
-pub fn decide(state: crate::servers::Scope, id: Uuid, approve: bool) -> Result<(), String> {
-    let mut inner = state.bridge.0.lock().unwrap();
-    let pending = inner
-        .pending
-        .remove(&id)
-        .filter(|p| p.expires >= now())
-        .ok_or("请求已过期")?;
-
-    pending
-        .decision
-        .send(approve)
-        .map_err(|_| "连接已关闭".into())
-}
-
-#[tauri::command]
 pub fn plugin_stop(state: crate::servers::Scope, id: Option<Uuid>) {
     // The device history can stop a specific task owned by a connected
     // server. A bulk stop always remains scoped to the requesting route.
@@ -934,9 +802,6 @@ fn stop_operation(bridge: &Bridge, id: Option<Uuid>) {
     if let Some(id) = id {
         if let Some(job) = inner.running.get(&id) {
             job.stop()
-        }
-        if let Some(p) = inner.pending.remove(&id) {
-            let _ = p.decision.send(false);
         }
     } else {
         inner.cancel(None)
@@ -965,18 +830,9 @@ mod tests {
         assert!(!allowed(&caps, Plugin::Terminal));
     }
     #[test]
-    fn revoke_only_matching_pending_and_inflight_tasks() {
+    fn revoke_only_matching_inflight_tasks() {
         let mut inner = Inner::default();
-        let (tx, rx) = mpsc::channel();
         let run = Arc::new(AtomicBool::new(false));
-        inner.pending.insert(
-            Uuid::new_v4(),
-            Pending {
-                decision: tx,
-                plugin: Plugin::Terminal,
-                expires: now() + 1000,
-            },
-        );
         inner.running.insert(
             Uuid::new_v4(),
             Running {
@@ -986,10 +842,8 @@ mod tests {
             },
         );
         inner.cancel(Some(Plugin::Browser));
-        assert_eq!(inner.pending.len(), 1);
         assert!(!run.load(Ordering::Acquire));
         inner.cancel(Some(Plugin::Terminal));
-        assert!(!rx.try_recv().unwrap());
         assert!(run.load(Ordering::Acquire));
     }
 }

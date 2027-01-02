@@ -1,15 +1,8 @@
+import { chatMenu } from './menuPosition'
 import { ModelSurface } from '../ModelPicker'
 import { AccessPrompt } from '../AccessPrompt'
-import { useState, useRef, useEffect, type ReactNode } from 'react'
-import {
-  Check,
-  ChevronDown,
-  ListChecks,
-  LoaderCircle,
-  ShieldCheck,
-  SlidersHorizontal,
-  Zap,
-} from 'lucide-react'
+import { useState, useRef, useEffect, useLayoutEffect, type ReactNode } from 'react'
+import { Check, ChevronDown, ListChecks, LoaderCircle, ShieldCheck } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { ContextMeter, type Usage } from './ContextMeter'
 import { idOf, type AgentField, type Choice } from './controls'
@@ -45,20 +38,35 @@ function Selector({
   disabled,
   change,
   refocus,
-  model = false,
   remember,
 }: {
   fields: AgentField[]
   disabled: boolean
   change: Action
   refocus: () => void
-  model?: boolean
   remember?: boolean
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const [offset, setOffset] = useState(9)
   const [open, toggle] = useState(false)
   const [confirm, ask] = useState<{ field: AgentField; choice: Choice }>()
+  useLayoutEffect(() => {
+    if (!open) return
+    const button = trigger.current
+    const editor = button?.closest('.thread-editor')
+    if (!editor || !button) return
+    const panel = editor.closest('.thread-main,.thread-companion,.pane')
+    const position = () => {
+      const top = editor.getBoundingClientRect().top
+      const available = top - (panel?.getBoundingClientRect().top ?? 0)
+      setOffset(available > 252 ? Math.max(9, button.getBoundingClientRect().top - top + 7) : 9)
+    }
+    position()
+    const observer = new ResizeObserver(position)
+    observer.observe(editor)
+    if (panel) observer.observe(panel)
+    return () => observer.disconnect()
+  }, [open])
   const first = fields[0]
   useEffect(() => {
     if (!first || disabled) {
@@ -69,16 +77,10 @@ function Selector({
   if (!first) return null
   const access = first.field === 'permission' || !!first.combined
   const choice = current(first)
-  const effort = fields.find((f) => f.field === 'effort' && f !== first)
-  const fast = fields.some((f) => f.field === 'speed' && f.toggle && f.value === 'true')
-  const name = first.combined
-    ? '模式与权限'
-    : first.field === 'other' && first.title
-      ? first.title
-      : titles[first.field]
+  const name = first.combined ? '模式与权限' : titles[first.field]
   const display = choice?.compact || choice?.label || name
   const fixed = fields.every((f) => f.choices.length === 1 && !!current(f))
-  const Icon = access ? ShieldCheck : model ? SlidersHorizontal : ListChecks
+  const Icon = access ? ShieldCheck : ListChecks
   function pick(f: AgentField, c: Choice) {
     if (c.value !== f.value) {
       if ((c.danger || c.confirm) && !confirm) {
@@ -94,33 +96,21 @@ function Selector({
     <Popover.Root
       open={open && !disabled}
       onOpenChange={(v) => {
-        const button = trigger.current
-        const editor = button?.closest('.thread-editor')
-        if (v && editor && button) {
-          const top = editor.getBoundingClientRect().top
-          // Keep the policy prompt above the editable area. Very tall drafts
-          // still need space for the menu inside a small split.
-          setOffset(top > 252 ? Math.max(9, button.getBoundingClientRect().top - top + 7) : 9)
-        }
         toggle(v)
         ask(undefined)
       }}
     >
       <Popover.Trigger
         ref={trigger}
-        className={
-          model ? 'model-trigger pt-config-model' : access ? 'permission-button' : 'mode-button'
-        }
+        className={access ? 'permission-button' : 'mode-button'}
         disabled={disabled || fixed}
         data-full={!!choice?.danger}
-        data-plan={!model && !access && first.value?.toLowerCase() === 'plan'}
+        data-plan={!access && first.value?.toLowerCase() === 'plan'}
         aria-label={name + (choice ? ' · ' + choice.label : '')}
         title={choice ? name + ' · ' + choice.label + (fixed ? '，当前仅此选项' : '') : name}
       >
         <Icon size={15} className="pt-field-icon" />
-        {fast && <Zap size={13} fill="currentColor" />}
         <span>{display}</span>
-        {effort && <em>{current(effort)?.label}</em>}
         {!fixed && <ChevronDown size={12} className="pt-field-chevron" />}
       </Popover.Trigger>
       <Popover.Portal>
@@ -129,9 +119,9 @@ function Selector({
           data-access={access}
           data-confirm={!!confirm}
           side="top"
-          align={model ? 'end' : 'start'}
+          align="start"
           sideOffset={offset}
-          collisionPadding={10}
+          {...chatMenu(trigger.current)}
           onKeyDown={(e) => {
             if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
             const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]
@@ -173,10 +163,9 @@ function Selector({
           ) : (
             fields.map((f) => (
               <div key={idOf(f)}>
-                {(fields.length > 1 ||
-                  f.field === 'other' ||
-                  f.field === 'model_config' ||
-                  f.toggle) && <div className="pt-config-label">{f.title || titles[f.field]}</div>}
+                {(fields.length > 1 || f.toggle) && (
+                  <div className="pt-config-label">{f.title || titles[f.field]}</div>
+                )}
                 {f.choices.map((c) => (
                   <button
                     key={c.value}
@@ -224,7 +213,7 @@ export function AgentControls({
   usage?: Usage
   children?: ReactNode
 }) {
-  const common = { remember, disabled: disabled || !!saving, change, refocus }
+  const common = { remember, disabled, change, refocus }
   const model = fields.filter((f) => !['permission', 'mode'].includes(f.field))
   const primary = model.find((f) => f.field === 'model')
   const effort = model.find((f) => f.field === 'effort')
@@ -248,10 +237,11 @@ export function AgentControls({
       <div className="pt-agent-model">
         {saving && <LoaderCircle size={13} className="spin" aria-label="等待 Agent 确认" />}
         {!covered && <ContextMeter usage={usage} />}
-        {primary ? (
+        {!!model.length && (
           <ModelSurface
-            key={idOf(primary)}
+            key={idOf(primary ?? effort ?? model[0])}
             models={primary}
+            fallback={!primary && !effort && !fast ? current(model[0])?.label : undefined}
             effort={strengths(effort)}
             perModel={perModel}
             speed={fast}
@@ -290,8 +280,6 @@ export function AgentControls({
               </div>
             )}
           </ModelSurface>
-        ) : (
-          <Selector {...common} model fields={model} />
         )}
         {children}
       </div>

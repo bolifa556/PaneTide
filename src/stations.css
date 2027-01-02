@@ -143,6 +143,7 @@
   margin-top: -10px;
 }
 .machine-detail .machine-name {
+  min-height: 32px;
   margin: 0;
   padding: 0;
   min-width: 0;
@@ -432,8 +433,6 @@
 }
 .network-expand span + span {
   margin-left: auto;
-}
-.network-expand span + span {
   color: var(--sub);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -450,6 +449,80 @@
   min-height: 33px;
   padding: 5px 0;
   font-size: 13px;
+}
+.network-paths .server-path > .fold-trigger {
+  width: calc(100% + 2 * var(--fold-inset));
+  margin-inline: calc(-1 * var(--fold-inset));
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  padding: 7px var(--fold-inset);
+  border-radius: var(--pt-control-radius);
+  font-size: 13px;
+}
+.server-path .fold-trigger:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.server-path strong,
+.server-path small {
+  display: block;
+  overflow-wrap: anywhere;
+  font-weight: 400;
+  line-height: 1.55;
+}
+.server-path strong {
+  color: var(--fg);
+}
+.server-path small {
+  font-size: 12px;
+  color: var(--sub);
+}
+.server-time,
+.route-steps small span {
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.route-steps {
+  margin: 3px 23px 10px 5px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.route-steps > li {
+  position: relative;
+  padding-left: 16px;
+  color: var(--fg);
+}
+.route-steps > li::after {
+  content: '';
+  position: absolute;
+  left: -3px;
+  bottom: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.route-steps > li:last-child::after {
+  background: var(--accent);
+}
+.route-steps > li + li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -5px;
+  bottom: 12px;
+  border-left: 1px solid color-mix(in srgb, var(--fg) 19%, transparent);
+}
+.route-steps small {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 5px;
 }
 .network-settings .relay-edit {
   max-width: min(32vw, 240px);

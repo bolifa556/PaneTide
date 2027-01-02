@@ -1,7 +1,7 @@
 import { toolKind, activityLabel } from './toolActivity'
 import { isActivity } from './controlStream'
 import { ControlCard } from './ControlCard'
-import { changesFor, lineCounts } from './changes'
+import { changesFor } from './changes'
 import { RenderGuard, ActivityWindow } from './RenderGuard'
 import { CopyButton } from './CopyButton'
 import { sections } from './markdown'
@@ -17,6 +17,7 @@ import {
   createContext,
   useContext,
   useLayoutEffect,
+  useEffect,
   useRef,
   useMemo,
   lazy,
@@ -36,7 +37,6 @@ import {
   Search,
   Wrench,
   WrapText,
-  X,
 } from 'lucide-react'
 import Markdown, { type Components } from 'react-markdown'
 import gfm from 'remark-gfm'
@@ -179,6 +179,7 @@ const labels: Record<string, string> = {
 }
 function Fold({
   fold,
+  file,
   title,
   children,
   initial = false,
@@ -186,6 +187,7 @@ function Fold({
 }: {
   items?: Entry[]
   fold: string
+  file?: ReactNode
   title: ReactNode
   children: ReactNode
   initial?: boolean
@@ -196,7 +198,7 @@ function Fold({
   const id = items ? undefined : fold.slice(fold.indexOf(':') + 1)
   const open = expanded || !!(state?.hit && (id === state.hit || items?.some((e) => e.id === state.hit)))
   return (
-    <div className="pt-fold" data-message={id}>
+    <div className="pt-fold" data-file={file ? true : undefined} data-message={id}>
       <button
         aria-expanded={open}
         onClick={() => {
@@ -207,6 +209,7 @@ function Fold({
         {title}
         <Arrow open={open} />
       </button>
+      {file}
       <Reveal open={open}>
         <ActivityWindow>{children}</ActivityWindow>
       </Reveal>
@@ -224,31 +227,6 @@ function changedFileUrl(path: string) {
     return undefined
   }
 }
-function ChangedFiles({ entry }: { entry: Entry }) {
-  return (
-    <div className="pt-changes">
-      {entry.changes?.map(({ path, diff, truncated }, i) => {
-        const href = changedFileUrl(path)
-        const lines = lineCounts({ path, diff, truncated })
-        return (
-          <section key={i}>
-            <div className="pt-change-row">
-              {href ? <Link href={href}>{path}</Link> : <code>{path}</code>}
-              <CopyButton value={path} label="复制路径" />
-              <Stats lines={lines} />
-            </div>
-            {diff && (
-              <Code label="diff" source={diff}>
-                {diff}
-              </Code>
-            )}
-            {truncated && <small>更改较长，部分内容已省略</small>}
-          </section>
-        )
-      })}
-    </div>
-  )
-}
 function Stats({ lines, net }: { lines?: { add: number; remove: number }; net?: boolean }) {
   return lines ? (
     <small className="pt-lines" title={net ? '本轮最终更改行数' : '各次更改累计行数'}>
@@ -257,11 +235,37 @@ function Stats({ lines, net }: { lines?: { add: number; remove: number }; net?: 
     </small>
   ) : null
 }
-function ChangeSummary({ items, initial }: { items: Entry[]; initial: boolean }) {
+function ChangedFiles({ items, initial }: { items: Entry[]; initial?: boolean }) {
   const net = items[0]?.kind === 'turnDiff'
   const { files, lines } = changesFor(items)
   const source = new Map(items.flatMap((e) => e.changes?.map((c) => [c, e.id] as const) ?? []))
   if (!files.length) return null
+  const content = (
+    <div className="pt-changes">
+      {files.map(({ path, lines, changes }) => {
+        const href = changedFileUrl(path)
+        return (
+          <section key={path}>
+            <div className="pt-change-row">
+              {href ? <Link href={href}>{path}</Link> : <code>{path}</code>}
+              <CopyButton value={path} label="复制路径" />
+              <Stats lines={lines} net={net} />
+            </div>
+            {changes.map((change, index) => (
+              <div data-message={source.get(change)} key={index}>
+                {change.diff && (
+                  <Code label="diff" source={change.diff}>
+                    {change.diff}
+                  </Code>
+                )}
+              </div>
+            ))}
+          </section>
+        )
+      })}
+    </div>
+  )
+  if (initial === undefined) return content
   return (
     <Fold
       fold={'changes:' + items[0].id}
@@ -275,30 +279,7 @@ function ChangeSummary({ items, initial }: { items: Entry[]; initial: boolean })
         </>
       }
     >
-      <div className="pt-changes">
-        {files.map(({ path, lines, changes }) => {
-          const href = changedFileUrl(path)
-          return (
-            <section key={path}>
-              <div className="pt-change-row">
-                {href ? <Link href={href}>{path}</Link> : <code>{path}</code>}
-                <CopyButton value={path} label="复制路径" />
-                <Stats lines={lines} net={net} />
-              </div>
-              {changes.map((change, index) => (
-                <div data-message={source.get(change)} key={index}>
-                  {change.diff && (
-                    <Code label="diff" source={change.diff}>
-                      {change.diff}
-                    </Code>
-                  )}
-                  {change.truncated && <small>更改较长，部分内容已省略</small>}
-                </div>
-              ))}
-            </section>
-          )
-        })}
-      </div>
+      {content}
     </Fold>
   )
 }
@@ -317,11 +298,7 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
     failed = e.status === 'failed' || !!e.exitCode,
     running = e.status === 'inProgress'
   if (e.kind === 'fileChange' && e.status === 'completed' && e.changes?.length)
-    return (
-      <div data-message={e.id}>
-        <ChangedFiles entry={e} />
-      </div>
-    )
+    return <ChangedFiles items={[e]} />
   if (e.kind === 'plan')
     return (
       <Fold fold={'plan:' + e.id} title="执行计划" initial>
@@ -342,6 +319,12 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
       />
     )
   const activity = activityLabel(e)
+  const path = activity && 'path' in activity && activity.path
+  const href = path && changedFileUrl(path)
+  const file =
+    href && activity && 'filename' in activity && activity.filename ? (
+      <Link href={href}>{activity.filename}</Link>
+    ) : undefined
   const Icon =
     activity?.Icon ??
     (shell
@@ -363,160 +346,277 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
           : labels[e.kind]
     : labels[e.kind]
   const title =
-    e.kind === 'contextCompaction' && failed
-      ? '压缩未完成'
-      : e.kind === 'contextCompaction' && e.status === 'interrupted'
-        ? '压缩已停止'
-        : (activity?.title ??
-          (shell && failed && e.status !== 'declined'
-            ? e.text
-              ? '命令执行失败（' + e.text + '）'
-              : '命令执行未成功'
-            : [label, e.kind !== 'contextCompaction' && e.text].filter(Boolean).join(' ')))
+    e.kind === 'automaticApprovalReview'
+      ? {
+          approved: '自动审批已通过',
+          denied: '自动审批已拒绝',
+          timedOut: '自动审批超时',
+          aborted: '自动审批已取消',
+        }[e.status || ''] || '正在自动审批'
+      : e.kind === 'contextCompaction' && failed
+        ? '压缩未完成'
+        : e.kind === 'contextCompaction' && e.status === 'interrupted'
+          ? '压缩已停止'
+          : (activity?.title ??
+            (shell && failed && e.status !== 'declined'
+              ? e.text
+                ? '命令执行失败（' + e.text + '）'
+                : '命令执行未成功'
+              : [label, e.kind !== 'contextCompaction' && e.text].filter(Boolean).join(' ')))
+  if (
+    (!shell || !e.text) &&
+    !e.output &&
+    !e.expandOutput &&
+    !e.toolInput &&
+    !e.stdin &&
+    !e.changes?.length &&
+    !e.prompts?.length
+  ) {
+    return (
+      <div className="pt-tool-summary" data-message={e.id}>
+        {running ? (
+          runningLabel(e)
+        ) : file ? (
+          <>
+            <Icon size={15} />
+            <span>
+              {activity?.verb} {file}
+            </span>
+          </>
+        ) : (
+          <>
+            <Icon size={15} />
+            <span>{title ?? '已完成'}</span>
+          </>
+        )}
+      </div>
+    )
+  }
   return (
     <Fold
       fold={'tool:' + e.id}
+      file={file}
       title={
-        <>
-          {running ? (
-            runningLabel(e)
-          ) : (
-            <>
-              <Icon size={15} />
-              <span>{title}</span>
-            </>
-          )}
-        </>
+        file ? (
+          <>
+            <Icon size={15} />
+            <span>{activity?.verb}</span>
+          </>
+        ) : (
+          <>
+            {running ? (
+              runningLabel(e)
+            ) : (
+              <>
+                <Icon size={15} />
+                <span>{title}</span>
+              </>
+            )}
+          </>
+        )
       }
     >
-      {shell ? (
-        <div className="pt-shell">
-          <div>
-            Shell
-            <CopyButton value={e.text} />
-          </div>
-          <pre>
-            $ {e.text}
-            {e.truncated ? '\n…' : ''}
-            {'\n'}
-            {shellOutput(e)}
-          </pre>
-          <footer>
-            {failed ? (
-              <>
-                <X size={14} />
-                {e.exitCode == null ? '失败' : '退出码 ' + e.exitCode}
-              </>
-            ) : running ? (
-              '运行中'
-            ) : e.status === 'completed' ? (
-              <>
-                <Check size={14} />
-                成功
-              </>
-            ) : e.status === 'declined' ? (
-              '已拒绝'
-            ) : e.status === 'interrupted' ? (
-              '已停止'
-            ) : (
-              e.status
-            )}
-          </footer>
+      {shell || e.kind === 'mcpToolCall' ? (
+        <ToolOutput e={e} />
+      ) : e.kind === 'fileChange' && e.changes?.length ? (
+        <div className="pt-patch">
+          {e.changes.map((c, i) => (
+            <Code key={i} label={c.path} source={c.diff}>
+              {c.diff}
+            </Code>
+          ))}
         </div>
       ) : e.kind === 'fileChange' && e.output ? (
         <Code label="diff" source={e.output}>
           {e.output}
         </Code>
       ) : (
-        <pre>{e.output || e.text}</pre>
+        <pre>{[e.toolInput, e.output].filter(Boolean).join('\n\n') || e.text}</pre>
       )}
     </Fold>
   )
 }
-function Process({ list, inspect }: { list: Entry[]; inspect: (id: string) => void }) {
-  const runs: Entry[][] = []
-  for (const e of list) {
-    const group = runs.at(-1)
-    if (
-      group &&
-      (e.kind === 'commandExecution' ||
-        !!toolKind(e) ||
-        (e.kind === 'imageView' && !!e.images && !!group[0].images)) &&
-      group[0].kind === e.kind &&
-      toolKind(group[0]) === toolKind(e)
-    )
-      group.push(e)
-    else runs.push([e])
-  }
-  return runs.map((run) => {
-    const e = run[0]
-    const activity = activityLabel(e, run)
-    const GroupIcon = activity?.Icon ?? TerminalSquare
-    const running = run.some((t) => t.status === 'inProgress')
-    if (e.kind === 'imageView' && e.images?.length) {
-      const pictures = run.flatMap((row) => row.images || [])
-      return (
-        <Fold
-          fold={'images:' + e.id}
-          key={e.id}
-          title={
-            <>
-              <svg
-                aria-hidden="true"
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.05"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M5.1 5.3 5.4 3.5Q5.7 1 8.1 1.4L12.7 2.1Q15 2.5 14.7 4.8L14 9.1Q13.7 11.3 11.6 11.1" />
-                <g transform="rotate(-9 6.3 9.9)">
-                  <rect x="1.4" y="5.1" width="9.8" height="9.2" rx="2.2" />
-                  <path d="M1.6 12.1 4 10.1Q4.8 9.4 5.7 10.1L10.2 13.8" />
-                  <circle cx="8.1" cy="8.2" r=".72" />
-                </g>
-              </svg>
-              已查看 {pictures.length} 张图像
-            </>
-          }
-        >
-          <div className="pt-run pt-image-run">
-            <Gallery pictures={pictures} />
-          </div>
-        </Fold>
-      )
+function ToolOutput({ e }: { e: Entry }) {
+  const load = useContext(Folds)?.output
+  const [value, set] = useState<Awaited<ReturnType<NonNullable<typeof load>>>>()
+  const [attempt, retry] = useState(0)
+  const fetch = !!e.expandOutput && !!load && !e.replayed
+  useEffect(() => {
+    if (!fetch || !load) return
+    let live = true
+    set(undefined)
+    void load(e).then((result) => {
+      if (live) set(result)
+    })
+    return () => {
+      live = false
     }
-    return e.kind === 'agentMessage' ? (
-      <div data-message={e.id} key={e.id}>
-        <Answer text={e.text} />
-      </div>
-    ) : run.length === 1 ? (
-      <Tool key={e.id} e={e} inspect={inspect} />
-    ) : (
-      <Fold
-        fold={'run:' + e.id}
-        items={run}
-        key={e.id}
-        title={
+  }, [fetch, load, e, attempt])
+  const again = fetch && value === 'failed' && (
+    <button onClick={() => retry((x) => x + 1)}>重新读取输出</button>
+  )
+  if (e.kind === 'mcpToolCall')
+    return (
+      <>
+        {(e.toolInput || e.output) && <pre>{[e.toolInput, e.output].filter(Boolean).join('\n\n')}</pre>}
+        {again}
+      </>
+    )
+  const failed = e.status === 'failed' || !!e.exitCode
+  const result = shellOutput(e)
+  return (
+    <div className="pt-shell">
+      <header>Shell</header>
+      <CommandLine command={e.text} input={e.stdin} args={e.toolInput} />
+      {result && <CommandResult text={result} />}
+      <footer>
+        {again}
+        {failed ? (
+          e.exitCode == null ? (
+            '失败'
+          ) : (
+            '退出码 ' + e.exitCode
+          )
+        ) : e.status === 'inProgress' ? null : e.status === 'completed' ? (
           <>
-            <GroupIcon size={15} />
-            <span className={running ? 'pt-shine' : ''}>
-              {activity?.title ?? (running ? '正在执行' : '已运行') + ' ' + run.length + ' 条命令'}
-            </span>
+            <Check size={14} />
+            成功
           </>
+        ) : e.status === 'declined' ? (
+          '已拒绝'
+        ) : e.status === 'interrupted' ? (
+          '已停止'
+        ) : (
+          e.status
+        )}
+      </footer>
+    </div>
+  )
+}
+
+function CommandLine({ command, input, args }: { command: string; input?: string; args?: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [long, measure] = useState(false)
+  const [opened, expand] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || opened) return
+    const update = () => measure(el.scrollHeight > el.clientHeight + 1)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [opened, command, input, args])
+  const more = long && !opened
+  return (
+    <div className="pt-command">
+      <div
+        ref={ref}
+        data-open={opened}
+        role={more ? 'button' : undefined}
+        aria-expanded={more ? false : undefined}
+        tabIndex={more ? 0 : undefined}
+        onClick={more ? () => expand(true) : undefined}
+        onKeyDown={
+          more
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  expand(true)
+                }
+              }
+            : undefined
         }
       >
-        <div className="pt-run">
-          {run.map((t) => (
-            <Tool key={t.id} e={t} inspect={inspect} />
-          ))}
-        </div>
-      </Fold>
-    )
+        <span>$ </span>
+        {command}
+        {args && '\n' + args}
+        {input && '\n$ ' + input.trimEnd().split('\n').join('\n$ ')}
+      </div>
+      <CopyButton value={command} label="复制命令" />
+    </div>
+  )
+}
+
+function CommandResult({ text }: { text: string }) {
+  const pane = useRef<HTMLPreElement>(null)
+  useLayoutEffect(() => {
+    const el = pane.current!
+    const fade = () => {
+      // In a reverse flex scroller the tail is zero and the top is negative.
+      const distance = Math.max(0, -el.scrollTop)
+      el.style.setProperty(
+        '--fade-top',
+        Math.min(32, Math.max(0, el.scrollHeight - el.clientHeight - distance)) + 'px',
+      )
+      el.style.setProperty('--fade-bottom', Math.min(32, distance) + 'px')
+    }
+    const observer = new ResizeObserver(fade)
+    observer.observe(el)
+    observer.observe(el.firstElementChild!)
+    el.addEventListener('scroll', fade, { passive: true })
+    return () => {
+      observer.disconnect()
+      el.removeEventListener('scroll', fade)
+    }
+  }, [])
+  return (
+    <div className="pt-command-result">
+      <pre ref={pane}>
+        <span>{text}</span>
+      </pre>
+      <CopyButton value={text} label="复制输出" />
+    </div>
+  )
+}
+function Process({
+  list,
+  inspect,
+  finish,
+}: {
+  list: Entry[]
+  inspect: (id: string) => void
+  finish?: { durationMs?: number }
+}) {
+  const phase = list[0].action === 'update_running_summary' ? list[0] : undefined
+  const steps = phase ? list.slice(1) : list
+  if (!steps.length) return null
+  const body = steps.map((e) => {
+    return <Tool key={e.id} e={e} inspect={inspect} />
   })
+  if (list.length < 2) return body
+  const live = [...list].reverse().find((e) => e.status === 'inProgress')
+  let title = receipt(steps)
+  if (phase?.toolInput) {
+    try {
+      const { summary, past, labels } = JSON.parse(phase.toolInput)
+      const label = Array.isArray(labels)
+        ? [labels[live ? 0 : 1], labels[2]].filter(Boolean).join(' ')
+        : live
+          ? summary
+          : (past ?? summary)
+      if (typeof label === 'string' && label.trim()) title = label.trim()
+    } catch {}
+  }
+  const durationMs = finish?.durationMs
+  return (
+    <Fold
+      fold={'work:' + list[0].id}
+      items={list}
+      title={
+        live && !phase ? (
+          runningLabel(live)
+        ) : (
+          <>
+            <Search size={15} />
+            <span title={durationMs ? '用时 ' + duration(durationMs) : undefined}>{title}</span>
+          </>
+        )
+      }
+    >
+      {body}
+    </Fold>
+  )
 }
 type TimelineProps = {
   resume?: () => void
@@ -527,7 +627,7 @@ type TimelineProps = {
   append?: (text: string) => void
 }
 // Only unwrap a complete provider envelope with a matching structured exit code.
-export function shellOutput(e: Entry) {
+function shellOutput(e: Entry) {
   if (e.exitCode == null || !e.output) return e.output
   const match =
     /^\s*\x60{3}(?:text|shell|sh)?[ \t]*\r?\n(?:\s*\r?\n)*Exit code (-?\d+)\r?\n([\s\S]*?)\r?\n\x60{3}\s*$/i.exec(
@@ -535,25 +635,20 @@ export function shellOutput(e: Entry) {
     )
   return match && Number(match[1]) === e.exitCode ? match[2] : e.output
 }
-function receipt(entries: Entry[], ms?: number) {
-  const actionsTaken = [...new Set(entries.map((e) => activityLabel(e)?.title).filter(Boolean))]
-  entries = entries.filter((e) => !toolKind(e))
-  const commands = entries.filter((e) => e.kind === 'commandExecution' && e.action !== 'read').length
-  const reads = entries.filter((e) => e.kind === 'commandExecution' && e.action === 'read').length
-  const files = new Set(
-    entries
-      .filter((e) => e.kind === 'fileChange' && e.status === 'completed')
-      .flatMap((e) => e.changes?.map((c) => c.path) ?? e.text.split('\n').filter(Boolean)),
-  ).size
-  const actions = [
-    commands && '运行 ' + commands + ' 条命令',
+function receipt(entries: Entry[]) {
+  const last = entries.at(-1)!
+  const reads = entries.filter((e) => e.action === 'read').length
+  const searches = entries.filter((e) => e.action === 'search' || e.kind === 'webSearch').length
+  const commands = entries.filter(
+    (e) => e.kind === 'commandExecution' && !toolKind(e) && e.action !== 'read' && e.action !== 'search',
+  ).length
+  const parts = [
     reads && '读取 ' + reads + ' 个文件',
-    files && '修改 ' + files + ' 个文件',
-  ]
-    .filter(Boolean)
-    .join('，')
-  const elapsed = ms != null && ms >= 1000 ? '用时 ' + duration(ms) : ''
-  return [...actionsTaken, actions && '已' + actions].filter(Boolean).join('，') || elapsed || '工作过程'
+    searches && '搜索 ' + searches + ' 次',
+    commands && '运行 ' + commands + ' 条命令',
+  ].filter(Boolean)
+  if (reads + searches + commands === entries.length) return '已' + parts.join('，')
+  return activityLabel(last)?.title ?? '已执行 ' + entries.length + ' 项操作'
 }
 function Delivered({ e }: { e: Entry }) {
   const { openChat } = useContext(LinkSource)
@@ -583,20 +678,13 @@ function Turn({ items, inspect, append, fork, previous, resume }: TimelineProps 
   const firstQuestion = items.find((e) => e.kind === 'userMessage')
   const lastAnswer = [...items]
     .reverse()
-    .find((e) => e.kind === 'agentMessage' && e.phase !== 'commentary')
-  // ACP streams often interleave unlabelled progress notes and tools.
-  // Only a later final reply in the same completed exchange can fold them.
-  const progress = new Set<string>()
-  if (done && lastAnswer?.text) {
-    let tool = false
-    for (let i = items.indexOf(lastAnswer) - 1; i >= 0; i--) {
-      const row = items[i]
-      if (row.kind === 'userMessage' || row.prompts?.length || row.phase === 'final_answer') break
-      if (row.kind === 'agentMessage') {
-        if (!row.phase && tool && !row.images?.length) progress.add(row.id)
-      } else if (row.kind !== 'turnEnd' && row.kind !== 'reasoning') tool = true
-    }
-  }
+    .find(
+      (e) =>
+        e.kind === 'agentMessage' &&
+        e.phase !== 'commentary' &&
+        e.phase !== 'partial_answer' &&
+        e.text.trim(),
+    )
   const boundary = done
     ? end.turnId
     : !end && lastAnswer?.replayed
@@ -616,38 +704,13 @@ function Turn({ items, inspect, append, fork, previous, resume }: TimelineProps 
   let work: Entry[] = []
   function flush(collapse: boolean) {
     if (!work.length) return
-    const key = 'work:' + work[0].id
-    const body =
-      collapse &&
-      done &&
-      work.length > 1 &&
-      work.every((e) => e.kind === 'commandExecution' && !toolKind(e)) ? (
-        <div key={key} className="pt-run">
-          {work.map((e) => (
-            <Tool key={e.id} e={e} inspect={inspect} />
-          ))}
-        </div>
-      ) : (
-        <Process key={key} list={work} inspect={inspect} />
-      )
     parts.push(
-      collapse && done && !work.every((e) => e.kind === 'imageView' && e.images?.length) ? (
-        <Fold
-          fold={key}
-          items={work}
-          key={key}
-          initial={touched.current}
-          title={
-            <span title={end.durationMs ? '用时 ' + duration(end.durationMs) : undefined}>
-              {receipt(net ? work.filter((e) => e.kind !== 'fileChange') : work, end.durationMs)}
-            </span>
-          }
-        >
-          {body}
-        </Fold>
-      ) : (
-        body
-      ),
+      <Process
+        key={'work:' + work[0].id}
+        list={work}
+        inspect={inspect}
+        finish={collapse && done ? { durationMs: end.durationMs } : undefined}
+      />,
     )
     work = []
   }
@@ -675,11 +738,9 @@ function Turn({ items, inspect, append, fork, previous, resume }: TimelineProps 
       continue
     }
     if (done && e.kind === 'fileChange' && e.status === 'completed' && e.changes?.length) {
-      if (!net) {
-        changes.push(e)
-        continue
-      }
-      work.push(e)
+      // The final turn diff supersedes per-tool patches, including a
+      // deliberately empty snapshot after the edit was reverted.
+      if (!net) changes.push(e)
       continue
     }
     if (e.kind === 'userMessage') {
@@ -703,19 +764,15 @@ function Turn({ items, inspect, append, fork, previous, resume }: TimelineProps 
     } else if (e.kind === 'imageGeneration' && e.images?.length) {
       flush(true)
       parts.push(<Gallery key={e.id} pictures={e.images} />)
-    } else if (
-      e.kind === 'agentMessage' &&
-      !progress.has(e.id) &&
-      (e.phase !== 'commentary' || e.prompts?.length)
-    ) {
+    } else if (e.kind === 'agentMessage') {
       flush(e.phase !== 'partial_answer')
       parts.push(
         <div key={e.id} className="pt-response" data-message={e.id}>
           <Answer text={e.text} />
-          {(end || !e.turnId) && e.text && (
+          {e === lastAnswer && (end || !e.turnId) && (
             <div className="pt-message-actions">
               <CopyButton value={e.text} />
-              {e === lastAnswer && branch && (
+              {branch && (
                 <button
                   type="button"
                   aria-label="从本轮创建分支"
@@ -754,7 +811,22 @@ function Turn({ items, inspect, append, fork, previous, resume }: TimelineProps 
           </div>,
         ),
       )
-    } else work.push(e)
+    } else if (e.action === 'update_running_summary') {
+      flush(false)
+      work.push(e)
+    } else if (
+      ['commandExecution', 'mcpToolCall', 'dynamicToolCall', 'webSearch', 'functionCallOutput'].includes(
+        e.kind,
+      ) &&
+      !e.children?.length &&
+      !e.prompts?.length &&
+      !e.delegated
+    )
+      work.push(e)
+    else {
+      flush(false)
+      parts.push(<Tool key={e.id} e={e} inspect={inspect} />)
+    }
   }
   flush(!!net)
   return (
@@ -769,7 +841,7 @@ function Turn({ items, inspect, append, fork, previous, resume }: TimelineProps 
       {parts}
       {!!changes.length && (
         <RenderGuard label="文件更改">
-          <ChangeSummary items={changes} initial={touched.current} />
+          <ChangedFiles items={changes} initial={touched.current} />
         </RenderGuard>
       )}
       {end && !done && (

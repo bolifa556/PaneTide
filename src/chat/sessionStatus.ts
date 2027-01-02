@@ -1,4 +1,4 @@
-export type SessionIssue = { stage: string; code?: number; rpcCode?: number }
+export type SessionIssue = { stage: string; code?: number; rpcCode?: number; detail?: string }
 const stages: Record<string, string> = {
   initialize: '初始化 Agent',
   'session/new': '创建对话',
@@ -7,7 +7,13 @@ const stages: Record<string, string> = {
   refresh_models: '获取模型列表',
   process: '运行 Agent',
 }
-export function sessionExit(code: number, agent: string, op?: string, rpcCode?: number) {
+export function sessionExit(
+  code: number,
+  agent: string,
+  op?: string,
+  rpcCode?: number,
+  detail?: string,
+) {
   const hints: Record<number, string> = {
     72: '对话正在其他窗口中使用',
     74: agent + ' 响应超时，请稍后重试',
@@ -44,6 +50,11 @@ export function sessionExit(code: number, agent: string, op?: string, rpcCode?: 
     message: hints[code] ?? '会话连接已断开',
     setup: [75, 76, 78, 82, 83, 86].includes(code),
     locked: code === 72,
-    issue: { stage, code, rpcCode: Number.isSafeInteger(rpcCode) ? rpcCode : undefined },
+    issue: {
+      stage,
+      code,
+      detail: typeof detail === 'string' ? detail : undefined,
+      rpcCode: Number.isSafeInteger(rpcCode) ? rpcCode : undefined,
+    },
   }
 }

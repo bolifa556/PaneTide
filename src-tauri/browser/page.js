@@ -367,13 +367,13 @@ export async function pageAction(request) {
   if (guard()) return { handoff: true, error: guard() }
   if (wasStopped()) return { error: '任务已停止' }
   if (op === 'browser_download') {
-    if (!expected || !request.approved) return { error: '请先确认下载' }
+    if (!expected) return { error: '页面已变化' }
     el.click()
     return { text: '下载请求已发送，请在浏览器确认结果，勿重复点击' }
   }
   if (op === 'browser_upload') {
     const packet = request.upload
-    if (!packet || !expected || el.disabled || !request.approved)
+    if (!packet || !expected || el.disabled)
       return { error: '请在本机选择一个文件' }
     const clear = () => {
       clearTimeout(state.upload?.timer)

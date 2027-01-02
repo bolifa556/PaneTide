@@ -206,6 +206,49 @@ impl Node {
         let auth = locked.as_mut().ok_or("连接已变更")?;
         let program = instance(key)?;
         let (agent, _) = auth.conn.program(program)?;
+        // Only registered programs on a verified member's active connection.
+        // No caller-supplied paths, commands or destructive storage actions.
+        if matches!(
+            input["op"].as_str(),
+            Some("serverInfo" | "serverPing" | "serverUsage" | "serverRuntime")
+        ) {
+            let auth = auth.clone();
+            drop(locked);
+            let c = &auth.conn;
+            let route = c.device.route;
+            let result = match input["op"].as_str() {
+                Some("serverPing") => json!(crate::servers::probe_ssh(&c.target)?),
+                Some("serverUsage") => crate::storage::server_usage(&auth, "stat")?,
+                Some("serverRuntime") => {
+                    let report = crate::environment::inspect(
+                        &d,
+                        Some(&c.target),
+                        (!c.instance.is_nil()).then_some(c.agent),
+                        route,
+                        Some(&c.target.codex),
+                    )?;
+                    json!({"checked": report.missing.is_empty(), "location": report.directory})
+                }
+                _ => {
+                    let programs = c
+                        .programs()
+                        .take(128)
+                        .map(|(id, kind, path)| {
+                            (
+                                id.to_string(),
+                                json!({"kind":kind,"path":path,"version":c.versions.get(&id),
+                            "signedOut": id==c.instance && c.signed_out}),
+                            )
+                        })
+                        .collect::<serde_json::Map<_, _>>();
+                    json!({"system":c.host_system, "programs":programs, "directory":c.profile.default_workspace})
+                }
+            };
+            if self.server(peer, key)?.pool.owner() != route {
+                return Err("服务器连接已变更".into());
+            }
+            return Ok(result);
+        }
         if input["op"] == "quota" {
             let target = auth.conn.target_for(program)?;
             let route = auth.conn.device.route;
@@ -273,6 +316,17 @@ impl Node {
             let auth = auth.clone();
             drop(locked);
             return crate::library::replica::ssh(&auth, id, input["journal"].clone());
+        }
+        if input["op"] == "removeCompanion" {
+            if prev.is_none() {
+                return Err("对话不存在".into());
+            }
+            let child = Uuid::parse_str(input["child"].as_str().unwrap_or(""))
+                .map_err(|_| "侧聊编号无效")?;
+            let c = auth.conn.clone();
+            drop(locked);
+            crate::terminal::remove_companion(&c, id, child)?;
+            return Ok(json!({"removed":child}));
         }
         if input["op"] == "checkRemove" {
             if prev.is_none() {

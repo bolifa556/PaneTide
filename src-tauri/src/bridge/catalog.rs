@@ -2,7 +2,6 @@
 //! never sends code, executable paths or approval rules to the device.
 use super::{Call, Capabilities};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -44,28 +43,13 @@ impl Plugin {
     }
 }
 
-#[derive(Default, Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum Access {
-    #[default]
-    Ask,
-    Read,
-    Control,
-    Block,
-}
-
 #[derive(Default, Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Options {
-    pub terminal_policy: super::policy::Mode,
     pub browser: String,
     pub browsers: std::collections::BTreeSet<String>,
     #[serde(alias = "sshEnabled")]
     pub terminal_enabled: bool,
-    pub foreground: bool,
-    pub capture: bool,
-    pub sites: BTreeMap<String, Access>,
-    pub apps: BTreeMap<String, Access>,
 }
 impl Options {
     pub fn defaults(_plugin: Plugin) -> Self {

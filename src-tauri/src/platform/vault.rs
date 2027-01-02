@@ -1,6 +1,12 @@
 //! Secret material is held by the signed-in OS user. A lookup never doubles
 //! as an identity exchange: an inaccessible store is not an empty store.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", panetide_vault))]
+#[path = "macos_vault.rs"]
+mod native;
+
+// Development builds have no release signing identity. Signed builds never
+// retry a failed request by asking the main app for Keychain access.
+#[cfg(all(target_os = "macos", not(panetide_vault)))]
 mod native {
     use security_framework::passwords as keychain;
     pub fn read(service: &str, key: &str) -> Result<Option<Vec<u8>>, String> {

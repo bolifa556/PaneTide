@@ -282,7 +282,7 @@
   background: var(--hover);
 }
 .feedback-more.pt-session-info {
-  width: min(375px, 92vw);
+  width: min(375px, 92vw, var(--radix-popover-content-available-width, 92vw));
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -291,6 +291,7 @@
   outline: none;
 }
 .pt-session-info .failure-details {
+  max-height: min(175px, var(--radix-popover-content-available-height, 175px) - 2px);
   margin: 0;
   background: none;
   overflow-wrap: anywhere;

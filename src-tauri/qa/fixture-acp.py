@@ -36,6 +36,7 @@ fields = [
         ("reasoningEffort", "Effort", ["medium", "high"]),
     )
 ]
+image_received = False
 for line in sys.stdin:
     request = json.loads(line)
     op = request["method"]
@@ -66,6 +67,17 @@ for line in sys.stdin:
                 prompt.pop()
             else:
                 prompt[-1]["text"] = content
+        if prompt[0] == {"type": "text", "text": "恢复后继续核对附件"}:
+            assert image_received
+            notify(
+                {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "已接续原图片对话"},
+                }
+            )
+            result = {"stopReason": "end_turn"}
+            print(json.dumps({"id": request["id"], "result": result}), flush=True)
+            continue
         if prompt[0] == {"type": "text", "text": "检查附件能力"}:
             print(
                 json.dumps({"id": request["id"], "result": {"stopReason": "end_turn"}}),
@@ -91,6 +103,7 @@ for line in sys.stdin:
             continue
         assert len(prompt) == 1 and prompt[0]["type"] == "image"
         assert prompt[0]["mimeType"] == "image/png"
+        image_received = True
         notify({"sessionUpdate": "usage_update", "size": 200000, "used": 40200})
         notify(
             {

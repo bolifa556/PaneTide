@@ -1,3 +1,4 @@
+import { chatMenu } from './menuPosition'
 import { mentionAt, mentions, type Suggestion } from './mentions'
 import { useFileDrop } from './drop'
 import { TextCard } from './Paste'
@@ -466,7 +467,7 @@ export function Editor({
             <AddMenu
               anchor={anchor}
               model={model}
-              disabled={!ready || disconnected || !!room.launch}
+              disabled={!ready}
               panel={panel}
               show={show}
               workspace={workspace}
@@ -484,7 +485,7 @@ export function Editor({
               covered={!!model.view || !!model.popup}
               fields={settings ? codexFields(settings) : controls?.fields.map(localizedField) || []}
               perModel={controls?.perModel}
-              disabled={busy || !ready || disconnected}
+              disabled={!ready}
               saving={controls?.saving || settings?.applying}
               usage={usage}
               refocus={() => editor.current?.focus({ preventScroll: true })}
@@ -497,7 +498,7 @@ export function Editor({
               {discover ? (
                 <button
                   className="model-trigger pending-model"
-                  disabled={discover.pending || !ready || disconnected}
+                  disabled={discover.pending || !ready}
                   onClick={discover.retry}
                   title="重新读取模型与配置"
                 >
@@ -524,7 +525,7 @@ export function Editor({
                     active={model.active === id}
                     covered={!!model.view || !!model.popup}
                     frame={settings}
-                    disabled={busy || !ready || disconnected || !!settings.applying}
+                    disabled={!ready}
                     syncing={false}
                     onOpen={() => {}}
                     command={() => {}}
@@ -585,7 +586,7 @@ export function Editor({
             side="top"
             align="start"
             sideOffset={8}
-            collisionPadding={10}
+            {...chatMenu(anchor.current)}
             onOpenAutoFocus={(e) => e.preventDefault()}
             onCloseAutoFocus={(e) => e.preventDefault()}
             onInteractOutside={(e) => {

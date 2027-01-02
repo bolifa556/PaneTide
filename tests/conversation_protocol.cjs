@@ -78,6 +78,7 @@ async function exercise() {
     send({ op: 'decide', id: 11, allow: false })
     send({ op: 'decide', id: 11, allow: true })
     assert.deepEqual(replies, [{ id: 11, result: { decision: 'decline' } }])
+    inbound('turn/started')
     endpoint.event({
       method: 'item/started',
       params: {
@@ -96,8 +97,43 @@ async function exercise() {
       method: 'item/fileChange/requestApproval',
       params: { threadId: 'main', turnId: 't', itemId: 'patch' },
     })
-    assert.deepEqual(events.at(-1).changes, [{ path: 'main.ts', diff: '-one\n+two', truncated: false }])
+    assert.deepEqual(events.at(-1).changes, [{ path: 'main.ts', diff: '-one\n+two' }])
+    const changes = [
+      { path: 'a', diff: '@@ -0,0 +1 @@\n+' + 'abc测'.repeat(70000) + '终点' },
+      { path: 'b', diff: '@@ -1 +1 @@\n-old\n+new' },
+    ]
+    endpoint.event({
+      method: 'item/fileChange/patchUpdated',
+      params: { threadId: 'main', turnId: 't', itemId: 'patch', changes },
+    })
+    assert.deepEqual(events.at(-1).changes, changes)
+    endpoint.event({
+      id: 13,
+      method: 'item/fileChange/requestApproval',
+      params: { threadId: 'main', turnId: 't', itemId: 'patch' },
+    })
+    assert.deepEqual(events.at(-1).changes, changes)
+    endpoint.event({
+      method: 'item/completed',
+      params: {
+        threadId: 'main',
+        turnId: 't',
+        item: { type: 'fileChange', id: 'patch', status: 'completed', changes },
+      },
+    })
+    assert.deepEqual(events.at(-1).changes, changes)
+    const diff = changes
+      .map((c) => 'diff --git a/' + c.path + ' b/' + c.path + '\n' + c.diff + '\n')
+      .join('')
+    endpoint.event({ method: 'turn/diff/updated', params: { threadId: 'main', turnId: 't', diff } })
     inbound('turn/completed')
+    assert.equal(
+      events
+        .find((e) => e.kind === 'turnDiff')
+        .changes.map((c) => c.diff)
+        .join(''),
+      diff,
+    )
     send({ op: 'decide', id: 12, allow: true })
     assert.equal(replies.length, 1)
     endpoint.event({

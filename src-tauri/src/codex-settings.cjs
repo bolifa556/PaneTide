@@ -31,7 +31,7 @@ async function discover(call, cwd) {
       cursor = page.nextCursor
     } while (cursor && profiles.size < 200)
   }
-  const [, rules, modes] = await Promise.all([
+  const [, rules, modes, features] = await Promise.all([
     list().catch(() => profiles.clear()),
     call('configRequirements/read', {})
       .then((v) => v.requirements || {})
@@ -43,8 +43,11 @@ async function discover(call, cwd) {
           .map((m) => ({ value: m.mode, label: m.name })),
       )
       .catch(() => []),
+    call('experimentalFeature/list', { limit: 500 })
+      .then((v) => new Set((v.data || []).filter((f) => f.enabled === true).map((f) => f.name)))
+      .catch(() => new Set()),
   ])
-  return { profiles, rules, modes }
+  return { profiles, rules, modes, features }
 }
 function settings({ profiles, rules, modes }, state) {
   const access = accessLabel(state)

@@ -10,7 +10,7 @@ type Row = Selection & { at: number; author: string; program: string }
 export type Choices = Record<string, Row>
 export type Preferences = { type: 'preferences'; choices: Choices; prompt?: [number, string] }
 
-export function stableProgram(key: string) {
+function stableProgram(key: string) {
   const match = /^(?:server:[^:]*:|device:[^:]+:ssh:)([a-f0-9-]{36})$/i.exec(key)
   if (match && !/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(match[1])) return 'ssh:' + match[1]
   return /^device:[\w-]+:[\w.-]+$/.test(key) ? key : ''

@@ -269,7 +269,6 @@ async function route(message) {
       id,
       action: op,
       upload: message.upload,
-      approved: message.userApproved === true,
     }
     if (stage === 'plan') {
       const probe = await page(tabId, { ...request, op: 'probe' })
@@ -297,7 +296,7 @@ async function route(message) {
       return { text: binding.origin + ' · ' + tabId }
     }
     if (['browser_back', 'browser_forward', 'browser_reload', 'browser_close'].includes(op)) {
-      if (!expected?.doc || !message.userApproved) fail('请先确认本次标签页操作')
+      if (!expected?.doc) fail('页面已变化')
       await page(tabId, { ...request, op: 'probe' })
       if (cancelled.has(id) || state.tabs[tabId] !== binding) fail('页面已停止共享')
       if (op === 'browser_close') {

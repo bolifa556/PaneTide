@@ -173,26 +173,29 @@ pub async fn usage_remote(
             .unwrap()
             .clone()
             .ok_or("服务器未连接")?;
-        let a = &auth.conn.profile;
         if identity.is_nil() || auth.conn.device.route != identity {
             return Err("账户已变化，请重新打开详情".into());
         }
         if action == "remove" && state.pool.in_use() {
             return Err("请先关闭正在使用的终端".into());
         }
-        let cmd = format!(
-            "python3 -c {}",
-            crate::ssh::quote(include_str!("storage.py"))
-        );
-        let input =
-            json!({"action":action,"owner":identity,"account":a.account,"version":a.version});
-        let result = auth
-            .storage
-            .run_bounded(&cmd, input.to_string().into_bytes(), 12)?;
-        serde_json::from_str(result.lines().last().unwrap_or(""))
-            .map_err(|_| "服务器未返回存储信息".into())
+        server_usage(&auth, &action)
     })
     .await
+}
+
+pub(crate) fn server_usage(auth: &crate::profile::Auth, action: &str) -> Result<Value, String> {
+    let a = &auth.conn.profile;
+    let cmd = format!(
+        "python3 -c {}",
+        crate::ssh::quote(include_str!("storage.py"))
+    );
+    let input = json!({"action":action,"owner":auth.conn.device.route,"account":a.account,"version":a.version});
+    let result = auth
+        .storage
+        .run_bounded(&cmd, input.to_string().into_bytes(), 12)?;
+    serde_json::from_str(result.lines().last().unwrap_or(""))
+        .map_err(|_| "服务器未返回存储信息".into())
 }
 
 fn check_desktop(root: &Path, id: &str) -> Result<Vec<Uuid>, String> {
@@ -233,6 +236,10 @@ fn check_desktop(root: &Path, id: &str) -> Result<Vec<Uuid>, String> {
         }
         if kind.is_dir() && matches!(name, "agents" | "environment" | "toolchain") {
             return Err("数据目录内有程序或依赖，卸载时会保留本机数据。".into());
+        }
+        #[cfg(target_os = "macos")]
+        if kind.is_file() && name == "PaneTide Keychain" {
+            continue;
         }
         #[cfg(windows)]
         if kind.is_dir() && name == "credentials" {
@@ -406,6 +413,8 @@ mod tests {
         fs::create_dir(&base).unwrap();
         let id = crate::profile::device_id(&base).unwrap();
         assert!(installation_root(&base, &base));
+        #[cfg(target_os = "macos")]
+        fs::write(base.join("PaneTide Keychain"), b"fixture").unwrap();
         assert!(check_desktop(&base, &id.to_string()).is_ok());
         let second = base.join("accounts").join("a".repeat(64));
         fs::create_dir_all(&second).unwrap();

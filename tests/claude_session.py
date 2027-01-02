@@ -293,5 +293,30 @@ with (
             assert job.wait(timeout=10) == 0
         assert not (home / ".claude").exists()
         print("PASS managed provider home with fixed upstream adapter")
+    if not managed and not dsh and not branch_test:
+        mapping = home / ".panetide" / "runtime" / ("claude-" + params["id"])
+        sid = mapping.read_text()
+        assert list((home / ".claude").rglob(sid + ".jsonl"))
+        for checking in (True, False):
+            data = dict(
+                params,
+                stop=True,
+                delete=not checking,
+                checkRemoval=checking,
+                native=True,
+            )
+            response = sp.run(
+                [sys.executable, script, base64.b64encode(json.dumps(data).encode())],
+                env=env,
+                cwd=workspace,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+            assert response.returncode == 0, response.stderr[-400:]
+            assert response.stdout.strip() == (b"ready" if checking else b"deleted")
+            assert mapping.exists() == checking
+            assert bool(list((home / ".claude").rglob(sid + ".jsonl"))) == checking
+        print("PASS Claude ACP native deletion with a verified, disposable record")
     server.shutdown()
     print("PASS", params["agent"], "via ACP - entry point, import, prompt, resume")

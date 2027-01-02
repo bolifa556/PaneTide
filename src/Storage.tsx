@@ -9,6 +9,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
 import { SettingLine } from './SettingLine'
 import { onServer } from './routes'
+import { readServer, type ServerProxy } from './serverInfo'
 
 type Usage = {
   historyPath?: string
@@ -26,6 +27,7 @@ type Props = {
   device?: string
   self?: boolean
   slot?: string
+  proxy?: ServerProxy
   identity?: string
   online: boolean
   disconnected?: () => Promise<unknown>
@@ -71,7 +73,13 @@ function Location({
   )
 }
 export function Storage(props: Props) {
-  const key = JSON.stringify([props.device, props.slot, props.identity])
+  const key = JSON.stringify([
+    props.device,
+    props.slot,
+    props.identity,
+    props.proxy?.device,
+    props.proxy?.program,
+  ])
   return <UsageCard key={key} {...props} cacheKey={key} />
 }
 function UsageCard({
@@ -79,6 +87,7 @@ function UsageCard({
   device,
   self,
   slot,
+  proxy,
   identity,
   online,
   cacheKey,
@@ -88,7 +97,7 @@ function UsageCard({
   const [moving, move] = useState(false)
   useEffect(() => () => picker?.close(), [picker])
   const remote = slot !== undefined
-  const peer = !remote && !self
+  const peer = !!proxy || (!remote && !self)
   const [data, set] = useState(recent.get(cacheKey)?.data)
   const [busy, work] = useState(false)
   const [error, fail] = useState('')
@@ -96,14 +105,16 @@ function UsageCard({
   const ref = useRef<HTMLElement>(null)
   const pending = useRef(false)
   async function run(action: 'stat' | 'clean' | 'remove') {
-    if (!online || pending.current) return
+    if (!online || pending.current || (proxy && action !== 'stat')) return
     pending.current = true
     work(true)
     fail('')
     try {
-      const result = remote
-        ? await onServer(slot)<Usage>('usage_remote', { identity, action })
-        : await invoke<Usage>('usage_local', { device, clean: action === 'clean' })
+      const result = proxy
+        ? await readServer<Usage>(proxy, 'serverUsage')
+        : remote
+          ? await onServer(slot)<Usage>('usage_remote', { identity, action })
+          : await invoke<Usage>('usage_local', { device, clean: action === 'clean' })
       if (!result || !Number.isFinite(result.bytes)) throw Error('设备未返回用量')
       set(result)
       recent.set(cacheKey, { data: result, at: Date.now() })
@@ -231,7 +242,7 @@ function UsageCard({
             </button>
           </SettingLine>
         )}
-        {remote && data && !data.shared && !!data.runtime && (
+        {remote && !peer && data && !data.shared && !!data.runtime && (
           <SettingLine
             name={
               confirm ? (
@@ -272,7 +283,7 @@ function UsageCard({
           </SettingLine>
         )}
       </div>
-      {peer && <p className="quiet">请在该设备上管理本机数据。</p>}
+      {peer && !proxy && <p className="quiet">请在该设备上管理本机数据。</p>}
       {data?.shared && <p className="quiet">仅统计当前账号。共享组件由多个账号使用，已保留。</p>}
       {error && <InlineError message={error} />}
     </section>

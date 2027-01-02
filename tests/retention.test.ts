@@ -62,6 +62,13 @@ test('never expire a side approval, queued turn, outstanding request or subagent
   const r = new Room('', () => {})
   r.phase = 'ready'
   expect(mustKeep(r)).toBe(false)
+  r.manualCompact = 'pending'
+  expect(mustKeep(r)).toBe(true)
+  r.manualCompact = undefined
+  r.queueRequest = 'request'
+  expect(mustKeep(r)).toBe(true)
+  r.queueRequest = undefined
+  expect(mustKeep(r)).toBe(false)
   r.approvals.set(23, { blocking: false } as any)
   expect(mustKeep(r)).toBe(true)
   r.approvals.clear()

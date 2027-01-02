@@ -131,9 +131,7 @@
   flex: none;
 }
 .catalog-header small,
-.catalog-install small,
 .catalog-status,
-.catalog-missing,
 .catalog-key small,
 .catalog-signin small {
   color: var(--muted);
@@ -142,9 +140,6 @@
 }
 .catalog-status svg {
   flex: none;
-}
-.catalog-missing {
-  margin: 6px 0 0 99px;
 }
 .catalog-key,
 .catalog-signin {
@@ -199,9 +194,6 @@
   .catalog-location {
     grid-template-columns: 1fr;
     gap: 7px;
-  }
-  .catalog-missing {
-    margin-left: 0;
   }
 }
 .catalog-code {

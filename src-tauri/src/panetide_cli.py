@@ -152,7 +152,10 @@ def request(chat, op, args):
         raise ValueError("Request too large")
     with channel(owner, None if op == "server_ssh" else 160) as conn:
         conn.sendall(data + b"\n")
-        reply = json.loads(conn.makefile("rb").readline(1024 * 1024))
+        # server_ssh is already bounded per pipe, before JSON escaping.
+        # Two 8 MiB pipes, up to six JSON characters per control byte.
+        limit = (2 * 8 * 6 + 1 if op == "server_ssh" else 1) * 1024 * 1024
+        reply = json.loads(conn.makefile("rb").readline(limit))
     if reply.get("ok") is not True:
         raise ValueError(reply.get("result", "Device unavailable"))
     return reply
@@ -486,7 +489,7 @@ def main(argv):
         )
         pt.add_argument("--chat", help=argparse.SUPPRESS)
         pt.add_argument("--browser", choices=["chrome", "edge"])
-        pt.add_argument("--title", help="本次操作的简短说明，请勿包含敏感信息")
+        pt.add_argument("--title", help="本次操作的简短说明")
         pt.add_argument("parts", nargs=argparse.REMAINDER)
         opts = pt.parse_args(argv)
         args = opts.parts

@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
 
-export type Choice = { label: string; detail: string; selected: boolean; current: boolean }
+type Choice = { label: string; detail: string; selected: boolean; current: boolean }
 export type Speed = 'standard' | 'fast' | 'ultrafast'
 export type Frame = {
   kind: 'input' | 'slash' | 'permissions' | 'confirm-access'

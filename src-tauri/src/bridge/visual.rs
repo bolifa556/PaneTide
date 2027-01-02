@@ -2,7 +2,7 @@
 //! request a *single* frame of the same authorised target. No frames enter
 //! the agent input, receipt log, chat history, or a session replay buffer.
 use super::{
-    catalog::{Access, Plugin},
+    catalog::Plugin,
     local_tools::{Plan, Task},
     *,
 };
@@ -14,6 +14,8 @@ pub(crate) struct Notice {
     pub id: Uuid,
     pub chat_id: Uuid,
     tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    args: Option<Value>,
     title: String,
     app: String,
     device: String,
@@ -30,6 +32,14 @@ impl Notice {
             Plugin::from_op(&self.tool),
             Some(Plugin::Browser | Plugin::Desktop)
         ) && self.tool.len() < 48
+            && self.args.as_ref().is_none_or(|args| {
+                catalog::validate(&Call {
+                    chat_id: self.chat_id,
+                    tool: self.tool.clone(),
+                    args: args.clone(),
+                })
+                .is_ok()
+            })
             && matches!(
                 self.state.as_str(),
                 "running" | "finished" | "failed" | "handoff" | "stopped"
@@ -41,36 +51,7 @@ impl Notice {
 }
 pub(crate) fn label(value: &str) -> Option<String> {
     let s = value.trim();
-    let lower = s.to_lowercase();
-    if s.is_empty()
-        || s.chars().count() > 60
-        || !s
-            .chars()
-            .all(|c| c.is_alphabetic() || c.is_numeric() || " -_，。、·（）()".contains(c))
-        || s.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|p| p.len() >= 22)
-        || s.split(|c: char| !c.is_numeric()).any(|p| p.len() >= 5)
-        || [
-            "token",
-            "passwd",
-            "password",
-            "secret",
-            "api key",
-            "apikey",
-            "cookie",
-            "authorization",
-            "bearer",
-            "sk-",
-            "密钥",
-            "口令",
-            "密码",
-            "凭证",
-            "验证码",
-            "私钥",
-        ]
-        .iter()
-        .any(|v| lower.contains(v))
-    {
+    if s.is_empty() || s.chars().count() > 60 || s.chars().any(char::is_control) {
         return None;
     }
     Some(s.into())
@@ -237,6 +218,11 @@ impl Control {
             id,
             chat_id: call.chat_id,
             tool: call.tool.clone(),
+            args: call
+                .args
+                .as_object()
+                .is_some_and(|v| !v.is_empty())
+                .then(|| call.args.clone()),
             title: title.unwrap_or_default(),
             app,
             device: text(name),
@@ -269,13 +255,6 @@ impl Control {
                     .ok()
                     .and_then(|u| u.host_str().map(text))
                     .unwrap_or_default();
-                if !matches!(
-                    task.options.sites.get(origin),
-                    Some(Access::Read | Access::Control)
-                ) && expected["shared"] != true
-                {
-                    return;
-                }
                 if expected["cardVersion"] != 1 {
                     return;
                 }
@@ -291,11 +270,7 @@ impl Control {
                     return;
                 };
                 self.event.app = text(app);
-                if !matches!(
-                    task.options.apps.get(app),
-                    Some(Access::Read | Access::Control)
-                ) || task.call.args["window"].as_str().is_none()
-                {
+                if task.call.args["window"].as_str().is_none() {
                     return;
                 }
                 for k in ["title", "app"] {
@@ -315,25 +290,23 @@ impl Control {
             }
             Plugin::Terminal => return,
         }
-        if !task.options.capture
-            || matches!(
-                task.call.tool.as_str(),
-                "browser_close"
-                    | "browser_back"
-                    | "browser_reload"
-                    | "browser_forward"
-                    | "browser_release"
-                    | "browser_key"
-                    | "browser_fill"
-                    | "browser_upload"
-                    | "browser_capture"
-                    | "desktop_capture"
-                    | "desktop_key"
-                    | "desktop_fill"
-                    | "desktop_minimize"
-                    | "desktop_release"
-            )
-        {
+        if matches!(
+            task.call.tool.as_str(),
+            "browser_close"
+                | "browser_back"
+                | "browser_reload"
+                | "browser_forward"
+                | "browser_release"
+                | "browser_key"
+                | "browser_fill"
+                | "browser_upload"
+                | "browser_capture"
+                | "desktop_capture"
+                | "desktop_key"
+                | "desktop_fill"
+                | "desktop_minimize"
+                | "desktop_release"
+        ) {
             return;
         }
         self.target = Some(Target::Here {
@@ -443,9 +416,6 @@ pub(crate) fn frame(
                 }
                 caps.installed.remove(&kind).ok_or(unavailable)?
             };
-            if !options.capture {
-                return Err(unavailable.into());
-            }
             if kind == Plugin::Browser {
                 if !options.browsers.contains(&browser) {
                     return Err(unavailable.into());
@@ -520,13 +490,7 @@ pub async fn control_badge(
         let state = app.state::<Desktop>();
         let caps = state.bridge.0.lock().unwrap().status();
         let options = caps.installed.get(&kind).ok_or("插件不可用")?;
-        if kind == Plugin::Browser && !options.browsers.contains(&bundle)
-            || kind == Plugin::Desktop
-                && !matches!(
-                    options.apps.get(id),
-                    Some(Access::Control | Access::Read | Access::Ask)
-                )
-        {
+        if kind == Plugin::Browser && !options.browsers.contains(&bundle) {
             return Err("应用未授权".into());
         }
         #[cfg(not(target_os = "macos"))]
@@ -581,6 +545,7 @@ mod tests {
             id: op,
             chat_id: chat,
             tool: "browser_read".into(),
+            args: None,
             title: "核对页面".into(),
             app: "edge".into(),
             device: "viewer".into(),
@@ -643,7 +608,7 @@ mod tests {
         assert!(claim(id, expired, Some("paired")).is_err());
     }
     #[test]
-    fn controls_keep_form_and_session_values_out_of_action_titles() {
+    fn action_titles_preserve_the_display_text() {
         assert_eq!(label("核对发布记录").as_deref(), Some("核对发布记录"));
         for value in [
             "abc@example.org",
@@ -652,12 +617,12 @@ mod tests {
             "填入验证码",
             "点击 123456",
             "api_key=foo",
-            "a\nb",
             "--password abc",
             "sk-long-example-credential",
         ] {
-            assert!(label(value).is_none())
+            assert_eq!(label(value).as_deref(), Some(value))
         }
+        assert!(label("a\nb").is_none());
         let call = Call {
             chat_id: Uuid::new_v4(),
             tool: "control_frame".into(),

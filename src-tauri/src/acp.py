@@ -88,7 +88,6 @@ def clean_acp_title(value):
 
 
 def startup_exit(method, error):
-    # Never echo provider errors: some include absolute paths, IDs or headers.
     code = error.get("code")
     data = error.get("data")
     detail = (
@@ -263,7 +262,8 @@ def file_changes(content):
     # Only ACP diff blocks carry authoritative paths and versions. A proposed
     # change can be displayed as applied only after the tool reports success.
     result = []
-    budget = 32768
+    import difflib
+
     for block in content:
         if not isinstance(block, dict) or block.get("type") != "diff":
             continue
@@ -273,18 +273,13 @@ def file_changes(content):
         old, new = block.get("oldText") or "", block.get("newText")
         if not isinstance(old, str) or not isinstance(new, str):
             continue
-        diff = ""
-        clipped = len(old) + len(new) > budget
-        if not clipped:
-            import difflib
-
-            lines = difflib.unified_diff(
-                old.splitlines(), new.splitlines(), path, path, lineterm=""
-            )
-            diff = "\n".join(lines)
-            clipped = len(diff) > budget
-        result.append(dict(path=path, diff=diff[:budget], truncated=clipped))
-        budget = max(0, budget - len(diff))
+        lines = difflib.unified_diff(
+            old.splitlines(), new.splitlines(), path, path, lineterm=""
+        )
+        diff = "\n".join(lines)
+        if not diff and old != new:
+            diff = "更新文件末尾换行"
+        result.append(dict(path=path, diff=diff))
     return result
 
 
@@ -1315,38 +1310,45 @@ class AcpConversation:
             self.controls_changed()
 
     def tool_description(self, tool):
-        # Some ACP clients receive only toolCallId at approval time. Keep
-        # the short, visible fields for that exact outstanding tool, never
-        # the file body, results or the rest of rawInput.
-        def text(value, limit=512):
-            if not isinstance(value, str):
-                return ""
-            value = value.strip()
-            return value[:limit] + ("…" if len(value) > limit else "")
+        # Some ACP clients receive only a toolCallId at approval time.
+        # Carry its submitted arguments through subsequent partial updates.
+        def text(value):
+            return value if isinstance(value, str) else ""
 
         previous = self.tools.get(tool.get("toolCallId"), {})
         args = tool.get("rawInput")
         if not isinstance(args, dict):
             args = {}
+        raw = tool.get("rawInput")
+        # A shell's command is already rendered by the command component.
+        if isinstance(raw, dict) and isinstance(raw.get("command"), str):
+            raw = {k: v for k, v in raw.items() if k != "command"}
+        submitted = previous.get("toolInput")
+        if raw not in (None, {}, ""):
+            submitted = (
+                raw
+                if isinstance(raw, str)
+                else json.dumps(raw, ensure_ascii=False, indent=2)
+            )
         title = text(tool.get("title")) or previous.get("title", "")
         target = (
-            text(args.get("command"), 32768)
-            or text(args.get("file_path"), 4096)
-            or text(args.get("filePath"), 4096)
-            or text(args.get("path"), 4096)
+            text(args.get("command"))
+            or text(args.get("file_path"))
+            or text(args.get("filePath"))
+            or text(args.get("path"))
             or previous.get("target", "")
         )
         return {
             "title": title,
             "target": target,
+            "toolInput": submitted,
             "execute": bool(
                 args.get("command")
                 or tool.get("kind") == "execute"
                 or previous.get("execute")
             ),
-            "reason": text(args.get("justification"), 2048)
-            or previous.get("reason", ""),
-            "permission": text(args.get("sandbox_permissions"), 128)
+            "reason": text(args.get("justification")) or previous.get("reason", ""),
+            "permission": text(args.get("sandbox_permissions"))
             or previous.get("permission", ""),
         }
 
@@ -1408,22 +1410,9 @@ class AcpConversation:
         self.approvals[key] = (ids, choices)
         call = p.get("toolCall") or {}
         tool = self.tool_description(call)
-        changes = []
-        for block in (call.get("content") or [])[:32]:
-            if not isinstance(block, dict) or block.get("type") != "diff":
-                continue
-            before, after = block.get("oldText") or "", block.get("newText")
-            if not isinstance(before, str) or not isinstance(after, str):
-                continue
-            changes.append(
-                str(block.get("path") or "")[:1024]
-                + "\n- "
-                + before[:8192].replace("\n", "\n- ")
-                + "\n+ "
-                + after[:8192].replace("\n", "\n+ ")
-            )
-            if sum(map(len, changes)) > 32768:
-                break
+        changes = file_changes(call.get("content") or []) or self.tools.get(
+            call.get("toolCallId"), {}
+        ).get("changes")
         title = tool["title"]
         target = tool["target"]
         if target and target not in title:
@@ -1439,8 +1428,9 @@ class AcpConversation:
                 if p.get("sessionId") in self.workers
                 else ""
             )
-            + (title or "工具请求"),
-            diff="\n".join(changes)[:32768] or None,
+            + (title or "工具请求")
+            + ("\n" + tool["toolInput"] if tool["toolInput"] else ""),
+            changes=changes,
             reason=" · ".join(filter(None, (tool["permission"], tool["reason"])))
             or None,
             cwd=None if self.shared else self.cwd,
@@ -1577,14 +1567,9 @@ class AcpConversation:
                 if isinstance(blocks, list)
                 else []
             )
-            value = previous + "".join(parts)
-            # Reject partial checkpoints that would exceed the wire limit.
-            row["truncated"] = (append and row.get("truncated", False)) or len(
-                json.dumps(value, ensure_ascii=False).encode()
-            ) > 800000
-            row["output"] = "" if row["truncated"] else value
+            row["output"] = previous + "".join(parts)
         if row["status"] == "failed" and isinstance(u.get("error"), str):
-            row["text"] = u["error"][:512]
+            row["text"] = u["error"]
         self.emit("item", kind="contextCompaction", **row)
 
     def child_update(self, parent, sid, update, info=None):
@@ -1906,9 +1891,9 @@ class AcpConversation:
                     and content.get("type") == "text"
                     and isinstance(content.get("text"), str)
                 ):
-                    detail = (detail + "\n" + content["text"])[-32769:]
+                    detail += "\n" + content["text"]
             detail = detail.lstrip("\n") or previous.get("output", "")
-            tool["output"] = detail[-32768:]
+            tool["output"] = detail
             changes = file_changes(u.get("content") or []) or previous.get("changes")
             if changes:
                 tool["changes"] = changes
@@ -1928,11 +1913,11 @@ class AcpConversation:
                     changes=changes,
                     status=status,
                 )
-            elif title:
+            elif title or tool["toolInput"]:
                 self.emit(
                     "item",
                     id="tool-" + (self.turn or "history") + "-" + key,
-                    kind={"execute": "commandExecution", "search": "webSearch"}.get(
+                    kind={"execute": "commandExecution"}.get(
                         tool.get("kind"), "mcpToolCall"
                     ),
                     title=title[:240],
@@ -1941,8 +1926,9 @@ class AcpConversation:
                     if tool["kind"] == "execute" and tool["target"]
                     else title,
                     status=status,
+                    toolInput=tool["toolInput"],
                     output=tool["output"],
-                    truncated=len(detail) > 32768,
+                    truncated=False,
                 )
 
             for block in u.get("content") or []:
@@ -2028,7 +2014,7 @@ class AcpConversation:
                     id=key,
                     title="需要回答",
                     text=((worker.name + " · ") if worker else "")
-                    + str(p.get("message") or "")[:1024],
+                    + str(p.get("message") or ""),
                     questions=questions,
                     toolId=p.get("toolCallId"),
                     blocking=True,
@@ -2157,12 +2143,15 @@ class AcpConversation:
             return
         if not isinstance(r, dict):
             error = msg.get("error")
-            reason = startup_exit(op, error if isinstance(error, dict) else {})
+            if not isinstance(error, dict):
+                error = {}
+            reason = startup_exit(op, error)
             self.emit(
                 "startupFailure",
                 op=op,
-                rpcCode=error.get("code")
-                if isinstance(error, dict) and type(error.get("code")) is int
+                rpcCode=error.get("code") if type(error.get("code")) is int else None,
+                message=error.get("message")
+                if isinstance(error.get("message"), str)
                 else None,
             )
             raise SystemExit(reason)
@@ -2658,7 +2647,7 @@ def erase_acp(params, session_id, local=False):
     # session/new. Both native clients must confirm this exact mapped ID.
     kind = params.get("agent")
     if kind not in ACP_ARGS or not session_id:
-        raise SystemExit("无法确认此 Agent 的原生记录，请仅从 PaneTide 移除")
+        raise SystemExit("无法确认此 Agent 的原生记录")
     exe = params["executable"]
     cwd = params.get("cwd") or os.fspath(Path.home())
     if not os.path.isdir(cwd):
@@ -2740,7 +2729,7 @@ def erase_acp(params, session_id, local=False):
             if init.get("protocolVersion") != 1 or not isinstance(
                 capabilities.get("delete"), dict
             ):
-                raise SystemExit("当前版本不支持原生删除，请仅从 PaneTide 移除")
+                raise SystemExit("PT_DELETE_UNSUPPORTED")
             if params.get("checkRemoval"):
                 return
             result = control_call(
@@ -2765,9 +2754,9 @@ def delete_native_acp(params, session_id, local=False):
     try:
         erase_acp(params, session_id, local)
     except AcpLoginRequired:
-        raise SystemExit("请先在设备管理中重新授权，再删除原生记录") from None
+        raise SystemExit("PT_DELETE_AUTH_REQUIRED") from None
     except (TimeoutError, subprocess.TimeoutExpired):
-        raise SystemExit("未及时收到原生删除结果，请核对记录后重试") from None
+        raise SystemExit("未及时收到原生删除结果") from None
     except (
         ValueError,
         TypeError,
@@ -2776,9 +2765,7 @@ def delete_native_acp(params, session_id, local=False):
         OSError,
         subprocess.SubprocessError,
     ):
-        raise SystemExit(
-            "未能确认原生删除，已保留对话关联。请检查 Agent 或仅从 PaneTide 移除"
-        ) from None
+        raise SystemExit("未能确认原生删除，已保留对话关联") from None
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["panetide-erase"]:

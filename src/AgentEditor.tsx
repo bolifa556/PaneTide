@@ -327,6 +327,7 @@ export function AgentEditor({
   const Login = kind === 'codex' ? CodexSignIn : SignIn
   const release = program ? updates?.rows[program] : undefined
   const version = release?.current || candidate.version
+  const expandable = !readOnly || !!(device?.key.startsWith('ssh:') && path)
   const heading = (
     <span className="program-title">
       <b>{candidate.name}</b>
@@ -351,7 +352,7 @@ export function AgentEditor({
             type="button"
             className="agent-line fold-trigger"
             title={path || undefined}
-            disabled={readOnly || busy}
+            disabled={!expandable || busy}
             onClick={toggle}
           >
             <AgentIcon kind={kind} />
@@ -395,7 +396,7 @@ export function AgentEditor({
                 </small>
               )}
             </span>
-            {!readOnly && <Arrow open={edit} className="program-edit" />}
+            {expandable && <Arrow open={edit} className="program-edit" />}
           </button>
         }
       >

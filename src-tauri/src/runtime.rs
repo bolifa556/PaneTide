@@ -23,7 +23,11 @@ static BUNDLE: LazyLock<String> = LazyLock::new(|| {
             include_str!("link_project.py")
         ),
         include_str!("prepare.py"),
-        include_str!("observe.py"),
+        concat!(
+            include_str!("search_dialogue.py"),
+            "\n",
+            include_str!("observe.py")
+        ),
         agent_script!(
             "agent_session.py",
             "conversation.py",

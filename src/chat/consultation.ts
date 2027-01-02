@@ -8,7 +8,7 @@ import { retainedRefs } from './mentions'
 import type { Packet, Room } from './room'
 
 type Note = { id: string; target: string; source: string; text: string }
-export type Consultation = Note & { title: string; destination: string }
+type Consultation = Note & { title: string; destination: string }
 
 // Only explicitly selected references travel with the draft. No prose parsing.
 export function selectedChats(m: Pick<Letter, 'text' | 'refs' | 'origin'>) {

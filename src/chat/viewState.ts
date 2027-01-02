@@ -171,7 +171,12 @@ export class ChatView {
     this.schedule()
   }
 }
-export const Folds = createContext<{ view: ChatView; room: string; hit?: string } | null>(null)
+export const Folds = createContext<{
+  view: ChatView
+  room: string
+  hit?: string
+  output?: import('./toolOutput').LoadOutput
+} | null>(null)
 const units =
   '.pt-user, article :is(p,li,h1,h2,h3,h4,pre,table,blockquote), .pt-fold > button, .pt-code, .pt-images, .pt-app-card'
 export function readingPlace(el: HTMLElement): Place {

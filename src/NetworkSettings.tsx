@@ -1,6 +1,7 @@
-import { sharedHost } from './Servers'
+import { serverProxy, readServer, type ServerProxy } from './serverInfo'
+import type { Machine } from './useStations'
 import { InlineError } from './Feedback'
-import { Arrow, FoldPanel } from './Disclosure'
+import { Arrow, FoldPanel, Reveal } from './Disclosure'
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Explain } from './RuntimeChecks'
@@ -9,6 +10,75 @@ import { LoaderCircle } from 'lucide-react'
 import type { Model } from './useWorkspace'
 import { SettingChoice, SettingLine } from './SettingLine'
 
+type Link = {
+  id: string
+  name: string
+  route: string
+  peer?: Machine
+  proxy?: ServerProxy
+  tunnel?: boolean
+}
+type Timing = { total: number; ssh: number }
+const ms = (value?: number) => (value == null ? '—' : value + ' ms')
+function pathLabel(peer: Machine, hosts: Model['servers']['list']) {
+  return peer.viaServer
+    ? '经 ' +
+        (hosts.find((h) => h.c.device.route === peer.viaServer)?.c.target.host || '服务器') +
+        ' 中转'
+    : [peer.transport, peer.path].filter(Boolean).join(' · ') || '设备连接'
+}
+
+function ServerPath({
+  link,
+  timing,
+  hosts,
+  local,
+}: {
+  link: Link
+  timing?: Timing
+  hosts: Model['servers']['list']
+  local: string
+}) {
+  const { name, peer, tunnel } = link
+  const [open, show] = useState(false)
+  const protocol = tunnel ? 'SSH 隧道' : 'SSH'
+  const summary = peer ? protocol + ' · 经 ' + peer.name + ' 中转' : tunnel ? protocol : 'SSH · 直连'
+  return (
+    <div className="server-path">
+      <button className="fold-trigger" aria-expanded={open} onClick={() => show(!open)}>
+        <span>
+          <strong>{name}</strong>
+          <small>{summary}</small>
+        </span>
+        <span className="server-time" title="通过当前连接测得的服务器响应时间，包含通道建立时间">
+          {ms(timing?.total)}
+        </span>
+        <Arrow open={open} />
+      </button>
+      <Reveal open={open}>
+        <ol className="route-steps" aria-label="连接路径">
+          <li>{local}</li>
+          {peer && (
+            <li>
+              <small>
+                {pathLabel(peer, hosts)}
+                {peer.latency != null && <span>{ms(peer.latency)}</span>}
+              </small>
+              {peer.name}
+            </li>
+          )}
+          <li>
+            <small>
+              {protocol}
+              {!tunnel && timing && <span>{ms(timing.ssh)}</span>}
+            </small>
+            {name}
+          </li>
+        </ol>
+      </Reveal>
+    </div>
+  )
+}
 export function NetworkSettings({ m }: { m: Model }) {
   const info = m.stations.snapshot?.network
   const [busy, work] = useState(false)
@@ -20,33 +90,69 @@ export function NetworkSettings({ m }: { m: Model }) {
   }, [info?.relay, editing])
   const restricted = m.stations.snapshot?.privateNetwork
   const [expanded, expand] = useState(false)
-  const [diagnosis, result] = useState('')
+  const [revision, retest] = useState(0)
+  const [responses, setResponses] = useState<number>()
+  const [timings, record] = useState<Record<string, Timing>>({})
   const peers = m.stations.list.filter((d) => d.online && d.id !== m.stations.snapshot?.local.id)
   const hosts = m.servers.list.filter((s) => !s.c.station)
-  const shared = [...m.servers.records.keys()].flatMap((id) => {
-    const peer = !m.servers.get(id) && sharedHost(m, id)
-    return peer ? [{ id, name: peer.name }] : []
-  })
+  const links: Link[] = hosts.map(({ id, c }) => ({
+    id,
+    name: m.servers.name(id),
+    route: c.device.route,
+    peer: peers.find((p) => p.id === c.viaDevice),
+    tunnel: !!c.viaDevice,
+  }))
+  for (const id of m.servers.records.keys()) {
+    const proxy = serverProxy(m, id)
+    if (proxy)
+      links.push({
+        id,
+        name: m.servers.name(id),
+        route: JSON.stringify(proxy),
+        proxy,
+        peer: peers.find((p) => p.id === proxy.device),
+      })
+  }
+  const signature = JSON.stringify(
+    links.map((l) => [l.id, l.route, l.peer?.id, l.peer?.path, l.peer?.transport, l.peer?.viaServer]),
+  )
+  const [probing, setProbing] = useState(false)
+  useEffect(() => {
+    if (!expanded) return
+    let cancelled = false
+    setProbing(true)
+    record({})
+    const pending = links.slice()
+    const probe = async () => {
+      while (!cancelled && pending.length) {
+        const { id, route, proxy } = pending.shift()!
+        try {
+          const start = performance.now()
+          const ssh = proxy
+            ? await readServer<number>(proxy, 'serverPing')
+            : await onServer(id)<number>('server_ping')
+          if (cancelled || !Number.isFinite(ssh) || ssh < 0) continue
+          const total = proxy ? Math.max(ssh, Math.round(performance.now() - start)) : ssh
+          record((old) => ({ ...old, [route]: { total, ssh } }))
+        } catch {
+          /* A failed measurement is not a disconnect. */
+        }
+      }
+    }
+    void Promise.all([probe(), probe()]).finally(() => {
+      if (!cancelled) setProbing(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [expanded, signature, revision])
   async function check() {
     work(true)
     fail('')
-    result('')
     try {
-      const [links, ssh] = await Promise.all([
-        invoke<number>('network_check'),
-        Promise.all(hosts.map((s) => onServer(s.id)<boolean | null>('ssh_alive').catch(() => false))),
-      ])
+      retest((n) => n + 1)
+      setResponses(await invoke<number>('network_check'))
       await m.stations.refresh()
-      result(
-        '设备响应 ' +
-          links +
-          ' / ' +
-          peers.length +
-          ' · SSH 在线 ' +
-          ssh.filter((x) => x === true).length +
-          ' / ' +
-          hosts.length,
-      )
     } catch (e) {
       fail(String(e))
     } finally {
@@ -201,39 +307,33 @@ export function NetworkSettings({ m }: { m: Model }) {
               onClick={() => expand(!expanded)}
             >
               <span>当前连接</span>
-              <span>{peers.length + hosts.length + shared.length} 台</span>
+              <span>{peers.length + links.length} 台</span>
               <Arrow open={expanded} />
             </button>
           }
         >
           <div className="network-paths">
-            {hosts.map((s) => (
-              <SettingLine key={s.id} name={m.servers.name(s.id)}>
-                {s.c.viaDevice
-                  ? '经 ' + (peers.find((p) => p.id === s.c.viaDevice)?.name ?? '个人设备') + ' 中转'
-                  : 'SSH'}
-              </SettingLine>
-            ))}
-            {shared.map((s) => (
-              <SettingLine key={s.id} name={m.servers.name(s.id)}>
-                经 {s.name} 中转
-              </SettingLine>
+            {links.map((l) => (
+              <ServerPath
+                key={l.route}
+                link={l}
+                timing={timings[l.route]}
+                hosts={hosts}
+                local={m.stations.snapshot?.local.name || '本机'}
+              />
             ))}
             {peers.map((d) => (
               <SettingLine key={d.id} name={d.name}>
-                {d.viaServer
-                  ? '经 ' +
-                    (hosts.find((h) => h.c.device.route === d.viaServer)?.c.target.host || '服务器') +
-                    ' 中转'
-                  : d.path}
-                {d.transport && !d.viaServer ? ' · ' + d.transport : ''}
+                {pathLabel(d, hosts)}
                 {d.latency != null ? ' · ' + d.latency + ' ms' : ''}
               </SettingLine>
             ))}
-            {!peers.length && !hosts.length && <small>暂无连接</small>}
-            <SettingLine name={diagnosis || '连接检测'}>
-              <button disabled={busy} className="text-action" onClick={() => void check()}>
-                {busy && <LoaderCircle className="spin" />}重新检测
+            {!peers.length && !links.length && <small>暂无连接</small>}
+            <SettingLine
+              name={responses == null ? '连接检测' : '设备响应 ' + responses + ' / ' + peers.length}
+            >
+              <button disabled={busy || probing} className="text-action" onClick={() => void check()}>
+                {(busy || probing) && <LoaderCircle className="spin" />}重新检测
               </button>
             </SettingLine>
           </div>

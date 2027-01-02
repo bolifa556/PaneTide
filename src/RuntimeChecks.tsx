@@ -8,8 +8,44 @@ import { SettingLine } from './SettingLine'
 
 // One inspection per login and configuration, across transient reconnects. A cached result is
 // available during render, so opening Settings never flashes a spinner.
-type Entry = { key: string; route: string; pending: Promise<unknown>; data?: unknown }
+type Entry = {
+  key: string
+  route: string
+  pending: Promise<unknown>
+  data?: unknown
+  completed?: number
+}
 const cache = new WeakMap<object, Map<string, Entry>>()
+export function inspectOnce<T>(
+  owner: object,
+  command: string,
+  key: string,
+  route: string,
+  load: () => Promise<T>,
+  maxAge = Infinity,
+) {
+  let entries = cache.get(owner)
+  if (!entries) cache.set(owner, (entries = new Map()))
+  const previous = entries.get(command)
+  if (
+    previous?.key === key &&
+    (previous.completed != null ? Date.now() - previous.completed < maxAge : previous.route === route)
+  )
+    return previous.pending as Promise<T>
+  const pending = load()
+  const current: Entry = { key, route, pending }
+  entries.set(command, current)
+  pending.then(
+    (data) => {
+      current.data = data
+      current.completed = Date.now()
+    },
+    () => {
+      if (entries.get(command) === current) entries.delete(command)
+    },
+  )
+  return pending
+}
 export function useInspection<T>(m: Model, command: string, context = '') {
   const owner = m.servers.inspectionOwner(m.scope, m.c)
   const route = m.c.device.route
@@ -27,28 +63,14 @@ export function useInspection<T>(m: Model, command: string, context = '') {
   const entry = saved?.key === key ? saved : undefined
   useEffect(() => {
     let live = true
-    let entries = cache.get(owner)
-    if (!entries) {
-      entries = new Map()
-      cache.set(owner, entries)
-    }
-    let current = entries.get(command)
-    if (current?.key === key && current.data !== undefined) return
-    if (!current || current.key !== key || current.route !== route) {
-      current = { key, route, pending: onServer(scope)<T>(command) }
-      entries.set(command, current)
-    }
-    const request = current
-    request.pending.then(
+    if (entry?.data !== undefined) return
+    const pending = inspectOnce(owner, command, key, route, () => onServer(scope)<T>(command))
+    pending.then(
       (data) => {
-        if (entries.get(command) !== request) return
-        request.data = data
-        if (live) set({ owner, key, data: data as T })
+        if (live && cache.get(owner)?.get(command)?.pending === pending) set({ owner, key, data })
       },
       (e) => {
-        if (entries.get(command) !== request) return
-        entries.delete(command)
-        if (live) set({ owner, key, error: String(e) })
+        if (live && !cache.get(owner)?.has(command)) set({ owner, key, error: String(e) })
       },
     )
     return () => {

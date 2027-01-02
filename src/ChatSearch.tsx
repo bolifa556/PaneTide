@@ -1,3 +1,4 @@
+import { Channel } from '@tauri-apps/api/core'
 import { historySearch, historyKey, countMatches, type Match } from './chat/library'
 import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import { Search, ChevronRight, X, FolderClosed } from 'lucide-react'
@@ -16,7 +17,7 @@ import './chatSearch.css'
 
 type Hit = Match
 // Only previews without a native turn may consume a matching snippet.
-export function combine(prior: Hit[] = [], extra: Hit[]) {
+function combine(prior: Hit[] = [], extra: Hit[]) {
   const ids = new Set(prior.filter((h) => !h.room).map(messageKey))
   const old = new Map<string, number>()
   const key = (h: Hit) => JSON.stringify([h.user, h.snippet])
@@ -134,6 +135,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
   const current = useRef('')
   useEffect(() => {
     let cancelled = false
+    let cancelRemote: (() => void) | undefined
     setNextRemote(undefined)
     warn(false)
     if (!query) {
@@ -209,9 +211,9 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
               buckets.get(group)!.push(h)
             }
           for (const rows of buckets.values())
-            for (let i = 0; i < rows.length; i += 80) {
+            for (let i = 0; i < rows.length; i += 512) {
               if (cancelled) return
-              const batch = rows.slice(i, i + 80)
+              const batch = rows.slice(i, i + 512)
               queue.push({ slot, route: conn.device.route, batch, offset: 0 })
             }
         } else if (!conn && !slot.startsWith('server:') && !slot.startsWith('legacy:')) warn(true)
@@ -223,14 +225,50 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
         while (queue.length && !nextPage) {
           const task = queue.shift()!
           const { slot, route, batch, offset } = task
+          const ticket = crypto.randomUUID()
+          const progress = new Channel<Record<string, Hit[]>>()
+          const preview = new Map(next)
+          progress.onmessage = (rows) => {
+            if (cancelled || !cancelRemote) return
+            for (const h of batch) {
+              const hits = rows[rawId(h.runtimeId ?? h.id)]
+              if (Array.isArray(hits)) {
+                const valid = hits.filter(
+                  (v) =>
+                    v?.id &&
+                    v.turn &&
+                    typeof v.snippet === 'string' &&
+                    v.snippet.length < 512 &&
+                    v.snippet.toLowerCase().includes(query),
+                )
+                if (valid.length) preview.set(h.id, combine(next.get(h.id), valid))
+              }
+            }
+            current.current = key
+            update(new Map(preview))
+          }
+          cancelRemote = () => {
+            void onServer(slot)('search_dialogue', {
+              query: '',
+              chats: [],
+              route,
+              ticket,
+              progress,
+            }).catch(() => {})
+          }
           const result = await onServer(slot)<
             Record<string, Hit[]> & { more?: number; partial?: boolean }
           >('search_dialogue', {
             query,
             chats: batch.map((h) => rawId(h.runtimeId ?? h.id)),
+            progress,
+            ticket,
+            archived: archives,
             route,
             offset,
           }).catch(() => null)
+          cancelRemote = undefined
+          progress.onmessage = () => {}
           if (cancelled) return
           if (!result) {
             warn(true)
@@ -247,7 +285,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
                   v.snippet.length < 512 &&
                   v.snippet.toLowerCase().includes(query),
               )
-              .map((v, i) => ({ ...v, id: 'remote-preview:' + offset + ':' + i }))
+              .map((v, i) => (v.turn && v.id ? v : { ...v, id: 'remote-preview:' + offset + ':' + i }))
             if (valid.length) {
               const prior = next.get(h.id) ?? []
               const localRows = prior.filter((v) => !v.id.startsWith('remote-preview:'))
@@ -274,6 +312,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
     }, 200)
     return () => {
       cancelled = true
+      cancelRemote?.()
       clearTimeout(timer)
     }
   }, [key])

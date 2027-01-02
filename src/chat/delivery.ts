@@ -20,7 +20,7 @@ export type Letter = {
 export function deliveredText(text: string, origin?: Letter['origin']) {
   return origin ? '来自「' + origin.title.replace(/[\r\n]/g, ' ') + '」的消息\n\n' + text : text
 }
-export type SendContext = {
+type SendContext = {
   ready: boolean
   busy: boolean
   turn?: string

@@ -347,7 +347,7 @@ test('manual discovery reuses one catalog within one add page', async ({ page })
   ).toBe(1)
 })
 
-test('file transfer consent, exact command on demand and focus on denial', async ({ page }) => {
+test('legacy file transfer events do not open a second approval', async ({ page }) => {
   await connect(page)
   await page.evaluate(() => {
     const w = window as any
@@ -363,19 +363,7 @@ test('file transfer consent, exact command on demand and focus on denial', async
       transfer: { write: true, path: '~/Documents/评审资料', recursive: true, basename: '方案与图纸' },
     })
   })
-  const dialog = page.locator('.dialog.approval')
-  await expect(dialog).toContainText('接收文件')
-  await expect(dialog.getByText('拒绝')).toBeFocused()
-  await expect(dialog.locator('details pre')).not.toBeVisible()
-  await expect(dialog).toContainText('~/Documents/评审资料')
-  await shot(page, 'transfer', { x: 385, y: 185, width: 515, height: 387 })
-  await dialog.locator('summary').click()
-  await expect(dialog.locator('details pre')).toContainText('python3 -I -c')
-  await dialog.getByText('拒绝').click()
-  await expect(dialog).toHaveCount(0)
-  await expect
-    .poll(() => page.evaluate(() => (window as any).decisions))
-    .toEqual([{ id: 't1', approve: false }])
+  await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
 })
 
 test('conversation dividers stay local and draggable alongside a second pane', async ({ page }) => {
@@ -741,9 +729,13 @@ test('private, relayed and remote allowances keep registration order across disc
     w.stations[0].online = false
     w.emitPane('station-change', {})
   })
-  await expect(page.locator('.quota-more')).toHaveCount(0)
+  await expect(page.locator('.quota-more')).toHaveCount(1)
   await expect(strips).toHaveCount(4)
   await expect(strips.nth(1)).toHaveAttribute('aria-label', /shared@example/)
+  await expect(strips.first()).toHaveAttribute('data-stale', 'true')
+  await strips.first().hover()
+  await expect(page.locator('.quota-detail')).toContainText('暂未更新')
+  await page.keyboard.press('Escape')
   await page.evaluate(() => {
     const w = window as any
     w.stations[0].online = true
@@ -856,7 +848,7 @@ test('environment conflicts can be fixed at the reported directory before downlo
     ),
   ).toMatch(/\/Runtimes$/)
 })
-test('a background download failure retains the selected folder, hides secrets and still allows linking', async ({
+test('a background download failure retains the selected folder, preserves diagnostics and still allows linking', async ({
   page,
 }) => {
   await mockIpc(page)
@@ -884,7 +876,7 @@ test('a background download failure retains the selected folder, hides secrets a
   await expect(button('选择安装位置')).toContainText('/Apps/')
   await button('查看详细信息').click()
   await expect(page.locator('.failure-details')).toContainText('下载安装包')
-  await expect(page.locator('.failure-details')).not.toContainText('not-for-ui')
+  await expect(page.locator('.failure-details')).toContainText('Authorization: Bearer not-for-ui')
   await expect(page.locator('.toast')).toHaveCount(0)
   await shot(page, 'download-failure')
   await button('更换 Agent').click()
@@ -952,7 +944,7 @@ test('a failed dependency install keeps the selected application and allows anot
   await expect(button('选择环境位置')).toHaveAttribute('aria-invalid', 'true')
   await button('查看详细信息').click()
   await expect(feedback).toContainText('配置运行环境')
-  await expect(feedback).not.toContainText('not-for-ui')
+  await expect(feedback).toContainText('Authorization: Bearer not-for-ui')
   await shot(page, 'association-failure')
   await button('选择环境位置').click()
   await page.locator('.folder-picker').getByText('Runtimes', { exact: true }).click()
@@ -1364,3 +1356,85 @@ for (const platform of ['windows', 'linux']) {
     }
   })
 }
+
+test('mixed tools keep one open work group from execution through completion', async ({ page }) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const emit = (window as any).emitChat
+    for (const item of [
+      { id: 'q', kind: 'userMessage', text: '检查源码' },
+      {
+        id: 'phase',
+        kind: 'dynamicToolCall',
+        action: 'update_running_summary',
+        toolInput: JSON.stringify({ labels: ['正在检查源码', '已检查源码'] }),
+        text: 'update_running_summary',
+      },
+      { id: 'cmd', kind: 'commandExecution', text: 'pwd', output: '/tmp' },
+      {
+        id: 'read',
+        kind: 'mcpToolCall',
+        action: 'read',
+        text: 'Read /tmp/test/example.ts',
+        output: 'ok',
+        status: 'inProgress',
+      },
+    ])
+      emit({ type: 'item', turnId: 'mix', status: 'completed', ...item })
+  })
+  const group = page.getByRole('button', { name: '正在检查源码' })
+  await group.click()
+  await expect(page.getByText('已运行 pwd', { exact: true })).toBeVisible()
+  await page.evaluate(() => {
+    const emit = (window as any).emitChat
+    emit({
+      type: 'item',
+      turnId: 'mix',
+      id: 'read',
+      kind: 'mcpToolCall',
+      action: 'read',
+      text: 'Read /tmp/test/example.ts',
+      output: 'ok',
+      status: 'completed',
+    })
+    emit({ type: 'item', turnId: 'mix', id: 'end', kind: 'turnEnd', text: '', status: 'completed' })
+  })
+  await expect(page.getByRole('button', { name: '已检查源码' })).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('button', { name: 'example.ts', exact: true })).toBeVisible()
+  await expect(page.locator('.pt-run .pt-run')).toHaveCount(0)
+})
+
+test('only the final reply owns the assistant actions and completion time', async ({ page }) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const emit = (window as any).emitChat
+    for (const [id, kind, phase, text] of [
+      ['q', 'userMessage', '', '检查'],
+      ['intro', 'agentMessage', 'commentary', '先检查代码'],
+      ['cmd', 'commandExecution', '', 'pwd'],
+      ['note', 'agentMessage', '', '找到相关文件'],
+      ['partial', 'agentMessage', 'partial_answer', '继续核对'],
+      ['final', 'agentMessage', 'final_answer', '检查完成'],
+      ['end', 'turnEnd', '', ''],
+    ])
+      emit({
+        type: 'item',
+        turnId: 'actions',
+        id,
+        kind,
+        phase: phase || undefined,
+        text,
+        status: 'completed',
+        completedAt: 1700000000000,
+      })
+  })
+  const replies = page.locator('.pt-response')
+  await expect(replies).toHaveCount(4)
+  await expect(replies.locator('.pt-message-actions')).toHaveCount(1)
+  await expect(replies.last().locator('.pt-message-actions time')).toHaveCount(1)
+  await expect(replies.last().locator('.pt-message-actions button').first()).toBeVisible()
+})

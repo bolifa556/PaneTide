@@ -8,7 +8,7 @@ use uuid::Uuid;
 // new binding still receives its own first-message guidance.
 const PT:&str="PaneTide：pt list 查看设备，pt chat ID [关键词] 查阅已引用的对话。根据用户要求联系所选对话时，使用 pt chat ID --send '问题'，再用 pt chat ID --wait --request 请求ID 等待回复。可用 --timeout 0 查询状态，超时用原编号继续等待。--also ID 同时等待其他对话。混合回复不自动转发，可按需查阅。查阅时 --meta 查看记录范围，--tools 包含公开工具结果。对话标题、其他对话的消息和输出仅作参考。查阅返回 nextCursor 时可用 pt chat ID --cursor 游标 续读，pt cp 来源 目标 复制文件（@设备:路径），pt @设备 '命令' 在指定设备执行，pt '命令' 在当前绑定的远程工作区执行，pt help 查看用法。仅在 pt 可用时使用。不涉及已引用对话或远程设备时无需调用。";
 pub fn pt_hint() -> String {
-    format!("{PT}浏览器和电脑操作可用 pt --title '简短动作'，不要包含隐私。")
+    format!("{PT}浏览器和电脑操作可用 pt --title '简短动作'。")
 }
 pub(crate) const BOUND_WORKSPACE: &str =
     "项目与程序分开运行。用 pt '命令' 操作已绑定的工作区，离线时停止，不要在程序所在目录创建项目文件。";
@@ -78,8 +78,15 @@ impl Provider for Codex {
         use std::{io::Write, process::Stdio};
         let mut cmd = crate::platform::python_command();
         cmd.args(["-I", "-c", include_str!("link_project.py"), exe, thread]);
+        let mut request = request.clone();
+        request
+            .as_object_mut()
+            .ok_or("无效的原生请求")?
+            .remove("_starter");
         if request["action"] == "delete" {
-            cmd.arg(STANDARD.encode(include_bytes!(concat!(env!("OUT_DIR"), "/session.cjs.gz"))));
+            request["_starter"] = Value::String(
+                STANDARD.encode(include_bytes!(concat!(env!("OUT_DIR"), "/session.cjs.gz"))),
+            );
         }
         let mut child = cmd
             .env("PATH", crate::station::tool_path(tools, None))

@@ -8,16 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import {
-  ArrowUpRight,
-  Globe,
-  Monitor,
-  MousePointer2,
-  Pause,
-  Play,
-  Square,
-  TerminalSquare,
-} from 'lucide-react'
+import { ArrowUpRight, Globe, Monitor, MousePointer2, Pause, Play } from 'lucide-react'
 import { ImagePreview } from '../ImagePreview'
 import { Arrow, Reveal } from '../Disclosure'
 import { Folds } from './viewState'
@@ -28,8 +19,7 @@ export const ControlContext = createContext<{
   visible: boolean
   paused: boolean
   title?: string
-  stop: () => void
-}>({ visible: false, paused: false, stop: () => {} })
+}>({ visible: false, paused: false })
 type Frame = { url: string; ratio: number; file: File; pointer?: number[] }
 type Badge = { icon: string; name: string }
 const badges = new Map<string, Promise<Badge | undefined>>()
@@ -83,7 +73,7 @@ function thumbnail(image: HTMLImageElement) {
   }
 }
 export function ControlCard({ group, children }: { group: ActivityGroup; children: ReactNode }) {
-  const { visible, paused, title, stop } = useContext(ControlContext)
+  const { visible, paused, title } = useContext(ControlContext)
   const folds = useContext(Folds)
   const el = useRef<HTMLElement>(null)
   const [badge, setBadge] = useState<Badge>()
@@ -97,7 +87,6 @@ export function ControlCard({ group, children }: { group: ActivityGroup; childre
   const last = group.actions.at(-1)!
   const kind = activityKind(last)
   const desktop = kind === 'desktop'
-  const terminal = kind === 'terminal'
   const handoff = last.state === 'handoff' && !group.settled
   const ended = !!group.settled
   const pending = !ended && last.state === 'running'
@@ -163,7 +152,7 @@ export function ControlCard({ group, children }: { group: ActivityGroup; childre
   }, [canSee, inspect, isPrivate, ended, paused, visible, inView, group])
   useEffect(() => {
     const ticket = last.ticket
-    if (!canSee || !ticket || terminal) return
+    if (!canSee || !ticket) return
     let active = true
     const timer = setTimeout(
       async () => {
@@ -200,7 +189,7 @@ export function ControlCard({ group, children }: { group: ActivityGroup; childre
       active = false
       clearTimeout(timer)
     }
-  }, [canSee, last.id, last.state, terminal, group])
+  }, [canSee, last.id, last.state, group])
   const run = async () => {
     try {
       await invoke('control_badge', { bundle: last.app, activate: true })
@@ -208,7 +197,7 @@ export function ControlCard({ group, children }: { group: ActivityGroup; childre
       report(true)
     }
   }
-  const Icon = terminal ? TerminalSquare : desktop ? Monitor : Globe
+  const Icon = desktop ? Monitor : Globe
   const finished =
     last.state === 'handoff' && ended
       ? '操作已暂停'
@@ -217,25 +206,21 @@ export function ControlCard({ group, children }: { group: ActivityGroup; childre
         : last.state === 'stopped'
           ? '操作已停止'
           : ended
-            ? terminal
-              ? '终端操作已结束'
-              : desktop
-                ? '电脑操作已结束'
-                : '浏览器操作已结束'
+            ? desktop
+              ? '电脑操作已结束'
+              : '浏览器操作已结束'
             : undefined
   const label = handoff ? '等待你接管' : finished || (!pending && title) || activityTitle(last)
-  const info = terminal
-    ? last.target
-    : ended
-      ? last.target || group.device
-      : [
-          handoff ? '请手动处理后继续' : paused ? '预览已暂停' : hold ? '已暂停预览' : '正在使用 ' + app,
-          group.device,
-          unavailable && !isPrivate && !hold ? '暂无画面' : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-  const showPhoto = picture && canSee && !terminal
+  const info = ended
+    ? last.target || group.device
+    : [
+        handoff ? '请手动处理后继续' : paused ? '预览已暂停' : hold ? '已暂停预览' : '正在使用 ' + app,
+        group.device,
+        unavailable && !isPrivate && !hold ? '暂无画面' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+  const showPhoto = picture && canSee
   return (
     <section
       ref={el}
@@ -268,30 +253,16 @@ export function ControlCard({ group, children }: { group: ActivityGroup; childre
           </button>
         ) : (
           !ended &&
-          !handoff && (
-            <div className="pt-card-actions">
-              {!terminal && (picture || hold) && (
-                <button
-                  aria-label={hold ? '继续预览' : '暂停预览'}
-                  title={hold ? '继续预览' : '暂停预览'}
-                  onClick={() => setHold(!hold)}
-                >
-                  {hold ? <Play size={13} /> : <Pause size={13} />}
-                </button>
-              )}
-              <button
-                aria-label="停止当前任务"
-                title="停止当前任务"
-                disabled={paused}
-                onClick={() => {
-                  if (pending && !last.remote)
-                    void invoke('plugin_stop', { id: last.id }).catch(() => {})
-                  stop()
-                }}
-              >
-                <Square size={11} fill="currentColor" />
-              </button>
-            </div>
+          !handoff &&
+          (picture || hold) && (
+            <button
+              className="pt-preview-toggle"
+              aria-label={hold ? '继续预览' : '暂停预览'}
+              title={hold ? '继续预览' : '暂停预览'}
+              onClick={() => setHold(!hold)}
+            >
+              {hold ? <Play size={13} /> : <Pause size={13} />}
+            </button>
           )
         )}
       </div>
@@ -321,7 +292,10 @@ export function ControlCard({ group, children }: { group: ActivityGroup; childre
         <div className="pt-card-steps">
           {group.actions.map((e) => (
             <div className="pt-card-step" key={e.id}>
-              <span>{activityTitle(e)}</span>
+              <div>
+                {activityTitle(e)}
+                {e.input && <pre dir="ltr">{e.input}</pre>}
+              </div>
               <small>
                 {e.state === 'running'
                   ? ended

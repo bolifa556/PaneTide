@@ -1,8 +1,6 @@
 """Prepare thread defaults on the native Codex daemon, over an SSH channel."""
 
-import base64
 import contextlib
-import gzip
 import json
 import os
 import pathlib
@@ -21,7 +19,20 @@ def tool_path():
     return os.pathsep.join(dict.fromkeys([directory, *existing.split(os.pathsep)]))
 
 
-def private_socket(exe, request=None):
+def session_command(node, packed):
+    # Linux limits individual exec arguments to about 128 KiB. Keep stdin
+    # available for the framed protocol and decompress the signed-in client's
+    # own bundled program only after exec.
+    return [
+        node,
+        "--input-type=commonjs",
+        "-e",
+        "require('node:vm').runInThisContext(require('node:zlib').gunzipSync(Buffer.from(process.argv.pop(),'base64')).toString())",
+        packed,
+    ]
+
+
+def private_socket(exe, request=None, *, start=True):
     published = (
         pathlib.Path(exe).is_symlink()
         and pathlib.Path(exe).resolve().name == "gateway.py"
@@ -55,7 +66,7 @@ def private_socket(exe, request=None):
             sys.exit("无法查询 Codex 本机后台，请检查服务器上的 Codex 版本与运行权限。")
 
     info = daemon("version")
-    if info.get("status") in {"notRunning", "stopped"}:
+    if start and info.get("status") in {"notRunning", "stopped"}:
         daemon("start")
         info = daemon("version")
     if info.get("status") != "running" or not info.get("socketPath"):
@@ -118,12 +129,11 @@ def subscription(params, thread, context):
         if not source:
             sys.exit(77)
         request["fork"] = {"threadId": source, "lastTurnId": branch["turn"]}
-    code = gzip.decompress(base64.b64decode(sys.argv[2])).decode()
     env = {
         key: value for key, value in os.environ.items() if not key.startswith("NODE_")
     }
     with subprocess.Popen(
-        [node, "--input-type=commonjs", "-e", code],
+        session_command(node, sys.argv[2]),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,

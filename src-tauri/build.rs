@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(panetide_vault)");
     for path in [
         "src/session.cjs",
         "src/agent-registry.json",
@@ -63,6 +64,33 @@ fn main() {
         println!("cargo:rerun-if-changed=qa/snapshot.m");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-env-changed=PANETIDE_SIGN_VAULT");
+        println!("cargo:rerun-if-changed=src/platform/keychain.m");
+        println!("cargo:rerun-if-changed=../scripts/sign-macos.py");
+        if std::env::var("PANETIDE_SIGN_VAULT").as_deref() == Ok("1") {
+            let vault = out.join("PaneTide Keychain");
+            let signed = std::process::Command::new("python3")
+                .args(["../scripts/sign-macos.py", "--vault"])
+                .arg(&vault)
+                .stderr(std::process::Stdio::inherit())
+                .output()
+                .expect("Build the local Keychain reader");
+            let hash = std::str::from_utf8(&signed.stdout).unwrap().trim();
+            assert!(
+                signed.status.success()
+                    && hash.len() == 40
+                    && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+                "Could not sign the macOS Keychain reader"
+            );
+            println!("cargo:rustc-cfg=panetide_vault");
+            println!("cargo:rustc-env=PANETIDE_VAULT={}", vault.display());
+            println!("cargo:rustc-env=PANETIDE_VAULT_HASH={hash}");
+            cc::Build::new()
+                .file("src/platform/keychain.m")
+                .flag("-fobjc-arc")
+                .compile("panetide_vault_client");
+            println!("cargo:rustc-link-lib=framework=Security");
+        }
         cc::Build::new()
             .file("src/window.m")
             .file("src/notifications.m")

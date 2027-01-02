@@ -35,6 +35,7 @@ const kinds = {
   search: [Search, '正在搜索'],
   edit: [FilePenLine, '正在修改文件'],
   execute: [TerminalSquare, '正在执行命令'],
+  automaticApprovalReview: [TerminalSquare, '正在自动审批'],
   think: [Sparkles, '正在思考'],
   fetch: [Globe, '正在读取网页'],
 } as const
@@ -126,14 +127,16 @@ function Status({
     </div>
   )
 }
-export function StartupStatus({ agent, progress }: { agent: string; progress?: string }) {
-  return <Status title={progress || '正在启动 ' + agent} style="pt-starting" />
+export function StartupStatus({ agent }: { agent: string }) {
+  return <Status title={'正在启动 ' + agent} style="pt-starting" />
 }
 type PhaseProps = {
   room: Room
   agent: string
   starting: boolean
   resuming: boolean
+  peer?: Room['lease']
+  owner?: string
   transport: number
   device: string
   retry: () => void
@@ -150,26 +153,37 @@ function BriefGap() {
 }
 // A warm reattach can finish in one paint. A transition from reconnecting
 // the device to loading history must not remount or reset this delay.
-function ResumeStatus() {
+export function ResumeStatus() {
   const [visible, show] = useState(false)
   useEffect(() => {
     const timer = window.setTimeout(() => show(true), 160)
     return () => clearTimeout(timer)
   }, [])
-  return visible ? <Status icon={History} title="正在恢复对话…" style="pt-restoring pt-resume" /> : null
+  return visible ? <Status icon={History} title="正在恢复对话" style="pt-restoring" /> : null
 }
 export function WorkStatus({
   room: r,
   agent,
   starting,
   resuming,
+  peer,
+  owner,
   transport,
   device,
   retry,
   retryModels,
 }: PhaseProps) {
   const restoring = 'pt-restoring'
-  if (r.quietIdle && (resuming || transport || r.modelWait)) return null
+  if (peer === 'busy')
+    return <Status title={'正在' + (owner ? ' ' + owner + ' ' : '另一台设备') + '上运行'} plain />
+  if (r.quietIdle && (resuming || transport || r.modelWait || peer === 'unsupported')) return null
+  if (peer === 'unsupported')
+    return (
+      <div className="thread-state pt-work" role="status">
+        暂时无法确认对话状态 <button onClick={retry}>重试</button>
+      </div>
+    )
+  if (peer === 'claiming') return <ResumeStatus />
   if (r.wakeLetter && (!r.loaded || transport))
     return <Status icon={RefreshCw} title={'正在重新连接 ' + agent} />
   if (resuming) return <ResumeStatus />
@@ -223,9 +237,13 @@ export function WorkStatus({
   }
   if (r.stopping) return <Status icon={Square} title="正在停止" />
   if (r.retrying) return <Status icon={RefreshCw} title={r.retrying} />
+  if (r.manualCompact === 'pending') {
+    const [icon, title] = kinds.contextCompaction
+    return <Status icon={icon} title={title} />
+  }
   if (r.sending && (r.progress.startsWith('正在上传') || r.progress === '正在传输文件'))
     return <Status icon={Upload} title={r.progress} style={starting ? 'pt-starting' : ''} />
-  if (starting && !r.busy) return <Status title={'正在启动 ' + agent} style="pt-starting" />
+  if (starting && !r.busy) return <StartupStatus agent={agent} />
   if (
     !r.busy ||
     r.approvals.size ||
@@ -244,7 +262,13 @@ export function WorkStatus({
   if (!summary && last && last.kind !== 'userMessage' && last.kind !== 'reasoning') {
     // Completed commands already have a timeline status. Wait for new
     // reasoning instead of adding a second, generic progress line.
-    if (last.kind === 'commandExecution' || last.action === 'execute') return null
+    if (
+      ['commandExecution', 'mcpToolCall', 'dynamicToolCall', 'webSearch', 'functionCallOutput'].includes(
+        last.kind,
+      ) ||
+      last.action === 'execute'
+    )
+      return null
     return <BriefGap key={last.id} />
   }
   return <Status plain title={summary || '正在思考'} />

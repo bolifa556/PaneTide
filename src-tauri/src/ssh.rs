@@ -507,12 +507,8 @@ pub(crate) fn execute_reporting(
         if e.contains("Permission denied (publickey") {
             return Err("SSH 公钥认证失败，请检查目标用户和已授权的密钥".into());
         }
-        let reason = e
-            .trim()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(450)
-            .collect::<String>();
+        // Keep the provider's diagnostic lines for the existing disclosure.
+        let reason = e.trim().to_owned();
         return Err(if reason.is_empty() {
             if local {
                 format!("本机程序已退出 · {status}")

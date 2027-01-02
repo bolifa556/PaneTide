@@ -1,5 +1,6 @@
 const actions: Record<string, string> = {
   '/side': '新建侧边聊天',
+  '/compact': '压缩当前对话的上下文',
   '/goal': '查看或设置对话目标',
   '/stop': '停止当前任务',
 }

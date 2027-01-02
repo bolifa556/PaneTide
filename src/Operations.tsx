@@ -108,8 +108,7 @@ function Line({
   const project = item.project || m.profile.projects.find((p) => p.id === chat?.projectId)?.name
   const secondary = [source, project || chat?.name].filter(Boolean).join(' · ')
   const when = item.time ? new Date(item.time) : null
-  const copyable =
-    terminal && !title.endsWith('（已隐藏参数）') && !['交互式终端', '旧版终端连接'].includes(title)
+  const copyable = terminal && !['交互式终端', '旧版终端连接'].includes(title)
   return (
     <li className="fold-panel operation-item" data-open={expanded}>
       <div className="operation-line">
@@ -157,13 +156,13 @@ function Line({
         <div className="op-details">
           {copyable && (
             <div className="op-code">
-              <pre dir="ltr">{title}</pre>
+              <pre dir="ltr">{item.args?.command || title}</pre>
               <button
                 className="icon"
                 aria-label="复制命令"
                 onClick={async () => {
                   try {
-                    await navigator.clipboard.writeText(title)
+                    await navigator.clipboard.writeText(item.args?.command || title)
                     m.setToast('命令已复制')
                   } catch {
                     m.setToast('复制失败')
@@ -175,6 +174,25 @@ function Line({
             </div>
           )}
           <dl>
+            {item.args?.cwd && (
+              <>
+                <dt>工作目录</dt>
+                <dd>{item.args.cwd}</dd>
+              </>
+            )}
+            {item.args &&
+              Object.keys(item.args).some(
+                (k) => !terminal || !['command', 'cwd', 'mode'].includes(k),
+              ) && (
+                <>
+                  <dt>操作参数</dt>
+                  <dd>
+                    <pre className="op-args" dir="ltr">
+                      {highlight(JSON.stringify(item.args, null, 2), term)}
+                    </pre>
+                  </dd>
+                </>
+              )}
             <dt>来源</dt>
             <dd>{source}</dd>
             <dt>执行设备</dt>
@@ -387,8 +405,8 @@ export function Operations({ id, b, m, full, open }: Props) {
             (item) =>
               item.tool.startsWith(id + '_') &&
               (!term ||
-                [label(item), item.project, item.from || local].some((s) =>
-                  s?.toLowerCase().includes(term.toLowerCase()),
+                [label(item), item.project, item.from || local, ...Object.values(item.args ?? {})].some(
+                  (s) => s?.toLowerCase().includes(term.toLowerCase()),
                 )),
           )
           .map((item) => ({ ...item, status: 'running', time: 0 }))

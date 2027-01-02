@@ -36,7 +36,8 @@ type Source = QuotaSource & {
 }
 const periods = { plan: '套餐额度', month: '每月额度', week: '每周额度', '5h': '5 小时额度' }
 const priority = { plan: 0, month: 0, week: 1, '5h': 2 }
-type Row = { item: Source; quota: Quota; meters: Meter[]; sources: Source[] }
+type Display = Omit<Source, 'query' | 'remember'>
+type Row = { item: Display; quota: Quota; meters: Meter[]; sources: Display[]; stale: boolean }
 
 function sources(m: Model) {
   const out: Source[] = []
@@ -129,8 +130,8 @@ function poolMeters(row: Row) {
 }
 function Details({ row }: { row: Row }) {
   const { item } = row
-  const quota = quotas.peek(item.id) ?? row.quota
-  const meters = poolMeters(row)
+  const quota = row.quota
+  const meters = row.meters
   const groups = [...new Set(meters.map((m) => m.group))]
   const devices = new Map(row.sources.map((s) => [s.local + ':' + s.route, s]))
   const updated = Math.min(...meters.map((m) => m.observed ?? quotas.observed(item.id) ?? 0))
@@ -185,17 +186,22 @@ function Details({ row }: { row: Row }) {
             ))}
         </section>
       ))}
-      {updated > 0 && age >= 30 && (
-        <footer>
-          {age < 60
-            ? age + ' 分钟前更新'
-            : new Date(updated).toLocaleString('zh-CN', {
-                month: 'numeric',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-              }) + ' 更新'}
-        </footer>
+      {row.stale ? (
+        <footer>暂未更新</footer>
+      ) : (
+        updated > 0 &&
+        age >= 30 && (
+          <footer>
+            {age < 60
+              ? age + ' 分钟前更新'
+              : new Date(updated).toLocaleString('zh-CN', {
+                  month: 'numeric',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }) + ' 更新'}
+          </footer>
+        )
       )}
     </>
   )
@@ -225,6 +231,7 @@ function Strip({ row }: { row: Row }) {
     <button
       ref={anchor}
       className="quota-strip"
+      data-stale={row.stale || undefined}
       aria-label={label}
       onPointerEnter={(e) => show(e.currentTarget)}
       onPointerLeave={peek.leave}
@@ -245,13 +252,21 @@ function registration(choice: string) {
   const match = choice.match(/^(?:server:[^:]*:|device:[^:]+:ssh:)([^:]+)$/)
   return match ? 'ssh:' + match[1] : choice
 }
-function previous(key: string): string[] {
+function previous(key: string) {
+  const snapshots = new Map<string, Pick<Row, 'item' | 'quota'>>()
+  const list: string[] = []
   try {
     const a = JSON.parse(preferences.getItem(key) || '[]')
-    return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []
-  } catch {
-    return []
-  }
+    if (Array.isArray(a))
+      for (const entry of a) {
+        if (typeof entry === 'string') list.push(entry)
+        else if (typeof entry?.item?.choice === 'string' && Array.isArray(entry.quota?.meters)) {
+          list.push(entry.item.choice)
+          snapshots.set(registration(entry.item.choice), entry)
+        }
+      }
+  } catch {}
+  return { key, list, snapshots }
 }
 // Allocate about 15% of the actual sidebar to 24px meters with a 2px gap.
 const quotaRows = (height: number) => Math.max(1, Math.floor((height * 0.15) / 26))
@@ -265,43 +280,59 @@ export function QuotaRail({ m }: { m: Model }) {
   const key = 'panetide.quota-order.' + (m.stations.snapshot?.username || m.profile.account)
   const used = items.map((a) => a.choice)
   const deps = JSON.stringify(items.map((a) => [a.id, a.route, a.restoring]))
-  const inventory = JSON.stringify([
-    m.servers.saved.map((s) => s.id),
-    m.stations.snapshot?.local.id,
-    m.stations.list.map((d) => [d.id, d.online]),
-  ])
-  const stored = useRef<{ key: string; list: string[] } | null>(null)
-  if (!stored.current || stored.current.key !== key) stored.current = { key, list: previous(key) }
+  const stored = useRef<ReturnType<typeof previous> | null>(null)
+  if (!stored.current || stored.current.key !== key) stored.current = previous(key)
   const order = stored.current.list
+  const snapshots = new Map(stored.current.snapshots)
   useSyncExternalStore(quotas.subscribe, quotas.snapshot)
+  const active = new Map(used.map((choice) => [registration(choice), choice]))
+  const next = new Map<string, string>()
+  // Remove only registrations that are known to have been removed. An
+  // offline server may still reconnect in its previous position.
+  const valid = new Set(items.map((x) => x.choice))
+  for (const { id, c } of m.servers.list)
+    if (!c.station)
+      for (const p of serverPrograms(c))
+        if (p.instance && !p.signedOut) valid.add(serverChoice(id, p.instance))
+  for (const d of m.stations.list) for (const p of d.agents) valid.add(deviceChoice(d.id, p.key))
+  for (const id of order) {
+    const [kind, host] = id.split(':')
+    const offline =
+      kind === 'server'
+        ? m.servers.saved.some((x) => x.id === host) && !m.servers.get(host)
+        : m.stations.list.some((x) => x.id === host && !x.online)
+    const key = registration(id)
+    if (
+      m.agentLogins[id] !== false &&
+      (active.has(key) ||
+        valid.has(id) ||
+        offline ||
+        !m.stations.snapshot ||
+        m.servers.loading.includes(host))
+    )
+      next.set(key, active.get(key) ?? id)
+  }
+  for (const [key, id] of active) next.set(key, id)
+  const ids = Array.from(next.values())
+  for (const id of snapshots.keys()) if (!next.has(id)) snapshots.delete(id)
+  for (const { query, remember, ...item } of items) {
+    const id = registration(item.choice)
+    const old = snapshots.get(id)
+    const quota = quotas.peek(item.id)
+    if (
+      old &&
+      ((old.item.choice === item.choice && old.item.id !== item.id) ||
+        (quota && (old.quota.email !== quota.email || old.quota.poolId !== quota.poolId)))
+    )
+      snapshots.delete(id)
+    if (quota && quotaMeters(quota, 0).length) snapshots.set(id, { item, quota })
+  }
+  const data = JSON.stringify(ids.map((id) => snapshots.get(registration(id)) ?? id))
   useLayoutEffect(() => {
-    const active = new Map(used.map((choice) => [registration(choice), choice]))
-    const next = new Map<string, string>()
-    // Remove only registrations that are known to have been removed. An
-    // offline server may still reconnect in its previous position.
-    const valid = new Set(items.map((x) => x.choice))
-    for (const { id, c } of m.servers.list)
-      if (!c.station)
-        for (const p of serverPrograms(c)) if (p.instance) valid.add(serverChoice(id, p.instance))
-    for (const d of m.stations.list) for (const p of d.agents) valid.add(deviceChoice(d.id, p.key))
-    for (const id of order) {
-      const [kind, host] = id.split(':')
-      const offline =
-        kind === 'server'
-          ? m.servers.saved.some((x) => x.id === host) && !m.servers.get(host)
-          : m.stations.list.some((x) => x.id === host && !x.online)
-      const key = registration(id)
-      if (active.has(key) || valid.has(id) || offline || !m.stations.snapshot)
-        next.set(key, active.get(key) ?? id)
-    }
-    for (const [key, id] of active) next.set(key, id)
-    const ids = Array.from(next.values())
-    if (ids.length !== order.length || ids.some((value, i) => order[i] !== value)) {
-      stored.current = { key, list: ids }
-      if (ids.length) preferences.setItem(key, JSON.stringify(ids))
-      else preferences.removeItem(key)
-    }
-  }, [key, deps, inventory])
+    stored.current = { key, list: ids, snapshots }
+    if (!ids.length) preferences.removeItem(key)
+    else if (data !== preferences.getItem(key)) preferences.setItem(key, data)
+  }, [key, data])
   useEffect(() => {
     if (m.windowHidden || !items.length) return
     let alive = true,
@@ -326,39 +357,40 @@ export function QuotaRail({ m }: { m: Model }) {
     }
   }, [deps, m.windowHidden])
   const rows = new Map<string, Row>()
-  const rank = new Map(order.map((id, i) => [registration(id), i]))
-  for (const item of items.sort(
-    (a, b) =>
-      (rank.get(registration(a.choice)) ?? order.length) -
-      (rank.get(registration(b.choice)) ?? order.length),
-  )) {
-    const quota = quotas.peek(item.id)
-    if (!quota) continue
-    const meters = quotaMeters(quota).sort((a, b) => priority[a.period] - priority[b.period])
+  for (const [reg, choice] of next) {
+    const saved = snapshots.get(reg)
+    if (!saved) continue
+    const { item, quota } = saved
+    const meters = quotaMeters(quota, 0).sort((a, b) => priority[a.period] - priority[b.period])
     if (!meters.length) continue
+    const stale =
+      !used.includes(choice) ||
+      !quotas.peek(item.id) ||
+      !!item.restoring ||
+      quotas.stale(item.id) ||
+      quotaMeters(quota).length < meters.length
     const id = quota.poolId ? item.kind + '-' + quota.poolId : item.choice
     const prior = rows.get(id)
     if (prior) {
       // Different installations on one device may report complementary
       // windows. Deduplicate the displayed devices only, never the samples.
       prior.sources.push(item)
-      if (
-        (prior.item.restoring || quotas.stale(prior.item.id)) &&
-        !item.restoring &&
-        !quotas.stale(item.id)
-      ) {
-        Object.assign(prior, { item, quota, meters })
-      }
+      if (prior.stale && !stale) Object.assign(prior, { item, quota, meters, stale })
       continue
     }
-    rows.set(id, { item, quota, meters, sources: [item] })
+    rows.set(id, { item, quota, meters, sources: [item], stale })
   }
   const all = [...rows.values()]
-  for (const row of all) if (row.sources.length > 1) row.meters = poolMeters(row)
+  for (const row of all)
+    if (row.sources.length > 1) row.meters = mergeMeters([poolMeters(row), row.meters])
   // Expire individual windows at the reset boundary even between polls.
   const [, expire] = useReducer((n) => n + 1, 0)
   const boundary = Math.min(
-    ...all.flatMap((row) => row.meters.map((m) => (m.resetsAt ? m.resetsAt * 1000 : Infinity))),
+    ...all.flatMap((row) =>
+      row.meters.map((m) =>
+        m.resetsAt && m.resetsAt * 1000 > Date.now() ? m.resetsAt * 1000 : Infinity,
+      ),
+    ),
   )
   useEffect(() => {
     const wait = boundary - Date.now()

@@ -176,6 +176,7 @@
   padding: 8px 9px 8px 12px;
   margin-bottom: 12px;
 }
+.op-args,
 .op-code pre {
   flex: 1;
   min-width: 0;
@@ -186,6 +187,9 @@
   overflow: auto;
   user-select: text;
   -webkit-user-select: text;
+}
+.op-args {
+  font: var(--pt-caption-size)/1.55 var(--mono);
 }
 .activity-tools {
   gap: 12px;

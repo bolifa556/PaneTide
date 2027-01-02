@@ -4,7 +4,7 @@ import type { Room } from './room'
 // allowed to ask the transport to relinquish an idle, recoverable session.
 export const historyDelay = 3 * 60 * 60 * 1000
 export const sessionDelay = 72 * 60 * 60 * 1000
-export const warmLimit = 10
+const warmLimit = 10
 
 export function mustKeep(room: Room) {
   return !!(
@@ -18,6 +18,8 @@ export function mustKeep(room: Room) {
     room.wakeLetter ||
     (room.transport && !room.quietIdle) ||
     room.stopping ||
+    room.manualCompact ||
+    room.queueRequest ||
     room.editing ||
     room.delivery.pending ||
     room.delivery.rows.length ||

@@ -135,6 +135,20 @@ pub(crate) fn purge_expired(data: &Path) {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct Record(
+    Uuid,
+    Uuid,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+    #[serde(default)] Option<u64>,
+    #[serde(default)] Option<serde_json::Value>,
+);
+
 pub(crate) struct History {
     path: PathBuf,
     scope: Vec<u8>,
@@ -210,7 +224,7 @@ impl History {
     }
     fn seal(&self, slot: &[u8; 16], item: &ResultItem) -> Result<Vec<u8>, String> {
         let s = &item.summary;
-        // Fixed tuple, no repeated JSON field names. Do not add call arguments here.
+        // Append new optional fields so existing encrypted tuples remain readable.
         let data = serde_json::to_vec(&(
             s.id,
             s.chat_id,
@@ -221,6 +235,7 @@ impl History {
             &item.status,
             &item.reason,
             item.duration,
+            &s.args,
         ))
         .map_err(|_| FAIL)?;
         let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
@@ -240,7 +255,7 @@ impl History {
         Ok(out)
     }
     fn read(&self, slot: &[u8; 16], time: u64, raw: &[u8]) -> Result<ResultItem, String> {
-        if !(40..=32768).contains(&raw.len()) {
+        if !(40..=1_048_576).contains(&raw.len()) {
             return Err(FAIL.into());
         }
         let (nonce, msg) = raw.split_at(24);
@@ -254,28 +269,20 @@ impl History {
                 },
             )
             .map_err(|_| FAIL)?;
-        let (id, chat_id, tool, title, project, from, status, reason, duration) =
-            serde_json::from_slice(&data)
-                .or_else(|_| {
-                    serde_json::from_slice(&data).map(
-                        |(id, chat_id, tool, title, project, from, status, reason)| {
-                            (
-                                id, chat_id, tool, title, project, from, status, reason, None,
-                            )
-                        },
-                    )
-                })
-                .map_err(|_| FAIL)?;
+        let Record(id, chat_id, tool, title, project, from, status, reason, duration, args) =
+            serde_json::from_slice(&data).map_err(|_| FAIL)?;
         Ok(ResultItem {
             summary: Summary {
                 id,
                 chat_id,
                 tool,
                 title,
+                args,
                 project,
                 from,
                 started_at: None,
                 check: false,
+                interactive: false,
             },
             duration,
             status,
@@ -391,6 +398,12 @@ impl History {
             }
             if !text.is_empty()
                 && (!s.title.is_empty() || !q.tools.contains(&s.tool))
+                && !s.args.as_ref().is_some_and(|v| {
+                    v.as_object().is_some_and(|a| {
+                        a.values()
+                            .any(|x| x.as_str().is_some_and(|v| v.to_lowercase().contains(&text)))
+                    })
+                })
                 && ![
                     s.title.as_str(),
                     s.from.as_deref().unwrap_or(local),
@@ -482,12 +495,48 @@ mod tests {
                 chat_id: Uuid::new_v4(),
                 tool: "terminal_connect".into(),
                 title: title.into(),
+                args: None,
                 project: Some("ExampleApp".into()),
                 from: None,
                 started_at: None,
                 check: false,
+                interactive: false,
             },
         }
+    }
+    #[test]
+    fn previous_record_versions_and_full_arguments_are_readable() {
+        let at = now();
+        let mut value = entry(at, &"z".repeat(32768));
+        let mut previous = vec![
+            serde_json::json!(value.summary.id),
+            serde_json::json!(value.summary.chat_id),
+            "terminal_connect".into(),
+            "git status".into(),
+            None::<String>.into(),
+            None::<String>.into(),
+            "success".into(),
+            None::<String>.into(),
+        ];
+        for duration in [None, Some(123u64)] {
+            if let Some(ms) = duration {
+                previous.push(ms.into());
+            }
+            let Record(_, _, _, title, _, _, _, _, elapsed, args) =
+                serde_json::from_value(serde_json::Value::Array(previous.clone())).unwrap();
+            assert_eq!(title, "git status");
+            assert_eq!(elapsed, duration);
+            assert!(args.is_none());
+        }
+        value.summary.args = Some(serde_json::json!({"cwd":"/tmp/private-test"}));
+        let root = Root::new();
+        let log = root.log("example");
+        let slot = log.slot(Plugin::Terminal);
+        let restored = log
+            .read(&slot, at, &log.seal(&slot, &value).unwrap())
+            .unwrap();
+        assert_eq!(restored.summary.args, value.summary.args);
+        assert_eq!(restored.summary.title, value.summary.title);
     }
     #[test]
     fn local_history_reuses_identity_only_on_real_data() {

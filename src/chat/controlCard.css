@@ -12,7 +12,6 @@
   --soft: color-mix(in srgb, var(--sub) 8%, transparent);
 }
 .pt-card-head,
-.pt-card-actions,
 .pt-card-title,
 .pt-app-front,
 .pt-card-step {
@@ -71,10 +70,7 @@
   height: 26px;
   object-fit: contain;
 }
-.pt-card-actions {
-  gap: 1px;
-}
-.pt-card-actions button {
+.pt-preview-toggle {
   display: grid;
   place-items: center;
   width: 26px;
@@ -82,7 +78,7 @@
   color: var(--muted);
   border-radius: 50%;
 }
-.pt-card-actions button:hover,
+.pt-preview-toggle:hover,
 .pt-app-front:hover {
   color: var(--fg);
   background: var(--soft);
@@ -137,6 +133,16 @@
   justify-content: space-between;
   color: var(--sub);
 }
+.pt-card-step > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.pt-card-step pre {
+  white-space: pre-wrap;
+  color: var(--fg);
+  margin: 5px 0;
+}
 .pt-card-step small {
   flex: none;
 }
@@ -147,14 +153,9 @@
   object-fit: cover;
   box-shadow: 0 0 0 1px var(--line);
 }
-.pt-app-card[data-ended],
-.pt-app-card[data-kind='terminal'] {
+.pt-app-card[data-ended] {
   box-shadow: none;
   background: none;
-}
-.pt-app-card[data-kind='terminal'] {
-  border: none;
-  padding: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
   :root[data-motion='true'] .pt-live-frame {

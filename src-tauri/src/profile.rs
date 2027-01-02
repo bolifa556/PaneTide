@@ -187,6 +187,10 @@ struct Stored {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Connection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_system: Option<HostSystem>,
+    #[serde(skip)]
+    pub versions: std::collections::BTreeMap<Uuid, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub public_agents: Vec<Publication>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -221,9 +225,16 @@ pub struct Auth {
     pub conn: Connection,
     pub(crate) storage: Target,
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct HostSystem {
+    name: String,
+    arch: String,
+}
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Remote {
+    #[serde(default)]
+    host_system: Option<HostSystem>,
     #[serde(default)]
     host_quotas: std::collections::HashMap<String, Value>,
     #[serde(default)]
@@ -1020,6 +1031,19 @@ fn activate_inner(
             }
         }
     }
+    let versions = profile
+        .programs()
+        .filter_map(|(id, kind, path)| {
+            let native = !runtime_launcher.is_empty() && profile.on_host(id);
+            let found = env.agents.iter().find(|row| {
+                row.kind == kind
+                    && row.path == path
+                    && row.native == native
+                    && !row.version.is_empty()
+            })?;
+            Some((id, found.version.clone()))
+        })
+        .collect();
     Ok(Auth {
         initial_quotas,
         sync_stamp: None,
@@ -1047,6 +1071,13 @@ fn activate_inner(
             runtime_home: env.runtime_home,
             personal_workspace,
             host_home: remote.host_home,
+            host_system: remote.host_system.filter(|s| {
+                !s.name.is_empty()
+                    && s.name.len() <= 384
+                    && s.arch.len() <= 64
+                    && !s.name.chars().chain(s.arch.chars()).any(char::is_control)
+            }),
+            versions,
         },
     })
 }
@@ -1218,6 +1249,8 @@ impl Auth {
                 runtime_home: "/tmp".into(),
                 personal_workspace: "/tmp".into(),
                 host_home: "/tmp".into(),
+                host_system: None,
+                versions: Default::default(),
             },
         }
     }

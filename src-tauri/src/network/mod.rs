@@ -82,6 +82,8 @@ struct Introduction {
     choices: bool,
     #[serde(default)]
     server_directory: bool,
+    #[serde(default)]
+    journal_notice: bool,
     info: Info,
     wan: Option<String>,
 }
@@ -399,6 +401,21 @@ impl Node {
         self.sessions.forget(id);
         Ok(())
     }
+    pub(crate) fn journal_changed(&self, chat: Uuid) {
+        if let Some(app) = self.app.lock().unwrap().as_ref() {
+            let _ = app.emit("journal-changed", chat);
+        }
+        let peers: Vec<_> = self
+            .links
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|links| links.iter().find(|link| link.journal_notice).cloned())
+            .collect();
+        for link in peers {
+            let _ = link.send(&stream::Message::JournalChanged(chat));
+        }
+    }
     pub fn publish(&self) {
         let msg = stream::Message::Info(self.intro());
         let mut links = vec![];
@@ -433,6 +450,7 @@ impl Node {
             control_cards: true,
             choices: true,
             server_directory: true,
+            journal_notice: true,
             info,
             wan: self.internet.id(),
         }

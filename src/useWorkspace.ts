@@ -53,7 +53,8 @@ import { discardDraft, pageKey, draftKey, branchDraft } from './drafts'
 import { useSharedChoices } from './sharedChoices'
 import { useStations } from './useStations'
 import { useServers } from './useServers'
-import { raw, local, slotOf, wireSlot } from './routes'
+import { raw, local, slotOf, wireSlot, onServer } from './routes'
+import { invoke } from '@tauri-apps/api/core'
 import { useTaskAlerts } from './chat/taskAlerts'
 import { useActivity } from './activity'
 import { captureBoard } from './boardMotion'
@@ -99,6 +100,7 @@ type Popup =
 type Position = { tree: Tree; active: string }
 type LayoutStep = Position & { blanks: ComposePage[] }
 type Removal = {
+  side?: string
   id: string
   root: string
   native?: boolean
@@ -111,6 +113,16 @@ type Removal = {
   created?: number
   agent: Chat['agent']
   revision?: number
+}
+function validCompanion(m: Removal) {
+  return (
+    m.agent === 'codex' &&
+    typeof m.side === 'string' &&
+    /^[a-zA-Z0-9-]+$/.test(m.side) &&
+    m.side !== m.id &&
+    m.side !== m.root &&
+    m.side !== m.thread
+  )
 }
 type Local = ProjectBindings & {
   view: View | null
@@ -198,7 +210,13 @@ function readLayout(c: Connection, key: string, loading: string[]): Local {
     defaultAgent: typeof raw.defaultAgent === 'string' ? raw.defaultAgent : undefined,
     projectAgents: raw.projectAgents ?? {},
     removals: Array.isArray(raw.removals)
-      ? raw.removals.filter((r) => r?.id && r.root && (r.scope || r.program || r.local))
+      ? raw.removals.filter(
+          (r) =>
+            r?.id &&
+            r.root &&
+            (r.scope || r.program || r.local) &&
+            (!Object.hasOwn(r, 'side') || validCompanion(r)),
+        )
       : [],
     nativeLinks: raw.nativeLinks ?? {},
     disconnected: Array.isArray(raw.disconnected)
@@ -329,6 +347,7 @@ export function useWorkspace(
         (h) =>
           !saved.removals.some(
             (row) =>
+              !row.side &&
               row.id === raw(h.id) &&
               row.root === raw(h.id) &&
               row.agent === h.agent &&
@@ -1791,6 +1810,29 @@ export function useWorkspace(
     return write
   }
   const drainingChats = useRef(new Map<string, Promise<unknown>>())
+  function removeSide(chat: Chat, side: string) {
+    const execution = runtimeId(chat)
+    const row = servers.profile.chats.find((h) => h.id === execution) ?? chat
+    const slot = servers.get(slotOf(execution))
+    const marker: Removal = {
+      root: raw(chat.id),
+      id: raw(execution),
+      side,
+      agent: row.agent,
+      scope: scopeOf(execution),
+      created: row.created,
+      thread: row.thread ?? undefined,
+      program: bindingKey(
+        row,
+        slot?.c ?? { station: servers.saved.find((s) => s.id === slotOf(execution))?.binding },
+      ),
+    }
+    if (!validCompanion(marker) || queue.current.some((m) => m.root === marker.root && m.side === side))
+      return
+    void saveRemovals([...queue.current, marker, { ...marker, scope: scopeOf(chat.id), local: true }])
+    nextToast((n) => n + 1)
+    setToast('对话已删除')
+  }
   function removeChat(chat: Chat) {
     const root = raw(chat.id)
     const original = servers.profile.chats.find((h) => h.id === chat.id) ?? chat
@@ -1839,7 +1881,7 @@ export function useWorkspace(
         root,
         closing.catch(() => {}),
       )
-    void saveRemovals([...queue.current, ...markers])
+    void saveRemovals([...queue.current.filter((m) => !(m.side && m.root === root)), ...markers])
     nextToast((n) => n + 1)
     setToast('对话已删除')
     setPopup(null)
@@ -1858,7 +1900,10 @@ export function useWorkspace(
     if (ids(tree).includes(chat.id) || originals.includes(chat.id)) hide(chat.id, true)
     else forget(chat.id)
   }
-  const retries = useRef(new WeakMap<Removal, { time: number; delay: number; connection?: object }>())
+  const erasedRooms = useRef(new WeakSet<Removal>())
+  const retries = useRef(
+    new WeakMap<Removal, { time: number; delay: number; connection?: object; version?: string }>(),
+  )
   useEffect(() => {
     if (!saved.removals.length || draining.current) return
     const batch = queue.current
@@ -1866,39 +1911,84 @@ export function useWorkspace(
     let timer = 0,
       cancelled = false,
       nextAttempt = Infinity
-    async function attempt(m: Removal, connection: object | undefined, action: () => Promise<void>) {
-      const previous = retries.current.get(m)
-      if (previous && previous.connection === connection && previous.time > Date.now()) {
+    async function attempt(
+      m: Removal,
+      connection: object | undefined,
+      action: () => Promise<void | false>,
+      version?: string,
+    ) {
+      const last = retries.current.get(m)
+      const previous =
+        last && last.connection === connection && last.version === version ? last : undefined
+      if (previous && previous.time > Date.now()) {
         nextAttempt = Math.min(nextAttempt, previous.time)
         return
       }
       try {
-        await action()
-        done.add(m)
-      } catch {
-        const delay = Math.min((previous?.delay ?? 500) * 2, 300000)
+        if ((await action()) !== false) done.add(m)
+      } catch (error) {
+        // A missing protocol method cannot appear on the same installation.
+        // Recheck after reconnect/upgrade, or as soon as a purge receipt
+        // becomes available. Keep the original durable marker in every case.
+        const cause = String(error)
+        const delay = cause.includes('PT_DELETE_UNSUPPORTED')
+          ? Infinity
+          : Math.min(
+              Math.max(
+                cause.includes('PT_DELETE_AUTH_REQUIRED') ? 60000 : 0,
+                (previous?.delay ?? 500) * 2,
+              ),
+              300000,
+            )
         const time = Date.now() + delay
-        retries.current.set(m, { time, delay, connection })
+        retries.current.set(m, { time, delay, connection, version })
         nextAttempt = Math.min(nextAttempt, time)
       }
     }
+    // Another client can delete an entire conversation while we have only
+    // a pending companion deletion. An empty list is never a receipt.
+    const sourceFor = (m: Removal) =>
+      servers.list.find((s) =>
+        m.scope
+          ? servers.saved.find((entry) => entry.id === s.id)?.scope === m.scope
+          : s.c.station
+            ? bindingKey({ agent: m.agent }, s.c) === m.program
+            : !!m.program && s.c.profile.chats.some((h) => bindingKey(h, s.c) === m.program),
+      )
     async function remote(m: Removal) {
-      const native = m.native === true
+      const native = m.native === true || !!m.side
       const row = servers.profile.chats.find(
         (h) => raw(h.id) === m.id && (!m.scope || scopeOf(h.id) === m.scope),
       )
       if (!row) {
-        const slot = servers.list.find((s) =>
-          m.scope
-            ? servers.saved.find((entry) => entry.id === s.id)?.scope === m.scope
-            : s.c.station
-              ? bindingKey({ agent: m.agent }, s.c) === m.program
-              : !!m.program && s.c.profile.chats.some((h) => bindingKey(h, s.c) === m.program),
-        )
+        const slot = sourceFor(m)
         if (slot)
           await attempt(m, slot.catalog, async () => {
             if (!(await removalConfirmed(slot, m.id, native))) throw Error()
           })
+        return
+      }
+      if (m.side) {
+        const child = m.side
+        const slot = servers.get(slotOf(row.id))
+        if (
+          !slot ||
+          row.agent !== m.agent ||
+          row.created !== m.created ||
+          (m.program && bindingKey(row, slot.c) !== m.program) ||
+          (m.thread && row.thread !== m.thread)
+        )
+          return
+        await attempt(m, slot.catalog, async () => {
+          const station = slot.c.station
+          if (station) {
+            const reply = await invoke<{ removed: string }>('station_index', {
+              device: station.device,
+              input: { op: 'removeCompanion', program: station.program, id: m.id, child },
+            })
+            if (reply?.removed !== child) throw Error('侧聊删除未确认')
+          } else await onServer(slot.id)('delete_companion', { chatId: m.id, child })
+        })
         return
       }
       const slot = servers.get(slotOf(row.id))
@@ -1913,17 +2003,28 @@ export function useWorkspace(
         (native && !m.scope && !m.program)
       )
         return
-      await attempt(m, slot.catalog, async () => {
-        if (native && row.transfer) {
-          if (slot.c.station) await stationChange(slot.c.station, row, true, true, true)
-          else await checkRemoval(row, true)
-        }
-        if (slot.c.station) {
-          await stationChange(slot.c.station, row, true, native)
-          servers.tabs(slot.id, row, true)
-        } else if (row.direct) servers.tabs(slot.id, row, true)
-        else receive(await deleteChat(row.id, native, row.transfer), slot.id, slot.catalog)
-      })
+      await attempt(
+        m,
+        slot.catalog,
+        async () => {
+          if (native && row.transfer) {
+            if (slot.c.station) await stationChange(slot.c.station, row, true, true, true)
+            else await checkRemoval(row, true)
+          }
+          if (slot.c.station) {
+            await stationChange(slot.c.station, row, true, native)
+            servers.tabs(slot.id, row, true)
+          } else if (row.direct) servers.tabs(slot.id, row, true)
+          else receive(await deleteChat(row.id, native, row.transfer), slot.id, slot.catalog)
+        },
+        native
+          ? [
+              slot.c.codexVersion,
+              slot.c.signedOut,
+              ...(slot.c.detectedAgents ?? []).filter((a) => a.kind === row.agent).map((a) => a.version),
+            ].join('|')
+          : undefined,
+      )
     }
     const run = async () => {
       draining.current = true
@@ -1942,13 +2043,41 @@ export function useWorkspace(
           const items = batch.filter((m) => m.root === root)
           await drainingChats.current.get(root)
           drainingChats.current.delete(root)
-          const cleanup = items.find((m) => m.local)
-          const local =
-            cleanup &&
-            attempt(cleanup, undefined, async () => {
-              await Promise.all([...new Set(cleanup.ids ?? items.map((m) => m.id))].map(removeHistory))
-              if (cleanup.draft) await discardDraft(cleanup.draft)
-            })
+          const local = Promise.all(
+            items
+              .filter((m) => m.local)
+              .map((cleanup) => {
+                const chat = cleanup.side
+                  ? servers.profile.chats.find(
+                      (h) => raw(h.id) === root && (!cleanup.scope || scopeOf(h.id) === cleanup.scope),
+                    )
+                  : undefined
+                const slot = chat
+                  ? servers.get(slotOf(chat.id))
+                  : cleanup.side && cleanup.scope
+                    ? sourceFor(cleanup)
+                    : undefined
+                return attempt(cleanup, slot?.catalog, async () => {
+                  if (cleanup.side) {
+                    if (!erasedRooms.current.has(cleanup)) {
+                      await saveHistory(root, { op: 'removeRoom', room: cleanup.side })
+                      erasedRooms.current.add(cleanup)
+                    }
+                    if (!slot) return false as const
+                    if (!chat) {
+                      if (!(await removalConfirmed(slot, root, false))) throw Error()
+                      return
+                    }
+                    await syncHistory(chat.id, true, cleanup.side)
+                    return
+                  }
+                  await Promise.all(
+                    [...new Set(cleanup.ids ?? items.map((m) => m.id))].map(removeHistory),
+                  )
+                  if (cleanup.draft) await discardDraft(cleanup.draft)
+                })
+              }),
+          )
           // Keep the source until its linked sessions have been visited.
           const work = items
             .filter((m) => !m.local)
@@ -2201,6 +2330,7 @@ export function useWorkspace(
     canMove,
     move,
     removeChat,
+    removeSide,
     unread: saved.unread,
     mark,
     focusChat,

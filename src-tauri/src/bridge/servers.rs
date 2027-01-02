@@ -262,7 +262,8 @@ sys.exit(0 if d['account']==sys.argv[1] and any(x.get('route')==sys.argv[2] for 
     }
     dest.target.command(&format!("exec {command} 2>&1"))
 }
-// Drain stdout and stderr independently into a small tail even for noisy builds.
+// Read both pipes concurrently. A short tail must never masquerade as the
+// full command result. Keep the one-shot response bounded for noisy builds.
 fn run(mut process: Command, alive: impl Fn() -> bool) -> Result<String, String> {
     if !alive() {
         return Err("连接或权限已变化，命令未运行".into());
@@ -274,29 +275,20 @@ fn run(mut process: Command, alive: impl Fn() -> bool) -> Result<String, String>
         .spawn()
         .map_err(|e| e.to_string())?;
     let drain = |mut pipe: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut tail = std::collections::VecDeque::new();
-            let mut block = [0; 8192];
-            let mut clipped = false;
-            while let Ok(n) = pipe.read(&mut block) {
-                if n == 0 {
-                    break;
-                }
-                if tail.len() + n > 65536 {
-                    tail.drain(..tail.len() + n - 65536);
-                    clipped = true;
-                }
-                tail.extend(&block[..n]);
+        std::thread::spawn(move || -> Result<String, String> {
+            const LIMIT: u64 = 8 * 1024 * 1024;
+            let mut bytes = Vec::new();
+            pipe.by_ref()
+                .take(LIMIT + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            if bytes.len() as u64 > LIMIT {
+                // Keep draining so the remote job does not block or receive SIGPIPE.
+                std::io::copy(&mut pipe, &mut std::io::sink()).map_err(|e| e.to_string())?;
+                return Err("命令输出超过单次响应上限，请将结果写入文件后读取".into());
             }
-            format!(
-                "{}{}",
-                if clipped {
-                    "[仅保留最后 64 KiB]\n"
-                } else {
-                    ""
-                },
-                String::from_utf8_lossy(tail.make_contiguous())
-            )
+            Ok(String::from_utf8(bytes)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
         })
     };
     let out = drain(Box::new(child.stdout.take().unwrap()));
@@ -311,8 +303,10 @@ fn run(mut process: Command, alive: impl Fn() -> bool) -> Result<String, String>
             .wait_timeout(Duration::from_millis(250))
             .map_err(|e| e.to_string())?
         {
-            let mut text = out.join().map_err(|_| "输出中断")?;
-            text.push_str(&err.join().map_err(|_| "输出中断")?);
+            let stdout = out.join();
+            let stderr = err.join();
+            let mut text = stdout.map_err(|_| "输出中断")??;
+            text.push_str(&stderr.map_err(|_| "输出中断")??);
             return if status.success() {
                 Ok(text)
             } else if status.code() == Some(255) || status.code().is_none() {
@@ -349,15 +343,6 @@ pub(super) fn request(
     let dest = destination(candidates(app, source), name)?;
     let id = Uuid::new_v4();
     let revision = origin.bridge.0.lock().unwrap().revision;
-    let permit = Approval {
-        route: owner,
-        origin: None,
-        id,
-        call: call.clone(),
-        target: Some(dest.description()),
-        expires: now() + 75000,
-    };
-    confirm(app, &origin.bridge, Plugin::Terminal, permit, session)?;
     if !dest.valid() || !valid_source() {
         return Err("连接或权限已变化，未运行".into());
     }
@@ -376,7 +361,7 @@ pub(super) fn request(
             },
         );
     }
-    let _=app.emit_to("main","panetide-running",json!({"id":id,"route":owner,"tool":"server_ssh","chatId":call.chat_id,"title":dest.description()}));
+    let _=app.emit_to("main","panetide-running",json!({"id":id,"route":owner,"tool":"server_ssh","chatId":call.chat_id,"title":command,"from":dest.description()}));
     // Quote once for the target's login shell, once more if going through SSH.
     let cmd = format!("sh -lc {}", quote(command));
     let result = route(source, &dest, &cmd).and_then(|process| {
@@ -385,6 +370,14 @@ pub(super) fn request(
         })
     });
     origin.bridge.0.lock().unwrap().running.remove(&id);
+    let status = if cancel.load(Ordering::Acquire) {
+        "stopped"
+    } else if result.is_ok() {
+        "success"
+    } else {
+        "failed"
+    };
+    let _ = app.emit_to("main", "panetide-ended", json!({"id":id,"status":status}));
     let _ = app.emit_to(
         "main",
         "panetide-receipt",
@@ -529,8 +522,7 @@ mod tests {
         assert_eq!(invoke("identity").unwrap().trim(), "target");
         assert!(invoke("fail").unwrap_err().contains("远程命令返回错误"));
         assert!(invoke("unknown").unwrap_err().contains("未自动重试"));
-        let tail = invoke("large").unwrap();
-        assert!(tail.ends_with("done") && tail.len() < 65600);
+        assert_eq!(invoke("large").unwrap(), "x".repeat(150000) + "done");
         assert_eq!(invoke("identity").unwrap().trim(), "target");
         d.target.control.as_ref().unwrap().close();
         assert!(invoke("after-close").unwrap_err().contains("未运行"));

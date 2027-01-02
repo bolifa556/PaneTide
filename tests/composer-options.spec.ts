@@ -595,6 +595,74 @@ test('ACP duplicates, speed and policy use distinct native keys; unsupported con
   await bar.locator('.pt-add-trigger').click()
   await expect(page.locator('.pt-add-menu button')).toHaveText(['引用文件'])
 })
+test('an ACP effort without a model list uses the same slider and sends only its native field', async ({
+  page,
+}) => {
+  await open(page)
+  await page.evaluate(() => {
+    const w = window as any
+    const effort = {
+      field: 'effort',
+      key: 'option:reasoningEffort',
+      value: 'medium',
+      choices: ['high', 'persistent', 'low', 'medium'].map((value) => ({ value, label: value })),
+    }
+    w.emitChat({ type: 'loaded', capabilities: {} })
+    w.stage = (fields: any[]) => w.emitChat({ type: 'controls', fields, authoritative: true })
+    w.sent = []
+    w.onInput = (m: any) => {
+      if (m.op !== 'configure') return
+      w.sent.push([m.field, m.value])
+      effort.value = m.value
+      w.stage([effort])
+      return true
+    }
+    w.stage([effort])
+  })
+  const button = page.locator('.thread-main .pt-toolbar .model-trigger')
+  await expect(button).toHaveCount(1)
+  await expect(button).toHaveText('思考强度中')
+  await button.click()
+  const panel = page.locator('.model-flyout')
+  const slider = page.getByRole('slider', { name: '思考强度' })
+  await expect(slider).toHaveValue('1')
+  await expect(page.locator('.pt-agent-options,.model-options,.tier,.catalog-loader')).toHaveCount(0)
+  await expect(panel.locator('.model-name')).toBeDisabled()
+  await slider.press('Home')
+  await expect(button).toContainText('低')
+  await panel.getByRole('button', { name: '持续工作模式' }).click()
+  await expect(slider).toHaveAttribute('aria-valuetext', 'Persistent')
+  await expect(panel.locator('canvas')).toHaveCount(1)
+  await expect(panel.locator('.effort-handle')).toHaveCount(0)
+  await shot(page, 'effort-only')
+  await panel.getByRole('button', { name: '持续工作模式' }).click()
+  await expect(button).toContainText('低')
+  await expect
+    .poll(() => page.evaluate(() => (window as any).sent))
+    .toEqual(['low', 'persistent', 'low'].map((value) => ['option:reasoningEffort', value]))
+  await page.evaluate(() =>
+    (window as any).stage([
+      {
+        field: 'other',
+        key: 'option:style',
+        title: '输出',
+        value: 'one',
+        choices: [
+          { value: 'one', label: '简洁' },
+          { value: 'two', label: '完整' },
+        ],
+      },
+    ]),
+  )
+  await expect(slider).toHaveCount(0)
+  await expect(button).toHaveText('简洁')
+  await button.click()
+  await expect(panel.locator('.model-option')).toHaveText(['简洁', '完整'])
+  await expect(panel.locator('.model-name,.model-top,.catalog-loader,.tier')).toHaveCount(0)
+  await page.evaluate(() => (window as any).stage([]))
+  await expect(panel).toHaveCount(0)
+  await expect(button).toHaveCount(0)
+})
 test('reference picker includes files and folders, preserves device and sends no upload', async ({
   page,
 }) => {

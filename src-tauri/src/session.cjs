@@ -8,7 +8,13 @@ const { accessLabel, modelsForAccount } = require('./codex-settings.cjs')
 
 async function prepare(request) {
   const { socket, cwd, thread, context } = request
-  const stdio = request.local && request.stdio && process.platform === 'win32'
+  const searchController = request.search ? new AbortController() : undefined
+  const cancelSearch = () => searchController?.abort()
+  if (searchController) input.once('line', cancelSearch)
+  const stdio =
+    request.stdio &&
+    ((request.local && process.platform === 'win32') ||
+      (request.remove && process.argv[2] === 'panetide-remove'))
   if (!stdio && !/^\/[a-zA-Z0-9_./-]+$/.test(socket)) throw Error('invalid private socket')
   const ws = stdio
     ? require('./codex-stdio.cjs')(request)
@@ -47,6 +53,10 @@ async function prepare(request) {
         initialUsage = msg
         return
       }
+      if (msg.method === 'thread/search/partial') {
+        pending.get(msg.params?.requestId)?.partial?.(msg.params)
+        return
+      }
       if (session?.event(msg)) return
       if ('id' in msg)
         reply(
@@ -64,26 +74,30 @@ async function prepare(request) {
     else p.resolve(msg.result)
   })
   await once(ws, 'open')
-  const call = (method, params, signal) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq
-      if (signal && method === 'thread/sample') {
-        const cancel = () => {
-          if (!pending.delete(id)) return
-          reject(Error('cancelled'))
-          if (ws.readyState === WebSocket.OPEN)
-            reply(
-              JSON.stringify({ id: ++seq, method: 'thread/sample/cancel', params: { requestId: id } }),
-            )
-        }
-        signal.addEventListener('abort', cancel, { once: true })
-      }
-      pending.set(id, { resolve, reject })
+  const call = (method, params, signal, partial) => {
+    signal?.throwIfAborted()
+    const id = ++seq
+    const cancel = () => {
+      const request = pending.get(id)
+      if (!request) return
+      pending.delete(id)
+      request.reject(Error('cancelled'))
+      if (
+        ws.readyState === WebSocket.OPEN &&
+        (method === 'thread/sample' || method === 'thread/search/stream')
+      )
+        reply(JSON.stringify({ id: ++seq, method: method + '/cancel', params: { requestId: id } }))
+    }
+    const result = new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject, partial })
+      signal?.addEventListener('abort', cancel, { once: true })
       send({ id, method, params }).catch((error) => {
         pending.delete(id)
         reject(error)
       })
     })
+    return signal ? result.finally(() => signal.removeEventListener('abort', cancel)) : result
+  }
   await call('initialize', {
     clientInfo: {
       name: 'panetide_terminal',
@@ -93,31 +107,54 @@ async function prepare(request) {
     capabilities: { experimentalApi: true },
   })
   reply(JSON.stringify({ method: 'initialized' }))
+  if (request.search) {
+    const timer = setTimeout(cancelSearch, 3200)
+    try {
+      const result = await require('./codex-history.cjs').search(
+        call,
+        request.search,
+        searchController.signal,
+        (rows) => process.stdout.write('PT_PROGRESS ' + JSON.stringify(rows) + '\n'),
+      )
+      process.stdout.write(JSON.stringify(result) + '\n')
+    } finally {
+      clearTimeout(timer)
+      cancelSearch()
+      input.off('line', cancelSearch)
+      ws.close()
+      input.close()
+    }
+    return
+  }
   if (request.remove) {
     // Verify the full attachment tree before deleting any member. Independent
     // forks are not attached children, even when they share a source turn.
+    const { attachments } = require('./codex-history.cjs')
     const source = request.remove
-    const current = (await call('thread/read', { threadId: source, includeTurns: false })).thread
+    if (request.parent === source) throw Error('invalid parent')
+    let current
+    try {
+      current = (await call('thread/read', { threadId: source, includeTurns: false })).thread
+    } catch (error) {
+      // A retry may follow a lost response. Only acknowledge an explicit
+      // native not-found error, never a partial list or changed parent.
+      if (!request.parent || !/thread not (?:found|loaded)|no rollout found/i.test(error.message))
+        throw error
+      for await (const { row } of attachments(call, request.parent)) if (row.id === source) throw error
+      ws.close()
+      return process.stdout.write(
+        JSON.stringify(request.checkOnly ? { checked: source } : { removed: source }) + '\n',
+        () => process.exit(0),
+      )
+    }
+    if (request.parent && current.attachedToThreadId !== request.parent) throw Error('invalid parent')
     if (current.id !== source || current.status?.type === 'active') throw Error('busy')
     const seen = new Set([source])
     for (const parent of seen) {
-      for (const archived of [false, true]) {
-        let cursor
-        do {
-          const page = await call('thread/list', {
-            attachedToThreadId: parent,
-            archived,
-            limit: 100,
-            cursor,
-          })
-          for (const row of page.data) {
-            if (!row.id || seen.has(row.id) || row.attachedToThreadId !== parent)
-              throw Error('invalid tree')
-            if (row.status?.type === 'active') throw Error('busy')
-            seen.add(row.id)
-          }
-          cursor = page.nextCursor
-        } while (cursor)
+      for await (const { row } of attachments(call, parent)) {
+        if (seen.has(row.id)) throw Error('invalid tree')
+        if (row.status?.type === 'active') throw Error('busy')
+        seen.add(row.id)
       }
     }
     // Avoid removing companions only to discover that their parent cannot
@@ -484,4 +521,6 @@ if (process.argv[1] === 'panetide-station') {
   const line = process.env.PANETIDE_BOOT
   delete process.env.PANETIDE_BOOT
   void boot(line, true)
+} else if (process.argv[2] === 'panetide-remove') {
+  void boot(process.argv[3])
 } else input.once('line', (line) => void boot(line))

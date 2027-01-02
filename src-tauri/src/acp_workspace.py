@@ -318,24 +318,14 @@ class AcpWorkspace:
                     if revision is not None and content == prior:
                         self.chat.write(id=key, result={})
                         return
-                    if max(len(content), len(prior)) > 32768:
-                        diff = (
-                            "内容较长 · "
-                            + str(len(body))
-                            + " 字节\n"
-                            + content[:16000]
-                            + "\n…\n"
-                            + content[-4096:]
-                        )
-                    else:
-                        lines = difflib.unified_diff(
-                            prior.splitlines(),
-                            content.splitlines(),
-                            fromfile=path.name,
-                            tofile=path.name,
-                            lineterm="",
-                        )
-                        diff = "\n".join(lines)[:32768] or "更新文件末尾换行"
+                    lines = difflib.unified_diff(
+                        prior.splitlines(),
+                        content.splitlines(),
+                        fromfile=path.name,
+                        tofile=path.name,
+                        lineterm="",
+                    )
+                    diff = "\n".join(lines) or "更新文件末尾换行"
                     return self.approve(
                         key,
                         ("修改 " if revision else "创建 ")

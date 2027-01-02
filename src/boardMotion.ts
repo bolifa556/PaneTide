@@ -1,6 +1,6 @@
 import { fitAfterLayout } from './drag'
 
-export function boardMotionEnabled() {
+function boardMotionEnabled() {
   return (
     document.documentElement.dataset.motion === 'true' &&
     !matchMedia('(prefers-reduced-motion: reduce)').matches

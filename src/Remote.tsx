@@ -6,7 +6,8 @@ import { Storage } from './Storage'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { quotaId, quotas } from './agentInfo'
 import { Check, ChevronRight, Plus, RefreshCw } from 'lucide-react'
-import { serverChoice, serverPrograms, shortLocation } from './agents'
+import { sharedHost, useServerInfo } from './serverInfo'
+import { serverAddress, agentTitle, serverChoice, serverPrograms, shortLocation } from './agents'
 import { AgentEditor } from './AgentEditor'
 import { type Model } from './useWorkspace'
 import { type Bridge } from './bridge'
@@ -167,7 +168,11 @@ function Agents({ m, add }: { m: Model; add: () => void }) {
 export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) {
   const { c, scope, servers } = m
   const [revision, recheck] = useState(0)
-  const saved = servers.saved.find((x) => x.id === scope)
+  const { saved, system, registration, proxy, snapshot } = useServerInfo(m, scope, true)
+  const via = !servers.get(scope) && registration && (proxy || !saved)
+  const directory = snapshot?.directory || registration?.directory || saved?.directory
+  const location = snapshot?.location || saved?.details?.location
+  const checked = snapshot?.checked ?? saved?.details?.checked
   const active = servers.get(scope)
   const relay = !m.stations.snapshot?.noRelay?.includes(wireSlot(scope))
   const t = c.target
@@ -195,10 +200,20 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
           <SettingLine name="主机">
             {active
               ? (t.host || t.alias) + (t.port === 22 ? '' : ':' + t.port)
-              : saved?.address || servers.name(scope)}
+              : registration
+                ? serverAddress(registration)
+                : saved?.address || servers.name(scope)}
           </SettingLine>
-          <SettingLine name="SSH 用户">{active ? c.workspace : saved?.user || '—'}</SettingLine>
-          {!saved?.direct && (
+          {system?.name && (
+            <SettingLine name="操作系统">
+              {system.name}
+              {system.arch && ' · ' + system.arch}
+            </SettingLine>
+          )}
+          <SettingLine name="SSH 用户">
+            {active ? c.workspace : registration?.user || saved?.user || '—'}
+          </SettingLine>
+          {saved && !saved.direct && (
             <SettingLine
               name={
                 <span className="check-name">
@@ -221,7 +236,7 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
               </button>
             </SettingLine>
           )}
-          {!saved?.direct && (
+          {saved && !saved.direct && (
             <SettingLine
               name={
                 <span className="check-name">
@@ -276,72 +291,113 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
             <button
               className="primary"
               disabled={busy}
-              onClick={() => void servers.connect(scope).catch(() => {})}
+              onClick={() =>
+                void act(() =>
+                  saved ? servers.connect(scope) : servers.connectRegistered(registration!),
+                )
+              }
             >
-              {busy ? '连接中…' : servers.errors[scope]?.includes('需要验证') ? '继续连接' : '重新连接'}
+              {busy
+                ? '连接中…'
+                : servers.errors[scope]?.includes('需要验证')
+                  ? '继续连接'
+                  : via
+                    ? '在本机连接'
+                    : '重新连接'}
             </button>
           </div>
-          <section className="remote-group dormant">
-            <div className="server-heading">
-              <h3>Agent 列表</h3>
+        </>
+      )}
+      {active ? (
+        <Agents key={revision} m={m} add={add} />
+      ) : (
+        <section className={proxy ? 'remote-group' : 'remote-group dormant'}>
+          <div className="server-heading">
+            <h3>Agent 列表</h3>
+            {!via && (
               <button className="remote-action" disabled>
                 <Plus />
                 添加 Agent
               </button>
-            </div>
-            <div className="remote-card">
-              {saved?.details?.agents.map((a) => (
-                <AgentEditor
-                  key={(a.native ? 'host' : '') + a.kind + a.path}
-                  m={m}
-                  candidate={a}
-                  readOnly
-                  refresh={() => {}}
-                />
-              ))}
-              {!saved?.details?.agents.length && <p className="quiet">连接后可查看 Agent</p>}
-            </div>
-            <h3>运行环境</h3>
-            <div className="remote-card">
+            )}
+          </div>
+          <div className="remote-card">
+            {via && registration
+              ? Object.entries(registration.programs).map(([instance, kind]) => {
+                  const peer = sharedHost(m, scope, instance)
+                  const row = snapshot?.programs[instance]
+                  const cached = saved?.details?.agents.find(
+                    (a) => a.kind === kind && a.path === row?.path,
+                  )
+                  return (
+                    <AgentEditor
+                      key={instance}
+                      m={m}
+                      readOnly
+                      device={peer ? { id: peer.id, key: 'ssh:' + instance } : undefined}
+                      candidate={{
+                        name: agentTitle(kind),
+                        kind,
+                        version: row?.version || cached?.version || '',
+                        path: row?.path || '',
+                        problem: '',
+                        signedOut: row?.signedOut,
+                      }}
+                    />
+                  )
+                })
+              : saved?.details?.agents.map((a) => (
+                  <AgentEditor
+                    key={(a.native ? 'host' : '') + a.kind + a.path}
+                    m={m}
+                    candidate={a}
+                    readOnly
+                  />
+                ))}
+            {!(via && registration
+              ? Object.keys(registration.programs).length
+              : saved?.details?.agents.length) && (
+              <p className="quiet">{via ? '尚未添加 Agent' : '连接后可查看 Agent'}</p>
+            )}
+          </div>
+        </section>
+      )}
+      <section className="remote-group">
+        <h3>运行环境</h3>
+        <div className="remote-card">
+          {active ? (
+            <Environment key={revision} m={m} onReady={() => recheck((x) => x + 1)} />
+          ) : (
+            <>
               <SettingLine name="环境状态">
-                {saved?.details?.checked ? (
+                {checked ? (
                   <span title="上次检测通过" className="offline-pass">
                     <Check />
                     已就绪
                   </span>
-                ) : saved?.details?.checked === false ? (
-                  <span className="offline-pass">需检查</span>
+                ) : checked === false ? (
+                  '需检查'
+                ) : proxy ? (
+                  '—'
                 ) : (
                   '未连接'
                 )}
               </SettingLine>
-              {saved?.details?.location && (
-                <SettingLine name="安装位置">{saved.details.location}</SettingLine>
-              )}
-              <SettingLine name="默认工作目录">{saved?.directory || '—'}</SettingLine>
-            </div>
-          </section>
-        </>
-      )}
-      {active && (
-        <>
-          <Agents key={revision} m={m} add={add} />
-          <section className="remote-group">
-            <h3>运行环境</h3>
-            <div className="remote-card">
-              <Environment m={m} onReady={() => recheck((x) => x + 1)} />
-              {c.direct ? (
-                <SettingLine name="默认工作目录">{c.profile.defaultWorkspace}</SettingLine>
-              ) : (
-                <button className="directory-row" onClick={() => m.setPopup({ kind: 'directory' })}>
-                  默认工作目录<span>{c.profile.defaultWorkspace}</span>
-                  <ChevronRight />
-                </button>
-              )}
-            </div>
-          </section>
-        </>
-      )}
+              {location && <SettingLine name="安装位置">{location}</SettingLine>}
+            </>
+          )}
+          {active && !c.direct ? (
+            <button className="directory-row" onClick={() => m.setPopup({ kind: 'directory' })}>
+              默认工作目录<span>{c.profile.defaultWorkspace}</span>
+              <ChevronRight />
+            </button>
+          ) : (
+            <SettingLine name="默认工作目录">
+              {active ? c.profile.defaultWorkspace : directory || '—'}
+            </SettingLine>
+          )}
+        </div>
+      </section>
       {servers.syncErrors[scope] && (
         <div className="server-heading">
           {servers.syncErrors[scope]}
@@ -355,12 +411,13 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
         <Storage
           slot={scope}
           identity={active?.c.device.route}
-          online={!!active?.c.device.route}
+          proxy={proxy}
+          online={!!active?.c.device.route || !!proxy}
           disconnected={() => servers.disconnect(scope)}
         />
       )}
       <div className="connection-actions">
-        {!saved?.direct && (
+        {saved && !saved.direct && (
           <button
             className="remote-action"
             disabled={busy}
@@ -380,7 +437,7 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
             断开连接
           </button>
         )}
-        {!saved?.direct && (
+        {saved && !saved.direct && (
           <button className="remote-action danger" disabled={busy} onClick={() => remove(true)}>
             移除服务器
           </button>

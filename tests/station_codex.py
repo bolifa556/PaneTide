@@ -1,5 +1,6 @@
 """Exercise the installed native TUI with temporary state and an unreachable loopback provider."""
 
+import base64
 import fcntl
 import json
 import os
@@ -7,6 +8,7 @@ import pathlib
 import pty
 import re
 import select
+import shutil
 import sqlite3
 import struct
 import subprocess
@@ -42,10 +44,10 @@ def isolated_home():
             if version.returncode == 0 and version.stdout:
                 status = json.loads(version.stdout)
                 socket = status.get("socketPath")
-                if (
-                    socket
-                    and pathlib.Path(home).resolve()
-                    in pathlib.Path(socket).resolve().parents
+                if socket and any(
+                    pathlib.Path(home).resolve() in pathlib.Path(path).resolve().parents
+                    for path in (socket, status.get("managedCodexPath"))
+                    if path
                 ):
                     subprocess.run(
                         [*args, "stop"],
@@ -177,7 +179,16 @@ trust_level = "trusted"
                 "select path from project_roots where project_id=?", (pid,)
             ).fetchall() == ([(target,)] if target else [])
 
+    starter = root / "session.gz"
+    project_root = helper.parents[2]
+    subprocess.run(
+        ["node", "scripts/pack-session.mjs", starter], check=True, cwd=project_root
+    )
+    env["PATH"] = os.path.dirname(shutil.which("node")) + ":" + env["PATH"]
+
     def write(action, **args):
+        if action == "delete":
+            args["_starter"] = base64.b64encode(starter.read_bytes()).decode()
         return (
             subprocess.check_output(
                 [sys.executable, helper, cli, thread],
@@ -274,8 +285,6 @@ trust_level = "trusted"
     # Exercise the assembled SSH entrypoint using temporary state and *different*
     # native threads, so an accidental unfiltered import is observable.
     if os.environ.get("PANETIDE_SCOPE_QA"):
-        import base64
-
         bundle = root / "entry.py"
         bundle.write_text(
             "PT_AGENTS = "
@@ -299,7 +308,7 @@ trust_level = "trusted"
 
         def request(op, body, ok=True):
             data = subprocess.run(
-                [sys.executable, bundle, op, "unused"],
+                [sys.executable, bundle, op, base64.b64encode(starter.read_bytes())],
                 env=env,
                 cwd=root,
                 input=json.dumps(body).encode(),

@@ -10,7 +10,13 @@
   --mono: var(--system-mono);
   --chat-font: var(--ui);
   --chat-size: 15px;
-  --chat-line: 23px;
+  --chat-line: 24px;
+  --pt-small-size: 12px;
+  --pt-caption-size: 13px;
+  --pt-detail-size: clamp(13px, calc(var(--chat-size) - 1px), 20px);
+  --pt-detail-color: color-mix(in srgb, var(--sub) 72%, var(--muted));
+  --pt-card-radius: 16px;
+  --pt-control-radius: 8px;
   --chat-width: 736px;
   --chat-weight: 400;
   --bg: #fff;
@@ -75,7 +81,6 @@ p[role='alert'] {
   -webkit-user-select: text;
 }
 button {
-  border: 0;
   padding: 0;
   cursor: default;
   display: inline-flex;
@@ -222,6 +227,9 @@ samp,
   --pt-menu-radius: 15px;
   --pt-menu-shadow: 0 10px 26px #00000014, 0 2px 6px #0000000b;
 }
+:root:is([data-theme='gpt-dark'], [data-theme='nebula'], [data-theme='ocean']) {
+  --pt-menu-shadow: 0 12px 28px #00000036, 0 2px 6px #00000024;
+}
 .menu {
   z-index: 99;
   --pt-fit-width: var(--radix-popper-available-width, calc(100vw - 20px));
@@ -240,8 +248,7 @@ samp,
   font-size: 13px;
   outline: none;
 }
-.menu [role^='menuitem'],
-.menu-label {
+.menu [role^='menuitem'] {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -264,10 +271,6 @@ samp,
 }
 .menu [data-disabled] {
   opacity: 0.5;
-}
-.menu-label {
-  font-size: 12px;
-  color: var(--muted);
 }
 .menu small,
 .menu .end {

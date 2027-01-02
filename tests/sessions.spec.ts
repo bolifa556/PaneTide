@@ -35,7 +35,7 @@ test('an empty restore stays in the transcript and never replaces the editor', a
   })
   await page.locator('[data-chat="chat0"]').first().click()
   const main = page.locator('.pane.active .thread-main')
-  await expect(main.locator('.pt-restoring')).toHaveText('正在恢复对话…')
+  await expect(main.locator('.pt-restoring')).toHaveText('正在恢复对话')
   await expect(main.locator('.pt-restoring .lucide-history')).toHaveCount(1)
   await expect(main.locator('.opening')).toHaveCount(0)
   await field(page).fill('恢复过程中输入')
@@ -175,7 +175,7 @@ test('late model controls keep restored messages, manual retry uses the existing
   await expect(row).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => (window as any).deleted?.native)).toBe(true)
 })
-test('native failure details never expose provider output and only affect the current chat', async ({
+test('only the affected chat shows the original agent error when details are opened', async ({
   page,
 }) => {
   await enter(page)
@@ -184,14 +184,23 @@ test('native failure details never expose provider output and only affect the cu
   await page.evaluate(() => {
     const w = window as any
     w.emitChat({ type: 'working', turnId: 'failed' })
-    w.emitChat({ type: 'startupFailure', op: 'session/load', rpcCode: -32000, message: 'private-text' })
+    w.emitChat({
+      type: 'startupFailure',
+      op: 'session/load',
+      rpcCode: -32000,
+      message: 'Unable to load session in /workspace/example',
+    })
     w.exitChat(81)
   })
   await expect(page.getByText(/无法恢复原对话/)).toBeVisible()
+  await expect(page.getByText('Unable to load session in /workspace/example')).toHaveCount(0)
   await page.getByRole('button', { name: '详细信息' }).click()
   await expect(page.locator('.pt-session-detail')).toContainText('读取原对话')
   await expect(page.locator('.pt-session-detail')).toContainText('-32000')
-  await expect(page.locator('body')).not.toContainText(/联系管理员|private-text/)
+  await expect(page.locator('.pt-session-detail code')).toHaveText(
+    'Unable to load session in /workspace/example',
+  )
+  await expect(page.locator('body')).not.toContainText('联系管理员')
   await photo(page, 'agent-error')
   await page.setViewportSize({ width: 747, height: 570 })
   await appearance(page, '深色')
@@ -222,17 +231,44 @@ test('theme-aware effort particles follow speed, orbit and reduced motion', asyn
       await expect(canvas).toHaveAttribute('data-speed', 'fast')
       await expect(card).not.toContainText(/UltraFast/i)
     }
-    if (theme === '深色') {
-      await card.locator('.persistent').click()
-      await expect(canvas).toHaveAttribute('data-orbit', 'true')
-      await page.waitForTimeout(260)
-    }
-    if (theme === '晨雾') await card.locator('.persistent').click()
+    const orbit = card.locator('.persistent')
+    await expect(canvas).toHaveAttribute('data-orbit', 'false')
     await photo(page, 'effort-' + theme, '.model-flyout')
+    await orbit.click()
+    await expect(canvas).toHaveAttribute('data-orbit', 'true')
+    await expect(card.locator('.effort-handle')).toHaveCount(0)
+    await expect(card.locator('.model-strength')).toHaveText('Persistent')
+    await expect(card.locator('.effort-track i').first()).toHaveCSS('opacity', '0')
+    await photo(page, 'persistent-' + theme, '.model-flyout')
+    if (theme === '浅色') {
+      await page.keyboard.press('Escape')
+      await expect(canvas).toHaveCount(0)
+      await page.locator('.new-chat .model-trigger').click()
+      await expect(orbit).toHaveAttribute('aria-pressed', 'true')
+      await expect(canvas).toHaveAttribute('data-orbit', 'true')
+    }
     if (theme === '潮汐') {
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await expect(canvas).toBeHidden()
+      await expect(card.locator('.effort-handle')).toHaveCount(0)
     }
+    await expect
+      .poll(() =>
+        card.evaluate((el) => {
+          const fill = el.querySelector('.effort-track>div')!
+          const style = getComputedStyle(fill, '::before')
+          const end = fill.getBoundingClientRect().right
+          const knob = el.querySelector('.persistent')!.getBoundingClientRect()
+          return (
+            style.opacity === '1' &&
+            style.backgroundImage.includes('radial-gradient') &&
+            Math.abs(knob.left + knob.width / 2 - end) < 1
+          )
+        }),
+      )
+      .toBe(true)
+    await orbit.click()
+    await expect(card.locator('.model-strength')).toHaveText('中')
     await page.keyboard.press('Escape')
     await expect(canvas).toHaveCount(0)
   }
@@ -611,7 +647,7 @@ test('a live ACP replay keeps earlier journal pages searchable and copyable', as
   ).toHaveLength(0)
 })
 
-test('an offline side conversation remains readable without mutation, terminal or missing live actions', async ({
+test('an offline companion stays readable and supports deferred deletion without opening a terminal', async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -619,6 +655,8 @@ test('an offline side conversation remains readable without mutation, terminal o
     w.structuredHistory = 'codex'
     w.transcript = [{ type: 'item', turnId: 'task', id: 'root', kind: 'userMessage', text: '查看配色' }]
     if (sessionStorage.sideOffline) w.restoreError = '需要验证身份'
+    if (sessionStorage.parentRemoved) w.confirmRemoved = ['chat0']
+    if (sessionStorage.parentPurged) w.confirmPurged = ['chat0']
   })
   await enter(page)
   await page.locator('[data-chat=chat0]').first().click()
@@ -666,10 +704,46 @@ test('an offline side conversation remains readable without mutation, terminal o
   await expect(page.getByLabel('新建标签页', { exact: true })).toHaveCount(0)
   await page.getByRole('tab', { name: '配色细节' }).click({ button: 'right' })
   await expect(page.getByRole('menuitem', { name: '关闭标签页' })).toBeVisible()
-  await expect(page.getByRole('menuitem', { name: /删除|重命名|归档/ })).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menuitem', { name: /重命名|归档/ })).toHaveCount(0)
   await photo(page, 'side-offline')
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  await expect(side).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('library:chat0:check'))).toBeNull()
+  expect(await page.evaluate(() => (window as any).removedSides)).toBeUndefined()
+  await expect(page.locator('.thread-main')).toContainText('查看配色')
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(0)
+  // The other device removed the parent in the meantime. Its list entry and
+  // its native thread can disappear at different times.
+  const pending = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.endsWith('.removals'))
+        .flatMap((k) => JSON.parse(localStorage.getItem(k)!)),
+    )
+  await expect.poll(pending).toHaveLength(2)
+  await page.evaluate(async () => {
+    await (window as any).panetideFlush()
+    for (const key of Object.keys(sessionStorage).filter((k) => k.startsWith('mockConnection'))) {
+      const c = JSON.parse(sessionStorage.getItem(key)!)
+      c.profile.chats = []
+      c.profile.version++
+      sessionStorage.setItem(key, JSON.stringify(c))
+    }
+    delete sessionStorage.sideOffline
+    sessionStorage.parentRemoved = '1'
+  })
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => (window as any).purgeCheck)).toContain('chat0')
+  await expect.poll(pending).toHaveLength(1)
+  expect((await pending())[0]).toMatchObject({ side: 'check', id: 'chat0' })
+  await page.evaluate(() => {
+    sessionStorage.parentPurged = '1'
+  })
+  await page.reload()
+  await expect.poll(pending).toEqual([])
+  expect(
+    await page.evaluate(() => [(window as any).removedSides, (window as any).deleteCalls].some(Boolean)),
+  ).toBe(false)
 })
 
 test('live Codex uses the visible turn as disk anchor when native and journal page lengths differ', async ({
@@ -848,5 +922,151 @@ test('offline deletion survives restart and purges native history when the same 
   await expect
     .poll(() => page.evaluate(() => (window as any).deletions?.map((a: any) => [a.chatId, a.native])))
     .toEqual([['chat0', true]])
+  await expect(row).toHaveCount(0)
+})
+
+test('deleting a companion removes only that room and survives offline retries and stale lists', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    w.sideRows = [
+      { id: 's1', name: '待删除侧聊' },
+      { id: 's2', name: '保留侧聊' },
+    ]
+    w.offlineSide = !sessionStorage.connectedAgain
+  })
+  await enter(page)
+  const primary = page.locator('.chat [data-chat="chat0"]').first()
+  await primary.click()
+  await expect(field(page)).toBeEnabled()
+  await field(page).fill('主对话草稿')
+  await page.evaluate(() => {
+    for (const k of ['s1', 's2'])
+      sessionStorage.setItem('library:chat0:' + k, JSON.stringify({ turns: [] }))
+  })
+  const open = page.getByLabel('对话面板', { exact: true })
+  await open.click()
+  const menu = page.locator('.pt-directory')
+  await menu.getByText('待删除侧聊').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  await expect(page.locator('.dialog')).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: '对话已删除' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => (window as any).removedSides?.[0]?.child)).toBe('s1')
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('library:chat0:s1'))).toBeNull()
+  await page.evaluate(() => {
+    const w = window as any
+    w.emitChat({ type: 'sides', rows: w.sideRows })
+    w.emitChat({ type: 'selected', id: 's1', name: '待删除侧聊' })
+  })
+  await open.click()
+  await expect(menu.getByText('保留侧聊')).toBeVisible()
+  await expect(menu.getByText('待删除侧聊')).toHaveCount(0)
+  await expect(field(page)).toHaveValue('主对话草稿')
+  await expect(primary).toBeVisible()
+  expect(await page.evaluate(() => sessionStorage.getItem('library:chat0:s2'))).toBeTruthy()
+  await page.evaluate(() => {
+    sessionStorage.connectedAgain = 'yes'
+  })
+  await page.reload()
+  await expect
+    .poll(() => page.evaluate(() => (window as any).removedSides))
+    .toEqual([{ chatId: 'chat0', child: 's1' }])
+  await expect(primary).toBeVisible()
+  expect(await page.evaluate(() => (window as any).deleteCalls || 0)).toBe(0)
+})
+
+test('a complete live command survives an offline reopen and a deferred native replay', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'codex'
+    if (sessionStorage.away) w.restoreError = '需要验证身份'
+    const t = 'cmd-turn'
+    const deferred = !!sessionStorage.shorter
+    const output =
+      'BEGIN\n' + 'abc123中文\n'.repeat(7000) + 'MIDDLE\n' + 'abc123中文\n'.repeat(7500) + 'END'
+    const item = {
+      type: 'item',
+      kind: 'commandExecution',
+      id: 'actual',
+      turnId: t,
+      text: 'cat work.txt',
+    }
+    w.transcript = [
+      ...(deferred ? [{ type: 'historyStart' }] : [{ type: 'working', turnId: t }]),
+      { type: 'item', kind: 'userMessage', id: 'user', turnId: t, text: '检查文件' },
+      ...(deferred
+        ? []
+        : [
+            { ...item, status: 'inProgress' },
+            { type: 'output', id: 'actual', turnId: t, text: output.slice(0, 35000) },
+          ]),
+      { ...item, status: 'completed', ...(deferred ? { expandOutput: true } : { output }) },
+      { type: 'item', kind: 'agentMessage', id: 'reply', turnId: t, text: '检查完毕' },
+      { type: 'item', kind: 'turnEnd', turnId: t, id: 'end', status: 'completed', text: '' },
+      ...(deferred
+        ? [{ type: 'historyEnd', more: false }]
+        : [{ type: 'done', turnId: t, status: 'completed' }]),
+    ]
+  })
+  await enter(page)
+  const main = page.locator('.pane.active .thread-main')
+  const output = main.locator('.pt-shell pre')
+  const check = async () => {
+    const row = main.locator('[data-message="actual"] > button').first()
+    await expect(row).toBeVisible()
+    if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click()
+    await expect(output).toContainText('MIDDLE')
+    expect(await output.evaluate((el) => el.textContent)).toBe(
+      'BEGIN\n' + 'abc123中文\n'.repeat(7000) + 'MIDDLE\n' + 'abc123中文\n'.repeat(7500) + 'END',
+    )
+    expect(
+      await page.evaluate(
+        () => (window as any).inputs?.filter((v: any) => v.op === 'itemOutput').length || 0,
+      ),
+    ).toBe(0)
+  }
+  await page.locator('[data-chat=chat0]').first().click()
+  await check()
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem('library:chat0:')?.includes('MIDDLE')))
+    .toBe(true)
+  await page.evaluate(() => {
+    sessionStorage.away = '1'
+    sessionStorage.shorter = '1'
+  })
+  await page.reload()
+  await check()
+  await page.evaluate(() => delete sessionStorage.away)
+  await page.reload()
+  await expect(field(page)).toBeEnabled()
+  await check()
+})
+
+test('a missing native delete method waits for a new connection without losing the marker', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any
+    w.structuredHistory = 'qoder'
+    if (!sessionStorage.upgraded) w.deleteError = 'PT_DELETE_UNSUPPORTED'
+  })
+  await enter(page)
+  const row = page.locator('.chat [data-chat="chat0"]').first()
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  await expect(row).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => (window as any).deleteCalls)).toBe(1)
+  await page.waitForTimeout(1300)
+  expect(await page.evaluate(() => (window as any).deleteCalls)).toBe(1)
+  await expect(page.locator('body')).not.toContainText('PT_DELETE_UNSUPPORTED')
+  await page.evaluate(() => {
+    sessionStorage.upgraded = 'yes'
+  })
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => (window as any).deleted?.native)).toBe(true)
   await expect(row).toHaveCount(0)
 })

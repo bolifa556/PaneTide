@@ -17,6 +17,7 @@ def make_runtime(root, temp):
         "server_scope",
         "link_project",
         "prepare",
+        "search_dialogue",
         "observe",
         "agent_session",
         "conversation",

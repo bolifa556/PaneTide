@@ -4,7 +4,6 @@ import { listen } from '@tauri-apps/api/event'
 import type { Agent, Candidate, Connection, Project, ServerRegistration } from './types'
 import { protocol, programLocation } from './agents'
 export type Program = Candidate & { key: string; server?: ServerRegistration }
-export { serverKey, serverAddress, serverLabel } from './agents'
 
 function withServers(snapshot: Snapshot) {
   if (!snapshot.servers?.length) return snapshot
@@ -39,7 +38,7 @@ export type DirectPlan = {
   dial: boolean
   invitation: boolean
 }
-export type PairState = {
+type PairState = {
   dialFailed?: boolean
   connecting?: boolean
   mode: 'offer' | 'join'

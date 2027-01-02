@@ -233,6 +233,34 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
         }
         return crate::library::replica::station(st, &id, &input["journal"]);
     }
+    if op == "removeCompanion" {
+        if p.kind != "codex" || owner != st.id {
+            return Err("无法确认侧聊归属".into());
+        }
+        let child =
+            Uuid::parse_str(input["child"].as_str().unwrap_or("")).map_err(|_| "侧聊编号无效")?;
+        let native: String = conn
+            .query_row(
+                "SELECT native FROM sessions WHERE owner=? AND program=? AND id=?",
+                params![owner, program, id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "对话不存在")?;
+        let parent = resolve_title(&crate::native::home()?, &native)?;
+        let exe = st
+            .info(false)
+            .agents
+            .into_iter()
+            .find(|a| a.key == program && a.kind == "codex" && a.problem.is_empty())
+            .ok_or("程序不可用")?;
+        crate::native::provider("codex").unwrap().apply(
+            &st.dir,
+            &exe.path,
+            &parent,
+            &json!({"action":"delete","child":child}),
+        )?;
+        return Ok(json!({"removed":child}));
+    }
     if op == "busy" {
         if p.kind != "codex"
             || !conn
@@ -296,7 +324,7 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
                 return Err("无法确认原生记录归属".into());
             }
             if conn.prepare("SELECT 1 FROM branches WHERE owner=? AND program=? AND source=? AND turn IS NOT NULL").and_then(|mut q|q.exists(params![owner,program,id])).map_err(|e|e.to_string())? {
-                return Err("独立分支仍在使用原记录，请仅从 PaneTide 移除".into())
+                return Err("独立分支仍在使用原记录".into())
             }
 
             let exe = st
@@ -317,9 +345,7 @@ pub(crate) fn query(st: &Station, owner: &str, input: Value) -> Result<Value, St
                     &json!({"action":"delete","checkOnly":op=="checkRemove"}),
                 )?;
             } else {
-                let thread = native
-                    .as_deref()
-                    .ok_or("缺少原生记录，请仅从 PaneTide 移除")?;
+                let thread = native.as_deref().ok_or("缺少原生记录")?;
                 let cwd = st.directory();
                 let mut args = json!({"agent":p.kind,"thread":thread,"id":chat,"executable":exe.path,"cwd":cwd,"checkRemoval":op=="checkRemove"});
                 if p.kind == "claude" {

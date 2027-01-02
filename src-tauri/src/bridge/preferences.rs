@@ -261,7 +261,6 @@ mod tests {
         let mut old = Component::new(Plugin::Terminal);
         old.version = "0.8.0".into();
         old.options.terminal_enabled = true;
-        old.options.terminal_policy = super::super::policy::Mode::Ask;
         prefs.packages.insert(Plugin::Terminal, old.clone());
         let path = component_file(&root, Plugin::Terminal);
         save(&root, Plugin::Terminal, &prefs).unwrap();

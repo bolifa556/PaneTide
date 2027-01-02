@@ -10,6 +10,34 @@ import sys
 import tempfile
 import time
 
+
+def host_system():
+    # SSH host, before starting any per-agent launcher. Never source os-release.
+    info = os.uname()
+    name = info.sysname
+    if name == "Linux":
+        for path in ("/etc/os-release", "/usr/lib/os-release"):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as source:
+                    fields = dict(
+                        line.split("=", 1)
+                        for line in source.read(16384).splitlines()
+                        if line.startswith(("NAME=", "PRETTY_NAME="))
+                    )
+                label = fields.get("PRETTY_NAME") or fields.get("NAME") or ""
+                label = label.strip().strip(chr(34) + chr(39))
+                if label and label.isprintable():
+                    name = label[:96]
+                    break
+            except OSError:
+                pass
+    elif name == "Darwin":
+        import platform
+
+        name = ("macOS " + platform.mac_ver()[0]).strip()
+    return {"name": name, "arch": info.machine[:48]}
+
+
 os.umask(0o077)
 raw = sys.stdin.buffer.read()
 if raw.startswith(b"x"):
@@ -365,6 +393,7 @@ else:
         json.dumps(
             {
                 "hostHome": str(home),
+                **({"hostSystem": host_system()} if request.get("discover") else {}),
                 **extra,
                 "launcher": launcher,
                 "launcherMissing": bool(

@@ -126,11 +126,7 @@ test('different connection settings and approvals use their own routes', async (
       }),
     slot,
   )
-  await expect(page.locator('.approval')).toContainText('work')
-  await page.locator('.approval .secondary').click()
-  await expect
-    .poll(() => page.evaluate(() => (window as any).routed.some((x: any) => x.cmd === 'decide')))
-    .toBe(true)
+  await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
   await page.getByLabel('返回服务器列表').click()
   await page.locator('.server-name').first().click()
   await expect(page.getByLabel('允许访问个人设备')).toHaveCount(0)
@@ -841,15 +837,8 @@ test('cross-server execution shows the target and literal command, Escape refuse
       target: 'build · alice@build.example:22',
     })
   }, command)
-  await expect(page.locator('.approval')).toContainText('devbox')
-  await expect(page.locator('.approval-target')).toContainText('alice@build.example:22')
-  await expect(page.locator('.approval pre')).toHaveText(command)
-  await expect(page.getByRole('button', { name: '拒绝' })).toBeFocused()
-  await shot(page, 'cross-approval')
-  await page.keyboard.press('Escape')
-  await expect
-    .poll(() => page.evaluate(() => (window as any).decisions))
-    .toEqual([{ id: 'cross', approve: false }])
+  await expect(page.locator('.approval,.tool-activity'))
+    .toHaveCount(0)
 })
 
 test('new chat groups agents under named hosts and routes identical labels by slot', async ({
@@ -1031,11 +1020,22 @@ test('a synchronized SSH server owns its programs, projects and search results w
         programs: { [id]: 'codex' },
       },
     ]
+    w.sharedDetails = {
+      system: { name: 'Ubuntu 24.04 LTS', arch: 'x86_64' },
+      programs: { [id]: { kind: 'codex', path: '/opt/tools/codex', version: '0.180.0' } },
+      directory: '/work/dev',
+      runtime: { checked: true, location: '/home/dev/.panetide/environment', programs: {} },
+      usage: { bytes: 4194304, cache: 2048, path: '/home/dev/.panetide' },
+      latency: 27,
+    }
     w.remoteProjectRows = [{ id: project, name: '测试仓库', path: '/work/dev/sample' }]
     w.stations = [
       {
         id: 'peer',
         name: 'Mac mini',
+        path: 'P2P 直连',
+        transport: 'WebRTC',
+        latency: 18,
         platform: 'macos',
         cpu: 'arm64',
         personal: true,
@@ -1071,10 +1071,36 @@ test('a synchronized SSH server owns its programs, projects and search results w
   await page.locator('.server-row').click()
   await expect(page.locator('.agent-entry')).toContainText('Codex')
   await expect(page.locator('.remote-detail')).toContainText('/work/dev')
+  await expect(page.locator('.remote-detail')).toContainText('Ubuntu 24.04 LTS · x86_64')
+  await expect(page.locator('.remote-detail')).toContainText('/home/dev/.panetide/environment')
+  await expect(page.locator('.agent-entry')).toContainText('0.180.0')
+  await page.locator('.agent-line').first().click()
+  await expect(page.locator('.program-path')).toContainText('/opt/tools/codex')
+  await page.locator('.storage').scrollIntoViewIfNeeded()
+  await expect(page.locator('.storage')).toContainText('4 MB')
+  await expect(page.locator('.storage button')).toHaveCount(0)
+  await expect(page.getByText('断开连接', { exact: true })).toHaveCount(0)
   await shot(page, 'sync-server')
   await page.getByLabel('返回服务器列表').click()
   await page.locator('.network-expand').click()
   await expect(page.locator('.network-paths')).toContainText('经 Mac mini 中转')
+  await expect(page.locator('.server-time')).toContainText(/\d+ ms/)
+  const measured = await page.locator('.server-time').innerText()
+  expect(parseInt(measured.match(/(\d+) ms/)![1], 10)).toBeGreaterThan(27)
+  await page.locator('.server-path .fold-trigger').click()
+  const path = page.getByRole('list', { name: '连接路径' })
+  await expect(path.locator('li')).toHaveCount(3)
+  await expect(path.locator('li').first()).toHaveText('MacBook Pro')
+  await expect(path.locator('li').nth(1)).toContainText('Mac mini')
+  await expect(path.locator('li').last()).toContainText('构建机')
+  await expect(path.locator('small')).toHaveText([/WebRTC · P2P 直连\s*18 ms/, /SSH\s*27 ms/])
+  await path.scrollIntoViewIfNeeded()
+  expect(
+    await page.evaluate(() =>
+      (window as any).sharedInspections.filter((k: string) => k === 'serverInfo'),
+    ),
+  ).toHaveLength(1)
+  await shot(page, 'ssh-route')
   await expect(page.locator('.project').filter({ hasText: '测试仓库' })).toHaveCount(1)
   await page.getByLabel('选择 Agent 新建对话').click()
   await expect(page.locator('.agent-options')).not.toContainText('Mac mini')
@@ -1095,6 +1121,9 @@ test('a synchronized SSH server owns its programs, projects and search results w
   await expect(page.locator('.server-row')).toContainText('未连接')
   await page.locator('.server-row').click()
   await expect(page.locator('.agent-entry')).toContainText('Codex')
+  await expect(page.locator('.agent-entry')).toContainText('0.180.0')
+  await expect(page.locator('.remote-detail')).toContainText('Ubuntu 24.04 LTS · x86_64')
+  await expect(page.locator('.remote-detail')).toContainText('devssh')
   await page.getByRole('button', { name: '在本机连接' }).click()
   await expect(page.getByLabel('地址', { exact: true })).toHaveValue('devssh@build.example:2222')
 })

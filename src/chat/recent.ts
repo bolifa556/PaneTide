@@ -1,20 +1,17 @@
 import { codexFields, type Controls, type Settings } from './controls'
 import { lineCounts } from './changes'
 import { deliveredText } from './delivery'
-import { TurnLog, type Entry } from './turnLog'
+import { TurnLog, restoreTool, type Entry } from './turnLog'
 import type { Chat } from '../types'
 
-// A rendering snapshot only. No native turn handles, image keys, tool input,
-// output, approvals, prompts or hidden reasoning are persisted.
+// Compact launch preview. Detailed tool inputs and results live in the journal.
 const limit = 24 * 1024
-const sensitive =
-  /\bdata:[^,\s]*;base64,|-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:authorization|bearer|api[_-]?key|password|passwd|access[_-]?token|secret)\s*[:= ]\s*\S+|\bsk-[\w-]{15}/i
 export function recentIdentity(chat: Chat, ownerKey: string) {
   return JSON.stringify([ownerKey, chat.agent, chat.instance, chat.created])
 }
 
 function clean(s?: string) {
-  return typeof s === 'string' && !sensitive.test(s) ? s : ''
+  return typeof s === 'string' ? s : ''
 }
 const kinds = new Set([
   'agentMessage',
@@ -33,7 +30,7 @@ function snapshot(item: Entry, group: string, i: number): Entry | undefined {
   const { kind, phase, status, completedAt, durationMs } = item
   if (!kinds.has(kind) || status === 'inProgress') return
   const message = kind === 'agentMessage' || kind === 'userMessage'
-  const text = message ? clean(item.text) : ''
+  const text = message ? clean(item.text) : clean(item.text).slice(0, 512)
   const id =
     clean(item.id) && item.id !== item.turnId && item.id.length < 160 ? item.id : group + '-' + i
   const images = Array.isArray(item.images)
@@ -111,7 +108,7 @@ export function previewText(
     const rows = items.map((e, i) => snapshot(e, group, i)).filter((e): e is Entry => !!e)
     if (!rows.some((e) => e.kind === 'agentMessage' || e.kind === 'userMessage')) continue
     const encoded = JSON.stringify(rows)
-    if (encoded.length > budget || sensitive.test(encoded)) break
+    if (encoded.length > budget) break
     budget -= encoded.length
     groups.push(rows)
   }
@@ -152,8 +149,7 @@ export function readPreview(raw: string, identity: string) {
         !Array.isArray(row) ||
         typeof row[0] !== 'boolean' ||
         typeof row[1] !== 'string' ||
-        row[1].length > limit ||
-        sensitive.test(row[1])
+        row[1].length > limit
       )
         return
       text.push({
@@ -219,6 +215,13 @@ export function restoreDetails(local: TurnLog, page: TurnLog) {
   const stable = new Map<string, Entry>()
   const byText = new Map<string, Entry | null>()
   for (const item of local.values()) {
+    if (item.stdin || item.toolInput || item.output) {
+      const exact = page.item(item.id)
+      if (exact) {
+        const restored = restoreTool(item, exact)
+        if (restored !== exact) page.apply(restored)
+      }
+    }
     if (item.kind !== 'userMessage') continue
     if (item.origin || item.quote || item.refs?.length || item.attachments?.length)
       stable.set(item.id, item)

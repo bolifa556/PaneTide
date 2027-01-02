@@ -39,7 +39,7 @@ test('late native turn IDs, fallback grouping and overlapping history keep live 
   expect(log.blocks.map((b) => b.id)).toEqual(['q1', 'second'])
   log.apply({ id: 'tool', kind: 'command', text: 'cmd', turnId: 'second' })
   log.apply({ id: 'tool', type: 'output', kind: 'command', text: 'x'.repeat(100000) })
-  expect(log.blocks[1].items[2].output).toHaveLength(32768)
+  expect(log.blocks[1].items[2].output).toHaveLength(20000)
   expect(log.blocks[1].items[2].truncated).toBe(true)
   expect(log.prompts()).toEqual(['2', '1'])
 })
@@ -108,4 +108,21 @@ test('responses that reuse an item id are scoped to their original turns, includ
   log.apply({ ...reply('t1', '!'), type: 'delta' })
   expect(log.latest()?.text).toBe('first!')
   expect(log.size).toBe(1)
+})
+
+test('a replay cannot borrow an output from a different tool call or native session', () => {
+  const call = {
+    kind: 'mcpToolCall',
+    id: 'tool',
+    text: 'server · read',
+    toolInput: 'a',
+    turnId: 'one',
+    status: 'completed',
+    runtime: 'chat-a',
+  }
+  for (const change of [{}, { toolInput: 'b' }, { runtime: 'chat-b' }, { turnId: 'two' }]) {
+    const log = new TurnLog([{ ...call, output: 'first output' }])
+    log.apply({ ...call, ...change, expandOutput: true })
+    expect(log.item(call.id)?.output).toBe(Object.keys(change).length ? undefined : 'first output')
+  }
 })

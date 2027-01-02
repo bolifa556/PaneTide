@@ -18,10 +18,6 @@ test.beforeEach(async ({ page }, info) => {
     await page.locator('.quick-host:enabled').first().click()
 })
 test.afterEach(() => expect(errors.map((e) => e.message)).toEqual([]))
-async function chooseApp(page: Page, label: string, app: string) {
-  await page.getByRole('button', { name: label, exact: true }).click()
-  await page.getByRole('menuitemradio', { name: app, exact: true }).click()
-}
 async function reconnect(page: Page) {
   await page.locator('.server-row').click()
   await page.locator('.remote-detail').getByText('重新连接').click()
@@ -741,7 +737,7 @@ test('connection rings stay at the right edge and vertically centered for both r
   await leaveSettings(page)
   await openFirst(page)
   await expect(page.locator('.screen > .opening')).toBeVisible()
-  await expect(page.locator('.screen > .opening')).toHaveText('正在恢复对话…')
+  await expect(page.locator('.screen > .opening [role=status]')).toHaveText('正在恢复对话')
   await page.keyboard.press('Meta+n')
   await startChat(page, false)
   await expect(page.locator('.current .activity-ring')).toBeVisible()
@@ -1006,13 +1002,10 @@ test('plugin choices survive restart and sign out, reconnect and clear after las
   await expect(ready).toBeVisible()
   await expect(page.getByText('远程登录', { exact: true })).toHaveCount(0)
   await expect(page.getByText('连接已验证')).toHaveCount(0)
-  await page.getByLabel('命令执行权限').click()
-  await page.getByRole('menuitemradio', { name: '每次询问' }).click()
-  await expect(page.getByLabel('命令执行权限')).toHaveText('每次询问')
+  await expect(page.getByLabel('命令执行权限')).toHaveCount(0)
   await snap(page, 'plugin-terminal')
   await back()
   await page.getByLabel('安装电脑控制').click()
-  await chooseApp(page, '选择允许的应用', '计算器')
   await expect(
     page.locator('[data-plugin=desktop][data-installed=true] .plugin-go, .plugin-removal'),
   ).toBeVisible()
@@ -1025,7 +1018,7 @@ test('plugin choices survive restart and sign out, reconnect and clear after las
   await expect(page.locator('[data-plugin=desktop]')).toHaveAttribute('data-installed', 'true')
   await page.getByLabel('终端控制详情').click()
   await expect(ready).toBeVisible()
-  await expect(page.getByLabel('命令执行权限')).toHaveText('每次询问')
+  await expect(page.getByLabel('命令执行权限')).toHaveCount(0)
   await page.getByText('测试回连').click()
   await expect(page.getByText('回连已验证')).toBeVisible()
   await page.getByRole('button', { name: '设备管理', exact: true }).click()
@@ -1441,7 +1434,8 @@ test('the model and effort use one target and speeds follow the actual provider'
   await page.locator('.model-option[aria-pressed=true]').click()
   await page.getByRole('button', { name: '生成速度' }).click()
   await snap(page, 'provider-speeds')
-  await page.getByRole('button', { name: 'Ultrafast' }).click()
+  await page.getByRole('menuitemradio', { name: 'Ultrafast' }).click()
+  await expect(page.locator('.model-flyout.model')).toBeVisible()
   await expect
     .poll(() => page.evaluate(() => (window as any).stats.writes.at(-1)))
     .toContain('--reasoning=medium --speed=ultrafast')
@@ -2142,8 +2136,11 @@ test('long sidebars keep a fixed scroll extent and usable last chat without moun
   expect(await move()).toBe(before)
   await expect(tail).toBeVisible()
   await page.getByText('外观设置').click()
-  await page.locator('.switch').first().click()
-  expect(await move()).toBeLessThan(before)
+  await page
+    .getByRole('group', { name: '侧栏密度' })
+    .getByRole('button', { name: '紧凑', exact: true })
+    .click()
+  await expect.poll(move).toBeLessThan(before)
   await expect(tail).toBeVisible()
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(1)
 })
@@ -3272,7 +3269,7 @@ async function connectBrowser(page: Page) {
     page.locator('[data-plugin=browser][data-installed=true] .plugin-go, .plugin-removal'),
   ).toBeVisible()
 }
-test('plugin browser onboarding, scoped permissions and menu dismissal', async ({ page }) => {
+test('plugin browser onboarding, system permissions and menu dismissal', async ({ page }) => {
   await login(page)
   await page.getByText('插件管理').click()
   await page.evaluate(() => {
@@ -3302,26 +3299,13 @@ test('plugin browser onboarding, scoped permissions and menu dismissal', async (
   await edge.click()
   await expect(chrome).toBeChecked()
   await expect(edge).not.toBeChecked()
-  await page.getByText('添加网站').click()
-  await page.getByLabel('网站域名').fill('https://user:pass@example.com')
-  await page.getByText('添加', { exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('HTTPS')
-  await page.getByLabel('网站域名').fill('GitHub.com')
-  await page.getByText('添加', { exact: true }).click()
-  const grant = page.getByLabel('github.com权限')
-  await expect(grant).toHaveText('只读')
-  await grant.click()
-  await page.getByText('禁止', { exact: true }).click()
-  await expect(grant).toHaveText('禁止')
-  await page.getByLabel('允许网页截图').click()
-  await expect(page.getByLabel('允许网页截图')).toBeChecked()
+  await expect(page.getByText('添加网站')).toHaveCount(0)
   await expect(page.locator('.plugin-options')).toHaveCount(0)
   await page.getByRole('button', { name: '卸载插件' }).click()
   await snap(page, 'plugin-remove')
   await page.keyboard.press('Escape')
   await expect(page.locator('.plugin-confirm')).toHaveCount(0)
   await expect(page.getByText('重置权限', { exact: true })).toHaveCount(0)
-  await expect(grant).toHaveText('禁止')
   await page.keyboard.press('Escape')
   await expect(page.locator('.plugin')).toHaveCount(3)
   await expect(page.locator('.plugin-options')).toHaveCount(0)
@@ -3369,13 +3353,13 @@ test('plugin readiness reflects native connections and permissions without idle 
     ;(window as any).accessibility = true
     window.dispatchEvent(new Event('focus'))
   })
-  await expect(page.getByLabel('选择允许的应用')).toBeVisible()
+  await expect(page.getByLabel('选择允许的应用')).toHaveCount(0)
   await page.setViewportSize({ width: 780, height: 660 })
   for (const theme of ['晨雾', '星云', '潮汐', '浅色', '深色']) {
     await page.getByText('外观设置').click()
     await page.getByText(theme, { exact: true }).click()
     await page.getByText('插件管理', { exact: true }).click()
-    await expect(page.getByLabel('选择允许的应用')).toBeVisible()
+    await expect(page.getByLabel('选择允许的应用')).toHaveCount(0)
     expect(
       await page
         .locator('.plugin,.plugin-setup')
@@ -3383,7 +3367,6 @@ test('plugin readiness reflects native connections and permissions without idle 
     ).toBe(true)
     await snap(page, 'plugin-list-' + theme)
   }
-  await chooseApp(page, '选择允许的应用', '计算器')
   await expect(
     page.locator('[data-plugin=desktop][data-installed=true] .plugin-go, .plugin-removal'),
   ).toBeVisible()
@@ -3452,19 +3435,12 @@ test('plugin detail stays within narrow light windows with long paths and applic
   await page.getByText('插件管理').click()
   await snap(page, 'plugin-light')
   await page.getByLabel('安装电脑控制').click()
-  await chooseApp(page, '选择允许的应用', '计算器')
   await expect(
     page.locator('[data-plugin=desktop][data-installed=true] .plugin-go, .plugin-removal'),
   ).toBeVisible()
   await page.getByLabel('电脑控制详情').click()
-  await page.getByText('添加应用').click()
-  await chooseApp(page, '选择应用', '文本编辑')
-  await page.getByText('添加', { exact: true }).click()
-  await expect(page.getByLabel('文本编辑权限')).toHaveText('只读')
-  await page.getByLabel('文本编辑权限').click()
-  await page.getByText('允许操作', { exact: true }).click()
-  await page.getByLabel('允许前台操作').click()
-  await expect(page.getByLabel('允许前台操作')).toBeChecked()
+  await expect(page.getByText('添加应用')).toHaveCount(0)
+  await expect(page.getByLabel('选择允许的应用')).toHaveCount(0)
   await page.getByRole('button', { name: '系统设置' }).click()
   await expect.poll(() => page.evaluate(() => (window as any).desktopAction)).toBe('screen')
   const fits = () => page.locator('.settings').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
@@ -3483,13 +3459,12 @@ test('plugin detail stays within narrow light windows with long paths and applic
   expect(await fits()).toBe(true)
   await page.setViewportSize({ width: 1280, height: 824 })
   await page.getByLabel('电脑控制详情').click()
-  await expect(page.getByLabel('文本编辑权限')).toHaveText('允许操作')
+  await expect(page.getByLabel('选择允许的应用')).toHaveCount(0)
   await snap(page, 'plugin-mac-light')
-  await page.getByLabel('移除 文本编辑').click()
   await expect(page.getByLabel('文本编辑权限')).toHaveCount(0)
 })
 
-test('plugin consent queue, default refusal, active stop and minimal receipt', async ({ page }) => {
+test('plugin activity stays in its own history without global consent controls', async ({ page }) => {
   await login(page)
   await page.getByText('插件管理').click()
   await page.getByLabel('安装终端控制').click()
@@ -3510,21 +3485,18 @@ test('plugin consent queue, default refusal, active stop and minimal receipt', a
         target: '文本编辑',
       })
   })
-  await expect(page.locator('.approval')).toContainText('Mac mini')
-  await expect(page.locator('.approval pre')).toContainText('unittest')
-  await expect(page.getByRole('button', { name: '拒绝' })).toBeFocused()
-  await snap(page, 'plugin-approval')
-  await page.keyboard.press('Escape')
-  await expect
-    .poll(() => page.evaluate(() => (window as any).decisions))
-    .toEqual([{ id: 'one', approve: false }])
-  await page.getByText('允许一次').click()
-  await expect(page.locator('.approval')).toHaveCount(0)
+  await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
   await page.evaluate(() =>
-    (window as any).emitPane('panetide-running', { id: 'two', tool: 'terminal_connect' }),
+    (window as any).emitPane('panetide-running', {
+      id: 'two',
+      tool: 'terminal_connect',
+      interactive: true,
+    }),
   )
-  await page.locator('.tool-activity .control-stop').click()
-  expect(await page.evaluate(() => (window as any).stopped)).toEqual(['two'])
+  await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
+  // Completion is dispatched before the history write, even if that write fails.
+  await page.evaluate(() => (window as any).emitPane('panetide-ended', { id: 'two', status: 'failed' }))
+  await expect(page.locator('.tool-activity')).toHaveCount(0)
   await page.evaluate(() =>
     (window as any).emitPane('panetide-receipt', {
       id: 'two',
@@ -4200,11 +4172,13 @@ test('SSH outage shares one restore across panes and preserves text without send
       window.dispatchEvent(new CustomEvent('panetide:ssh-check', { detail: '' }))
     return w.bootstrapCount
   })
-  await expect(page.getByText('正在恢复连接', { exact: true })).toHaveCount(2)
+  await expect(page.locator('.pane .compose-send').first()).toBeDisabled()
+  await expect(page.locator('.recovery-note')).toHaveCount(0)
   await first.fill('继续编辑')
   await expect(page.locator('.pane .compose-send').first()).toBeDisabled()
   await snap(page, 'ssh-restoring')
-  await expect(page.getByText('正在恢复连接', { exact: true })).toHaveCount(0)
+  await expect(page.locator('.pane .compose-send').first()).toBeEnabled()
+  await expect(page.getByText(/正在恢复连接|已重新连接/)).toHaveCount(0)
   await expect(page.locator('.pane .compose-input')).toHaveCount(2)
   await expect(first).toHaveValue('继续编辑')
   expect(await first.evaluate((el) => (window as any).keptEditor === el)).toBeTruthy()
@@ -4346,15 +4320,12 @@ test('Codex user rows follow five themes and keep ANSI output intact', async ({ 
   await page.evaluate(() => (window as any).terminalOutput('\x1b[2J\x1b[H普通输出'))
   await expect(live.locator('[data-message]')).toHaveCount(0)
 })
-test('terminal policy scope and approval', async ({ page }) => {
+test('no duplicate terminal policy or approval', async ({ page }) => {
   await login(page)
   await page.getByText('插件管理').click()
   await page.getByLabel('安装终端控制').click()
   await page.getByLabel('终端控制详情').click()
-  await expect(page.getByLabel('命令执行权限')).toContainText('仅高风险时询问')
-  await page.getByLabel('命令执行权限').click()
-  await page.getByRole('menuitemradio', { name: '每次询问' }).click()
-  await expect(page.getByLabel('命令执行权限')).toContainText('每次询问')
+  await expect(page.getByLabel('命令执行权限')).toHaveCount(0)
   await expect(page.getByText('设备权限', { exact: true })).toHaveCount(0)
   await snap(page, 'terminal-rules')
   await page.evaluate(() =>
@@ -4365,12 +4336,7 @@ test('terminal policy scope and approval', async ({ page }) => {
       call: { tool: 'terminal_connect', chatId: 'chat0', args: { command: 'hostname' } },
     }),
   )
-  await expect(page.locator('.approval pre')).toHaveText('hostname')
-  await snap(page, 'terminal-approval')
-  await page.locator('.approval').getByRole('button', { name: '允许一次', exact: true }).click()
-  await expect
-    .poll(() => page.evaluate(() => (window as any).decisions))
-    .toEqual([{ id: 'test', approve: true }])
+  await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
 })
 
 test('Codex message padding survives partial DOM redraws, trimmed rows and selection', async ({
@@ -4788,7 +4754,7 @@ test('first wheel while reopening a hidden window uses the same live attachment'
   expect(await page.evaluate(() => (window as any).stats.writes)).toEqual([])
 })
 
-test('control strip groups devices and supports per-job stop in every theme', async ({ page }) => {
+test('control activity leaves the profile unchanged in every theme', async ({ page }) => {
   await login(page)
   const emit = async (id: string, tool: string, title: string) =>
     page.evaluate(
@@ -4797,44 +4763,36 @@ test('control strip groups devices and supports per-job stop in every theme', as
           id,
           tool,
           title,
+          interactive: title === '交互式终端',
           from: '书房 Mac',
           chatId: 'chat0',
         }),
       { id, tool, title },
     )
-  await emit('a', 'terminal_connect', 'npm run build')
+  await emit('cmd', 'terminal_connect', 'npm run build')
   const badge = page.locator('.tool-activity')
-  await expect(badge).toContainText('终端控制中')
+  await expect(badge).toHaveCount(0)
+  await emit('a', 'terminal_connect', '交互式终端')
+  await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
   await emit('b', 'browser_read', '读取网页')
   await emit('c', 'desktop_press', '点击「新建文件夹」')
-  await expect(badge).toContainText('控制中 · 3')
+  await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
   for (const theme of ['星云', '潮汐', '晨雾', '浅色', '深色']) {
     await page.getByText('外观设置', { exact: true }).first().click()
     await page.getByText(theme, { exact: true }).click()
     await page.keyboard.press('Escape')
-    await badge.locator('button').first().hover()
-    await expect(page.locator('.control-job')).toHaveCount(3)
+    await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
     await snap(page, 'control-' + theme)
-    await page.mouse.move(500, 220)
     await expect(page.locator('.control-job')).toHaveCount(0)
   }
-  await badge.locator('button').first().click()
-  await page.getByLabel('停止 npm run build', { exact: true }).click()
-  expect(await page.evaluate(() => (window as any).stopped)).toEqual(['a'])
-  await page.evaluate(() => (window as any).emitPane('panetide-ended', 'a'))
-  await badge.getByLabel('全部停止').click()
-  expect(await page.evaluate(() => (window as any).stopped)).toEqual(['a', 'b', 'c'])
+  await page.evaluate(() => (window as any).emitPane('panetide-ended', { id: 'a', status: 'success' }))
   await page.evaluate(() => {
-    for (const id of ['b', 'c']) (window as any).emitPane('panetide-ended', id)
+    for (const id of ['b', 'c']) (window as any).emitPane('panetide-ended', { id, status: 'success' })
   })
   await expect(badge).toHaveCount(0)
   await page.keyboard.press('Meta+b')
   await emit('d', 'desktop_open', '打开 Finder')
-  await expect(badge).toBeVisible()
-  await snap(page, 'control-compact')
-  const handle = await page.locator('.pane .handle').first().boundingBox()
-  const pill = await badge.boundingBox()
-  expect(pill!.x + pill!.width).toBeLessThanOrEqual(handle!.x)
+  await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
 })
 
 for (const [plugin, tool, title, project] of [
@@ -4846,7 +4804,6 @@ for (const [plugin, tool, title, project] of [
     await page.getByText('插件管理', { exact: true }).click()
     await page.getByLabel('安装' + plugin).click()
     if (plugin === '浏览器控制') await connectBrowser(page)
-    else await chooseApp(page, '选择允许的应用', '计算器')
     await expect(page.locator('.plugin-go')).toBeVisible()
     await page.getByLabel(plugin + '详情').click()
     await expect(page.locator('.all-operations')).toBeVisible()
@@ -5109,4 +5066,40 @@ test('terminal history folds only consecutive successes and exposes each matchin
   await page.getByLabel('搜索操作记录').fill('fixture')
   await expect(groups).toHaveCount(0)
   await expect(page.locator('.operation-line')).toHaveCount(7)
+})
+
+test('operation details preserve submitted parameters and terminal arguments', async ({ page }) => {
+  await login(page)
+  await page.getByText('插件管理').click()
+  await page.getByLabel('安装终端控制').click()
+  await page.getByLabel('终端控制详情').click()
+  const title = "curl -H 'X-Demo: 123' 'https://example.org/list?token=example&n=2'"
+  await page.evaluate((title) => {
+    const w = window as any
+    w.emitPane('panetide-receipt', {
+      id: 'entry',
+      tool: 'terminal_connect',
+      title,
+      args: { mode: 'command', cwd: '/tmp/private-folder' },
+      chatId: 'chat0',
+      time: Date.now(),
+      status: 'success',
+    })
+  }, title)
+  await page.locator('.all-operations').click()
+  await page.getByLabel('搜索操作记录').fill('private-folder')
+  await page.locator('.operation-summary').filter({ hasText: title }).click()
+  await expect(page.locator('.op-code pre')).toHaveText(title)
+  await expect(page.locator('.op-details')).toContainText('/tmp/private-folder')
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText(text: string) {
+          ;(window as any).copiedCommand = text
+        },
+      },
+    }),
+  )
+  await page.getByLabel('复制命令').click()
+  expect(await page.evaluate(() => (window as any).copiedCommand)).toBe(title)
 })

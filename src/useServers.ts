@@ -7,15 +7,7 @@ import { discardDraft, clearServerDrafts, draftKey, draftOrigin, matchesOrigin }
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { loginApi, syncThreads, update } from './api'
-import {
-  deviceConnection,
-  stationLabel,
-  serverKey,
-  serverLabel,
-  type Snapshot,
-  type Machine,
-  type Program,
-} from './useStations'
+import { deviceConnection, stationLabel, type Snapshot, type Machine, type Program } from './useStations'
 import { directApi } from './direct'
 import { ModelCatalog } from './catalog'
 import { redundantRoutes, raw, scopedProfile, slotOf, wireSlot, onServer, local } from './routes'
@@ -35,6 +27,7 @@ type Saved = {
   user?: string
   directory?: string
   details?: {
+    system?: Connection['hostSystem']
     agents: import('./types').Candidate[]
     checked?: boolean
     location?: string
@@ -45,7 +38,7 @@ function online(id: string, c: Connection): Live {
   return { id, c: { ...c, profile: scopedProfile(id, c.profile) }, catalog: new ModelCatalog(c.catalog) }
 }
 import { forgetAgentInfo, quotaId, quotaMeters, quotas } from './agentInfo'
-import { agentTitle, protocol, serverPrograms, serverChoice } from './agents'
+import { agentTitle, protocol, serverPrograms, serverChoice, serverKey, serverLabel } from './agents'
 export function agentName(c: Connection) {
   return c.agent === 'custom' ? 'CLI' : agentTitle(c.agent)
 }
@@ -270,6 +263,7 @@ function offlineDetails(c: Connection, prior?: Saved) {
   })
   return {
     ...old,
+    system: c.hostSystem ?? old?.system,
     agents,
   }
 }
@@ -295,16 +289,19 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
   // Keep inspection ownership stable through replacement SSH channels.
   // An account, runtime, slot or login change cannot reuse another result.
   const [inspections] = useState(() => new Map<string, { key: string; owner: object }>())
-  const inspectionOwner = (slot: string, c: Connection) => {
-    const key = JSON.stringify([
-      c.profile.account,
-      c.target.host || c.target.alias,
-      c.target.port,
-      c.workspace,
-      c.runtimeLauncher,
-      c.runtimeHome,
-      c.direct,
-    ])
+  const inspectionOwner = (slot: string, c: Connection | ServerRegistration) => {
+    const key =
+      'programs' in c && 'host' in c
+        ? serverKey(c)
+        : JSON.stringify([
+            c.profile.account,
+            c.target.host || c.target.alias,
+            c.target.port,
+            c.workspace,
+            c.runtimeLauncher,
+            c.runtimeHome,
+            c.direct,
+          ])
     const cached = inspections.get(slot)
     if (cached?.key === key) return cached.owner
     const owner = {}
@@ -800,6 +797,8 @@ export function useServers(machine: Connection, layout: string, snapshot?: Snaps
     const prior = saved.find((s) => s.id === id)
     if (remove || logout) {
       inspections.delete(id)
+      const registration = records.get(id) ?? current?.registration
+      if (registration) preferences.removeItem('panetide/host/' + serverKey(registration))
       recorded.current.delete(id)
       cache((old) => {
         const next = { ...old }

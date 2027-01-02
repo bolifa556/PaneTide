@@ -73,6 +73,16 @@ lockdir.mkdir(parents=True, exist_ok=True, mode=0o700)
 lock = os.open(lockdir / "startup", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
 fcntl.lockf(lock, fcntl.LOCK_EX, 1, int(target[1:9], 16))
 structured = params.get("structured", False)
+if "companion" in params:
+    mapping = lockdir.parent / "threads" / str(uuid.UUID(params["id"]))
+    if mapping.parent.is_symlink() or mapping.is_symlink() or not mapping.is_file():
+        sys.exit("缺少可信的主对话关联")
+    native = str(uuid.UUID(json.loads(mapping.read_text())["thread"]))
+    if params.get("thread") and params["thread"] != native:
+        sys.exit("主对话关联已变化")
+    link(params["codex"], native, {"action": "delete", "child": params["companion"]})  # noqa: F821
+    print("companion-deleted")
+    sys.exit(0)
 if "live_binding" in globals():
     # The startup lock prevents a new writer while our SSH channel drains.
     # A stale file by itself does not count as a live lease.
@@ -150,7 +160,7 @@ if params.get("stop"):
                 raise ValueError
             acp_id = read_session(binding_path, params["agent"])  # noqa: F821
         except (OSError, ValueError):
-            sys.exit("无法确认原生记录，请仅从 PaneTide 移除")
+            sys.exit("无法确认原生记录")
         delete_native_acp(params, acp_id)  # noqa: F821
         if not os.path.samestat(saved, binding_path.lstat()):
             sys.exit("对话关联已变化，已保留 PaneTide 记录")
@@ -186,12 +196,12 @@ if params.get("stop"):
                 link(params["codex"], native, {"action": "delete"})  # noqa: F821
             except (RuntimeError, TimeoutError) as error:
                 if "独立分支" in str(error):
-                    sys.exit("独立分支仍在使用这段历史，请仅从 PaneTide 移除")
+                    sys.exit("独立分支仍在使用这段历史")
                 if "仍在运行" in str(error) or "active writer" in str(error):
                     sys.exit(
                         "Codex 仍在使用此对话或侧聊，请结束任务或关闭占用窗口后重试。"
                     )
-                sys.exit("原生记录删除未完成，请检查侧聊或刷新重试")
+                sys.exit("原生记录删除未完成")
         if (
             not mapping.parent.is_symlink()
             and not mapping.is_symlink()

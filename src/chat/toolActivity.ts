@@ -2,6 +2,7 @@ import type { Entry } from './turnLog'
 import {
   ArrowLeftRight,
   BookOpenText,
+  Search,
   Send,
   Hourglass,
   Globe,
@@ -33,6 +34,7 @@ const names: Record<string, Kind> = {
   device_directory: 'devices',
   devices: 'devices',
   server_ssh: 'remote',
+  terminal_connect: 'remote',
   file_transfer: 'transfer',
   file_read: 'read',
   read_file: 'read',
@@ -114,6 +116,39 @@ const outcomes: Record<string, string> = {
 }
 export function activityLabel(e: Entry, run: Entry[] = [e]) {
   const kind = toolKind(e)
+  if (!kind && (e.action === 'read' || e.action === 'search')) {
+    const read = e.action === 'read'
+    const verb = read ? '读取' : '搜索'
+    let target =
+      e.title?.match(/^正在(?:读取|搜索) (.+)$/)?.[1] ??
+      e.text.replace(/^(?:read|search|grep|读取|搜索)\s*[:：]?\s+/i, '').trim()
+    if (e.toolInput) {
+      try {
+        const args = JSON.parse(e.toolInput)
+        const value = read
+          ? (args.file_path ?? args.path ?? args.filePath)
+          : (args.pattern ?? args.query)
+        if (typeof value === 'string') target = value
+      } catch {}
+    }
+    const path = read ? target : undefined
+    if (read) target = target.split(/[\\/]/).at(-1) || target
+    const state =
+      e.status === 'inProgress'
+        ? '正在'
+        : e.status === 'failed'
+          ? '未能'
+          : e.status === 'interrupted'
+            ? '已停止'
+            : '已'
+    return {
+      Icon: read ? BookOpenText : Search,
+      path,
+      filename: read ? target : undefined,
+      verb: state + verb,
+      title: state + verb + (target ? (read ? ' ' + target : '“' + target + '”') : ''),
+    }
+  }
   if (!kind) return
   const [Icon, verb] = activities[kind]
   const failed = run.some((t) => t.status === 'failed' || !!t.exitCode)

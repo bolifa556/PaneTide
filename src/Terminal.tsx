@@ -3,7 +3,7 @@ import { cleanFailure } from './feedbackText'
 import { localOS } from './devicePath'
 import { expand } from './chat/editing'
 import { PendingMessage } from './chat/PendingMessage'
-import { StartupStatus } from './chat/WorkStatus'
+import { ResumeStatus, StartupStatus } from './chat/WorkStatus'
 import { agentTitle } from './agents'
 import { useNativeOccupation, noteTraffic } from './connectionHealth'
 import { followMessages } from './messageRows'
@@ -18,7 +18,7 @@ import { Channel } from '@tauri-apps/api/core'
 import { Terminal as Xterm, type ITheme } from '@xterm/xterm'
 import { gridFit } from './gridFit'
 import { FitAddon } from '@xterm/addon-fit'
-import { History, LoaderCircle, Laptop, X } from 'lucide-react'
+import { Laptop, X } from 'lucide-react'
 import { fontStack, themes, type Look } from './preferences'
 import '@xterm/xterm/css/xterm.css'
 import { queue } from './connectionQueue'
@@ -84,63 +84,6 @@ export const colorTheme = (look: Look): ITheme => {
   }
 }
 const BUFFER = 1024 * 512
-function Recovery({
-  pending,
-  station,
-  offline,
-  issue,
-  retry,
-}: {
-  pending: boolean
-  station?: boolean
-  offline: boolean
-  issue?: string
-  retry: () => void
-}) {
-  const [mode, show] = useState<'hidden' | 'waiting' | 'back'>('hidden')
-  const elapsed = useRef(0)
-  useEffect(() => {
-    if (!pending) {
-      const announce = elapsed.current > 0 && performance.now() - elapsed.current >= 2000
-      elapsed.current = 0
-      show(announce && !offline ? 'back' : 'hidden')
-      if (announce) {
-        const end = setTimeout(() => show('hidden'), 1200)
-        return () => clearTimeout(end)
-      }
-      return
-    }
-    elapsed.current = performance.now()
-    const reveal = setTimeout(() => show('waiting'), 800)
-    return () => clearTimeout(reveal)
-  }, [pending, offline])
-  const auth = /验证|登录|凭据|验证码/.test(issue ?? '')
-  const failed = offline && !pending
-  if (!failed && mode === 'hidden') return null
-  return (
-    <div className="recovery-anchor">
-      <div role="status" className="recovery-note" title={failed ? cleanFailure(issue) : undefined}>
-        {pending && <LoaderCircle className="spin" size={13} />}
-        <span>
-          {failed
-            ? auth
-              ? '需要验证身份'
-              : '连接已断开'
-            : pending
-              ? station
-                ? '正在恢复设备连接，输入已暂停'
-                : '正在恢复连接'
-              : '已重新连接'}
-        </span>
-        {failed && (
-          <button type="button" onClick={retry}>
-            {auth ? '继续连接' : '重新连接'}
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
 function TerminalImpl(props: Options) {
   const host = useRef<HTMLDivElement>(null)
   const current = useRef(props)
@@ -771,6 +714,7 @@ function TerminalImpl(props: Options) {
       focusEditor()
     } else term.current?.blur()
   }, [active, visible, blocked, phase, props.nativeInput, props.settingsHidden])
+  const auth = /验证|登录|凭据|验证码/.test(props.issue ?? '')
   return (
     <div className="screen">
       {linkError && <Toast message={linkError} close={() => setLinkError('')} />}
@@ -926,13 +870,17 @@ function TerminalImpl(props: Options) {
           </Context.Content>
         </Context.Portal>
       </Context.Root>
-      <Recovery
-        pending={!!props.recovering || (phase === 'opening' && painted.current && !props.offline)}
-        station={props.station}
-        offline={props.offline || phase === 'offline'}
-        issue={props.issue}
-        retry={props.offline ? props.reconnect : () => retry()}
-      />
+      {!props.recovering && (props.offline || phase === 'offline') && (
+        <InlineError
+          className="recovery-note"
+          quiet
+          message={[auth ? '需要验证身份' : '连接已断开', props.issue].filter(Boolean).join('\n')}
+        >
+          <button type="button" onClick={props.offline ? props.reconnect : () => retry()}>
+            {auth ? '继续连接' : '重新连接'}
+          </button>
+        </InlineError>
+      )}
       {lock && phase === 'ready' && (
         <div className="watch-only native-lock" role="status">
           <LockKeyhole size={14} />
@@ -968,27 +916,22 @@ function TerminalImpl(props: Options) {
             setPicker={review.current?.setPicker}
           />
         )}
-      {phase === 'opening' &&
-        !painted.current &&
-        (props.first && props.generic ? (
-          <div className="thread-view pt-terminal-start">
-            <div className="thread-log">
-              <div className="thread-column">
-                {unsent && <PendingMessage item={{ text: unsent, files: [] }} />}
+      {phase === 'opening' && !painted.current && !props.offline && (
+        <div className="thread-view pt-terminal-start opening">
+          <div className="thread-log">
+            <div className="thread-column">
+              {props.first && props.generic && unsent && (
+                <PendingMessage item={{ text: unsent, files: [] }} />
+              )}
+              {props.fresh || (props.first && props.generic) ? (
                 <StartupStatus agent={agentTitle(props.agent)} />
-              </div>
+              ) : (
+                <ResumeStatus />
+              )}
             </div>
           </div>
-        ) : (
-          <div className="opening" role="status">
-            {props.fresh ? (
-              <LoaderCircle className="spin" size={15} />
-            ) : (
-              <History size={15} aria-hidden />
-            )}
-            {props.fresh ? '正在启动 ' + agentTitle(props.agent) : '正在恢复对话…'}
-          </div>
-        ))}
+        </div>
+      )}
       {phase === 'ready' && !!unsent && !why && !attempt.watch && (
         <div className="term-message pt-first-pty">
           <span title={unsent}>

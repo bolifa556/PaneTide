@@ -1,3 +1,4 @@
+import { chatMenu } from './chat/menuPosition'
 import { InlineError } from './Feedback'
 import {
   useContext,
@@ -9,19 +10,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { Popover } from 'radix-ui'
+import { DropdownMenu, Popover } from 'radix-ui'
 import { EffortSlider } from './EffortSlider'
 import { tabInPopover } from './shortcuts'
 import { smoothList } from './wheel'
-import {
-  Check,
-  SlidersHorizontal,
-  ChevronRight,
-  Infinity as InfinityIcon,
-  LoaderCircle,
-  Zap,
-  ChevronsRight,
-} from 'lucide-react'
+import { Check, SlidersHorizontal, ChevronRight, LoaderCircle, Zap, ChevronsRight } from 'lucide-react'
 import { CatalogContext } from './catalog'
 import {
   type CatalogModel,
@@ -52,10 +45,10 @@ type Props = Common & {
   command: (value: string) => void | boolean
 }
 
-type Row = { value: string; label: string }
-export type Options = { choices: Row[]; value?: string }
+type Row = { value: string; label: string; adjustable?: boolean }
+type Options = { choices: Row[]; value?: string }
 type PickerProps = Common & {
-  models: Options
+  models?: Options
   perModel?: { model: string }[]
   effort?: Options
   speed?: Options & { standard: string }
@@ -64,7 +57,7 @@ type PickerProps = Common & {
   failed?: boolean
   retry?: () => void
   native?: () => void
-  change: (field: 'model' | 'effort' | 'speed', value: string) => void
+  change: (field: 'model' | 'effort' | 'speed', value: string, rememberedEffort?: string) => void
   children?: ReactNode
 }
 const selected = (o?: Options) => o?.choices.find((c) => c.value === o.value)
@@ -95,36 +88,38 @@ export function ModelPicker({
     revision,
     failed,
   } = useSyncExternalStore(store.subscribe, store.snapshot)
-  const previous = useRef(new Map<string, string>())
   useEffect(() => {
-    previous.current.clear()
-  }, [store, id])
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    if (!cached && (open || common.active) && !common.disabled) void store.warm(id, open)
-  }, [store, common.active, id, open, common.disabled, revision, cached])
-  const choices = useMemo(() => catalog.map((m) => ({ value: m.id, label: displayModel(m) })), [catalog])
+    if (!cached && common.active && !common.disabled) void store.warm(id)
+  }, [store, common.active, id, common.disabled, revision, cached])
+  const choices = useMemo(
+    () =>
+      catalog.map((m) => ({
+        value: m.id,
+        label: displayModel(m),
+        adjustable:
+          m.efforts.length > 1 || m.efforts.includes('persistent') || availableSpeeds(m).length > 1,
+      })),
+    [catalog],
+  )
   const current = useMemo(() => {
     const key = modelKey(frame.model)
     return catalog.find((m) => modelKey(m.id) === key || modelKey(m.name) === key)
   }, [catalog, frame.model])
   const effort = frame.effort === 'default' ? current?.defaultEffort || frame.effort : frame.effort
   const tiers = current ? availableSpeeds(current) : []
-  const label = (v: string) => effortLabels[v] || v
   const set = (m: CatalogModel, level: string, speed: Speed) => {
     if (selectModel) selectModel(m, level || 'default', speed)
     else if (command(modelCommand(m, level, speed)) !== false)
       setPending({ model: m.id, effort: level, speed })
-    if (level && level !== 'persistent') previous.current.set(m.id, level)
   }
   return (
     <ModelSurface
       {...common}
+      key={id}
       onOpen={() => {
         onOpen()
-        setOpen(true)
+        if (!cached) void store.warm(id, true)
       }}
-      onClose={() => setOpen(false)}
       fallback={frame.model}
       failed={failed}
       retry={selectModel && !cached ? () => void store.warm(id, true) : undefined}
@@ -132,7 +127,10 @@ export function ModelPicker({
       models={{ value: current?.id, choices }}
       effort={
         current?.efforts.length
-          ? { value: effort, choices: current.efforts.map((value) => ({ value, label: label(value) })) }
+          ? {
+              value: effort,
+              choices: current.efforts.map((value) => ({ value, label: effortLabels[value] || value })),
+            }
           : undefined
       }
       speed={
@@ -144,7 +142,7 @@ export function ModelPicker({
             }
           : undefined
       }
-      change={(field, value) => {
+      change={(field, value, saved) => {
         if (field === 'model') {
           const m = catalog.find((c) => c.id === value)
           if (!m) return
@@ -152,8 +150,6 @@ export function ModelPicker({
             command('/model')
             return
           }
-          if (current && effort && effort !== 'persistent') previous.current.set(current.id, effort)
-          const saved = previous.current.get(m.id)
           const level =
             saved && m.efforts.includes(saved)
               ? saved
@@ -162,7 +158,6 @@ export function ModelPicker({
                 : m.defaultEffort || m.efforts[0] || ''
           set(m, level, speedId(m, frame.speed) ? frame.speed : 'standard')
         } else if (current) {
-          if (effort && effort !== 'persistent') previous.current.set(current.id, effort)
           const level = field === 'effort' ? value : effort
           set(current, level, field === 'speed' ? (value as Speed) : frame.speed)
         }
@@ -195,7 +190,6 @@ export function ModelSurface({
   disabled,
   syncing,
   onOpen,
-  onClose,
   refocus,
   change,
   fallback,
@@ -203,35 +197,40 @@ export function ModelSurface({
   retry,
   native,
   children,
-}: PickerProps & { onClose?: () => void }) {
+}: PickerProps) {
   const [open, toggle] = useState(false)
-  const [page, navigate] = useState<'model' | 'list' | 'speed'>('model')
+  const [page, navigate] = useState<'model' | 'list'>('model')
   const [preview, setPreview] = useState<string>()
   const [error, setError] = useState('')
+  const trigger = useRef<HTMLButtonElement>(null)
   const anchor = useRef<HTMLDivElement>(null)
   const keyboard = useRef(false),
     scroll = useRef(0)
   const model = selected(models)
   const levels = effort?.choices.filter((c) => c.value !== 'persistent') || []
-  const persistent = effort?.choices.some((c) => c.value === 'persistent')
-  const previousLevel = useRef<{ model?: string; value: string } | undefined>(undefined)
+  const persistent = levels.length ? effort?.choices.find((c) => c.value === 'persistent') : undefined
+  // One ordinary level per model, shared by model switches and leaving Persistent.
+  const previous = useRef(new Map<string | undefined, string>())
   const level = selected(effort)
-  const chosen = levels.find((c) => c.value === preview) || level
+  const chosen = effort?.choices.find((c) => c.value === preview) || level
   const speedChoice = selected(speed)
-  const fast = speed && speed.choices.find((c) => c.value !== speed.standard)
+  const boosted = speed?.choices.filter((c) => c.value !== speed.standard) ?? []
+  const fast = boosted[0]
+  const multipleSpeeds = boosted.length > 1
   const accelerated = !!(speedChoice && speedChoice.value !== speed?.standard && fast)
   const adjustable = !!(levels.length > 1 || persistent || fast || children)
-  const canList = models.choices.length > 1
+  const canList = !!models && models.choices.length > 1
   const view =
-    error || (!models.choices.length && !children)
+    error || (models && !models.choices.length && !adjustable)
       ? 'status'
-      : page === 'speed' && speed && speed.choices.length > 2
-        ? 'speed'
-        : !adjustable || (canList && (page === 'list' || !model))
-          ? 'list'
-          : 'model'
-  const fixed = !!model && !canList && !adjustable
-  const name = model?.label || fallback || '选择模型'
+      : !adjustable || (canList && (page === 'list' || !model))
+        ? 'list'
+        : 'model'
+  const fixed = (!models || !!model) && !canList && !adjustable
+  const name =
+    model?.label ||
+    fallback ||
+    (models ? '选择模型' : effort ? '思考强度' : speed ? '生成速度' : '模型设置')
   const at = Math.max(
     0,
     levels.findIndex((c) => c.value === chosen?.value),
@@ -245,7 +244,7 @@ export function ModelSurface({
       scroll.current = 0
       navigate('model')
       onOpen?.()
-    } else onClose?.()
+    }
   }
   useLayoutEffect(() => {
     if (open && (disabled || covered || !active || fixed)) setOpen(false)
@@ -254,7 +253,16 @@ export function ModelSurface({
     if (!open) return
     const container = anchor.current
     const list = container?.querySelector<HTMLElement>('.model-options')
-    if (list && view === 'list') list.scrollTop = scroll.current
+    if (list && view === 'list') {
+      list.scrollTop = scroll.current
+      const choice = list.querySelector<HTMLElement>('[aria-pressed=true]')
+      if (choice) {
+        const top = choice.getBoundingClientRect().top - list.getBoundingClientRect().top
+        if (top < 0) list.scrollTop += top
+        else if (top + choice.offsetHeight > list.clientHeight)
+          list.scrollTop += top + choice.offsetHeight - list.clientHeight
+      }
+    }
     // Radix keeps a closing popover mounted through the exit animation.
     // Reopening during that animation skips onOpenAutoFocus.
     if (!keyboard.current && container && !container.contains(document.activeElement))
@@ -269,29 +277,27 @@ export function ModelSurface({
   function apply(kind: 'model' | 'effort' | 'speed', value: string) {
     if (syncing) return
     try {
-      if (kind === 'model' && value === models.value) {
+      if (kind === 'model' && value === models?.value) {
         if (adjustable) navigate('model')
         else setOpen(false)
         return
       }
-      if (kind === 'effort' && level && level.value !== 'persistent')
-        previousLevel.current = { model: models.value, value: level.value }
-      change(kind, value)
+      if (kind !== 'speed' && level && level.value !== 'persistent')
+        previous.current.set(models?.value, level.value)
+      change(kind, value, kind === 'model' ? previous.current.get(value) : undefined)
       setPreview(undefined)
-      if (kind === 'model' && (perModel ? !perModel.some((m) => m.model === value) : !adjustable))
-        setOpen(false)
-      else navigate('model')
+      if (kind === 'model') {
+        const target = models?.choices.find((row) => row.value === value)
+        if (!(target?.adjustable ?? perModel?.some((m) => m.model === value) ?? adjustable))
+          return setOpen(false)
+      }
+      navigate('model')
     } catch (e) {
       setError((e as Error).message)
     }
   }
-  const speedTitle =
-    speed && speed.choices.length > 2
-      ? '生成速度'
-      : fast?.value === 'ultrafast'
-        ? 'Ultrafast'
-        : '快速模式'
-  const trigger = (
+  const speedTitle = multipleSpeeds ? '生成速度' : fast?.value === 'ultrafast' ? 'Ultrafast' : '快速模式'
+  const triggerLabel = (
     <>
       {accelerated &&
         (speedChoice?.value === 'ultrafast' ? (
@@ -308,15 +314,15 @@ export function ModelSurface({
   if (fixed)
     return (
       <span className="model-trigger fixed-model" title={title}>
-        {trigger}
+        {triggerLabel}
       </span>
     )
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
+      <Popover.Trigger asChild ref={trigger}>
         <button
           type="button"
-          aria-label="模型与思考强度"
+          aria-label={models ? '模型与思考强度' : name}
           title={title}
           onPointerDown={() => {
             keyboard.current = false
@@ -328,7 +334,7 @@ export function ModelSurface({
           className="model-trigger"
           disabled={disabled}
         >
-          {trigger}
+          {triggerLabel}
         </button>
       </Popover.Trigger>
       {active && !covered && !disabled && (
@@ -337,7 +343,7 @@ export function ModelSurface({
             side="top"
             align="end"
             sideOffset={7}
-            collisionPadding={10}
+            {...chatMenu(trigger.current)}
             ref={anchor}
             className="model-anchor"
             onPointerDownCapture={() => {
@@ -415,31 +421,31 @@ export function ModelSurface({
                       )}
                     </InlineError>
                   )
-                ) : view === 'list' || view === 'speed' ? (
+                ) : view === 'list' ? (
                   <div
                     className="model-options"
                     ref={smoothList}
                     onScroll={(e) => {
-                      if (view === 'list') scroll.current = e.currentTarget.scrollTop
+                      scroll.current = e.currentTarget.scrollTop
                     }}
                   >
-                    <div className="model-heading">{view === 'list' ? '选择模型' : '生成速度'}</div>
-                    {(view === 'list' ? models.choices : speed?.choices || []).map((c) => (
+                    <div className="model-heading">选择模型</div>
+                    {models?.choices.map((c) => (
                       <button
                         className="model-option"
                         type="button"
                         key={c.value}
-                        aria-pressed={c.value === (view === 'list' ? models.value : speed?.value)}
+                        aria-pressed={c.value === models.value}
                         onClick={(e) => {
-                          if (view === 'list') scroll.current = e.currentTarget.parentElement!.scrollTop
-                          apply(view === 'list' ? 'model' : 'speed', c.value)
+                          scroll.current = e.currentTarget.parentElement!.scrollTop
+                          apply('model', c.value)
                         }}
                       >
                         <span>{c.label}</span>
-                        {c.value === (view === 'list' ? models.value : speed?.value) && <Check />}
+                        {c.value === models.value && <Check />}
                       </button>
                     ))}
-                    {native && view === 'list' && (
+                    {native && (
                       <button
                         type="button"
                         className="native-options"
@@ -454,93 +460,108 @@ export function ModelSurface({
                   </div>
                 ) : (
                   <>
-                    <div className="model-top">
-                      {fast && speed && speedTarget && (
+                    {(models || effort || speed) && (
+                      <div className="model-top">
+                        {fast &&
+                          speed &&
+                          speedTarget &&
+                          (multipleSpeeds ? (
+                            <DropdownMenu.Root modal={false}>
+                              <DropdownMenu.Trigger
+                                className="icon tier"
+                                aria-label="生成速度"
+                                title={'生成速度 · ' + speedChoice?.label}
+                                data-active={accelerated || undefined}
+                              >
+                                {speedChoice?.value === 'ultrafast' ? (
+                                  <ChevronsRight />
+                                ) : (
+                                  <Zap fill={accelerated ? 'currentColor' : 'none'} />
+                                )}
+                              </DropdownMenu.Trigger>
+                              <DropdownMenu.Portal>
+                                <DropdownMenu.Content
+                                  className="menu model-speeds"
+                                  side="top"
+                                  align="start"
+                                  sideOffset={5}
+                                  {...chatMenu(trigger.current)}
+                                  onKeyDown={(e) => e.stopPropagation()}
+                                >
+                                  <DropdownMenu.RadioGroup
+                                    value={speed.value}
+                                    onValueChange={(v) => apply('speed', v)}
+                                  >
+                                    {speed.choices.map((c) => (
+                                      <DropdownMenu.RadioItem key={c.value} value={c.value}>
+                                        {c.label}
+                                        <DropdownMenu.ItemIndicator>
+                                          <Check />
+                                        </DropdownMenu.ItemIndicator>
+                                      </DropdownMenu.RadioItem>
+                                    ))}
+                                  </DropdownMenu.RadioGroup>
+                                </DropdownMenu.Content>
+                              </DropdownMenu.Portal>
+                            </DropdownMenu.Root>
+                          ) : (
+                            <button
+                              type="button"
+                              className="icon tier"
+                              aria-label={speedTitle}
+                              title={accelerated ? '关闭快速模式' : '开启快速模式'}
+                              data-speed={speedTarget}
+                              aria-pressed={accelerated}
+                              onClick={() => apply('speed', speedTarget)}
+                            >
+                              <Zap fill={accelerated ? 'currentColor' : 'none'} />
+                            </button>
+                          ))}
                         <button
+                          className="model-name"
                           type="button"
-                          className="icon tier"
-                          aria-label={speedTitle}
-                          title={
-                            speed.choices.length > 2
-                              ? '生成速度 · ' + speedChoice?.label
-                              : accelerated
-                                ? '关闭快速模式'
-                                : '开启快速模式'
-                          }
-                          data-speed={speed.choices.length === 2 ? speedTarget : undefined}
-                          aria-pressed={accelerated}
-                          onClick={() =>
-                            speed.choices.length > 2 ? navigate('speed') : apply('speed', speedTarget)
-                          }
+                          aria-label={name}
+                          data-first
+                          disabled={!canList}
+                          onClick={() => navigate('list')}
                         >
-                          <Zap fill={accelerated ? 'currentColor' : 'none'} />
+                          {chosen && (
+                            <strong
+                              aria-live="polite"
+                              className="model-strength"
+                              data-persistent={chosen.value === 'persistent' || undefined}
+                            >
+                              {chosen.label}
+                            </strong>
+                          )}
+                          <span className="model-label">
+                            <span>{name}</span>
+                            {canList && <ChevronRight />}
+                          </span>
                         </button>
-                      )}
-                      <button
-                        className="model-name"
-                        type="button"
-                        aria-label={name}
-                        data-first
-                        disabled={!canList}
-                        onClick={() => navigate('list')}
-                      >
-                        {chosen && (
-                          <strong
-                            aria-live="polite"
-                            className="model-strength"
-                            data-persistent={chosen.value === 'persistent' || undefined}
-                          >
-                            {chosen.label}
-                          </strong>
-                        )}
-                        <span className="model-label">
-                          <span>{name}</span>
-                          {canList && <ChevronRight />}
-                        </span>
-                      </button>
-                    </div>
-                    {(levels.length > 1 || persistent) && (
-                      <div className="effort-row">
-                        {levels.length > 1 && (
-                          <EffortSlider
-                            key={models.value}
-                            speed={
-                              !accelerated
-                                ? 'standard'
-                                : speedChoice?.value.toLowerCase() === 'ultrafast'
-                                  ? 'ultrafast'
-                                  : 'fast'
-                            }
-                            steps={levels}
-                            index={chosen?.value === 'persistent' ? levels.length - 1 : at}
-                            current={level?.value}
-                            preview={setPreview}
-                            commit={(value) => apply('effort', value)}
-                          />
-                        )}
-                        {persistent && (
-                          <button
-                            type="button"
-                            className="persistent"
-                            title="持续工作模式"
-                            aria-label="持续工作模式"
-                            aria-pressed={level?.value === 'persistent'}
-                            onClick={() => {
-                              const last = previousLevel.current
-                              const value =
-                                last &&
-                                last.model === models.value &&
-                                levels.some((c) => c.value === last.value)
-                                  ? last.value
-                                  : levels.find((c) => c.value === 'medium')?.value || levels[0]?.value
-                              if (level?.value !== 'persistent') apply('effort', 'persistent')
-                              else if (value) apply('effort', value)
-                            }}
-                          >
-                            <InfinityIcon />
-                          </button>
-                        )}
                       </div>
+                    )}
+                    {(levels.length > 1 || persistent) && (
+                      <EffortSlider
+                        key={models?.value}
+                        speed={
+                          !accelerated
+                            ? 'standard'
+                            : speedChoice?.value.toLowerCase() === 'ultrafast'
+                              ? 'ultrafast'
+                              : 'fast'
+                        }
+                        steps={levels}
+                        index={chosen?.value === 'persistent' ? levels.length : at}
+                        current={level?.value}
+                        persistent={persistent}
+                        reselect={() => {
+                          const last = previous.current.get(models?.value)
+                          return levels.find((c) => c.value === last)?.value ?? levels.at(-1)!.value
+                        }}
+                        preview={setPreview}
+                        commit={(value) => apply('effort', value)}
+                      />
                     )}
                     {children}
                   </>

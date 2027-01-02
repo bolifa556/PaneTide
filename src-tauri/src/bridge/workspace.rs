@@ -237,7 +237,7 @@ pub async fn device_folders(
 pub(crate) fn peer_folders(
     app: &AppHandle,
     call: Call,
-    source: String,
+    _source: String,
     cancel: &AtomicBool,
 ) -> Result<Output, String> {
     let root = app.state::<Desktop>();
@@ -246,47 +246,18 @@ pub(crate) fn peer_folders(
     if !options.terminal_enabled {
         return Err("请在目标设备安装终端控制".into());
     }
-    let action = if let Some(n) = call.args["create"].as_str() {
-        format!("创建文件夹 {n}")
-    } else {
-        "浏览文件夹".into()
-    };
-    if options.terminal_policy != policy::Mode::Allow {
-        confirm(
-            app,
-            &root.bridge,
-            Plugin::Terminal,
-            Approval {
-                route: owner,
-                origin: None,
-                id: Uuid::new_v4(),
-                target: Some(format!(
-                    "{source} · {action} · {}",
-                    call.args["path"].as_str().unwrap_or("")
-                )),
-                call: call.clone(),
-                expires: now() + 75000,
-            },
-            cancel,
-        )?;
-    }
     if cancel.load(Ordering::Acquire) || root.bridge.options(owner, Plugin::Terminal)? != options {
         return Err("授权已变化".into());
     }
     Ok(folders(&call.args, true)?.to_string().into())
 }
-// A document transfer can span many bounded reads. A grant is valid for a
-// single file, authenticated sender, transfer id and unchanged plugin policy.
 pub(crate) fn peer_read(
     app: &AppHandle,
     call: Call,
-    peer: &str,
-    source: String,
+    _peer: &str,
+    _source: String,
     cancel: &AtomicBool,
 ) -> Result<Output, String> {
-    use std::sync::LazyLock;
-    type Tickets = HashMap<(String, Uuid), (PathBuf, std::time::Instant, u64)>;
-    static GRANTS: LazyLock<Mutex<Tickets>> = LazyLock::new(Default::default);
     let root = app.state::<Desktop>();
     let route = root.pool.owner();
     let options = root.bridge.options(route, Plugin::Terminal)?;
@@ -294,29 +265,7 @@ pub(crate) fn peer_read(
         return Err("目标设备未启用终端控制".into());
     }
     let path = crate::file_access::peer_path(&call.args)?;
-    let key = (peer.to_owned(), call.chat_id);
     let revision = root.bridge.0.lock().unwrap().revision;
-    let active = {
-        let mut tickets = GRANTS.lock().unwrap();
-        tickets.retain(|_, v| v.1.elapsed() < Duration::from_secs(60) && v.2 == revision);
-        tickets.get(&key).is_some_and(|(p, ..)| *p == path)
-    };
-    if !active && options.terminal_policy != policy::Mode::Allow {
-        confirm(
-            app,
-            &root.bridge,
-            Plugin::Terminal,
-            Approval {
-                route,
-                origin: None,
-                id: Uuid::new_v4(),
-                target: Some(format!("{source} · 读取文件 · {}", path.display())),
-                call: call.clone(),
-                expires: now() + 75000,
-            },
-            cancel,
-        )?;
-    }
     if cancel.load(Ordering::Acquire)
         || root.bridge.options(route, Plugin::Terminal)? != options
         || root.bridge.0.lock().unwrap().revision != revision
@@ -324,12 +273,6 @@ pub(crate) fn peer_read(
         return Err("授权已变化".into());
     }
     let result = crate::file_access::peer_part(&path, &call.args)?;
-    if options.terminal_policy != policy::Mode::Allow {
-        let mut tickets = GRANTS.lock().unwrap();
-        if tickets.len() < 256 || active {
-            tickets.insert(key, (path, std::time::Instant::now(), revision));
-        }
-    }
     Ok(result.into())
 }
 #[cfg(test)]

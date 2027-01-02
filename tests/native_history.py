@@ -152,6 +152,9 @@ def patches():
     )
     s.update(chunk)
     assert emitted[-1][1]["output"] == "draft"
+    long = "内容" * 150000
+    s.update({**chunk, "content": {"type": "text", "text": long}})
+    assert emitted[-1][1]["output"] == "draft" + long
     update(status="completed", summary=[dict(type="text", text="final")])
     assert emitted[-1][1]["output"] == "final"
     update(status="completed", summary=None)

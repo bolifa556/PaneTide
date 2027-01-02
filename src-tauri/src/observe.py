@@ -1,8 +1,6 @@
 """One pass over this account's detached tmux sockets. Never infer idleness from silence."""
 
-import base64
 import errno
-import gzip
 import json
 import os
 import re
@@ -31,9 +29,8 @@ def query_status(socket_path, threads, packed, *, catalog=False, access_thread=N
             or st.st_mode & 0o077
         ):
             return {}
-        script = gzip.decompress(base64.b64decode(packed)).decode()
         result = subprocess.run(
-            ["node", "--input-type=commonjs", "-e", script],
+            session_command("node", packed),  # noqa: F821 - included by runtime.rs,
             input=json.dumps(
                 {
                     "socket": socket_path,

@@ -17,7 +17,7 @@ export function SessionDetails({
   return (
     <ErrorDetails
       session
-      message={reason}
+      message={issue.detail && issue.detail !== reason ? reason + '\n' + issue.detail : reason}
       headline={headline}
       rows={[
         ['运行设备', device],

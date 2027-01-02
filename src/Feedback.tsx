@@ -1,13 +1,14 @@
 import { Popover } from 'radix-ui'
 import { Ellipsis, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef } from 'react'
+import { chatMenu } from './chat/menuPosition'
 import { CircleAlert, Info, X } from 'lucide-react'
 import { Disclosure } from './Disclosure'
 import { CopyButton } from './chat/CopyButton'
 import { cleanFailure, failureSummary } from './feedbackText'
 import './feedback.css'
 
-export type Detail = [string, string | number | undefined]
+type Detail = [string, string | number | undefined]
 export function ErrorDetails({
   rows = [],
   message,
@@ -19,6 +20,7 @@ export function ErrorDetails({
   session?: boolean
   headline?: string
 }) {
+  const trigger = useRef<HTMLButtonElement>(null)
   const values = rows
     .filter(([, v]) => v !== undefined && v !== '')
     .map(([key, v]) => [key, cleanFailure(v)])
@@ -52,7 +54,7 @@ export function ErrorDetails({
   if (session)
     return (
       <Popover.Root>
-        <Popover.Trigger className="session-more" aria-label="详细信息">
+        <Popover.Trigger ref={trigger} className="session-more" aria-label="详细信息">
           <Ellipsis size={16} />
         </Popover.Trigger>
         <Popover.Portal>
@@ -60,7 +62,7 @@ export function ErrorDetails({
             side="top"
             align="end"
             sideOffset={6}
-            collisionPadding={10}
+            {...chatMenu(trigger.current)}
             className="feedback-more pt-session-info"
             aria-label="详细信息"
           >

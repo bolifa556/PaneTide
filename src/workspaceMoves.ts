@@ -16,7 +16,7 @@ export function serverMatches(w: Workspace, server?: Connection) {
 
 // Grouping never changes the execution target. A matching path on another
 // device is a different workspace, even if both machines have the same name.
-export function sameRoot(w: Workspace, p: Project) {
+function sameRoot(w: Workspace, p: Project) {
   if (!p.path || w.path !== p.path) return false
   return p.device
     ? w.kind === 'device' && w.id === p.device

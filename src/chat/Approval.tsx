@@ -1,4 +1,4 @@
-import { useState, useRef, useLayoutEffect, useMemo, type ReactNode } from 'react'
+import { useState, useRef, useMemo, type ReactNode } from 'react'
 import {
   ChevronDown,
   ChevronLeft,
@@ -10,8 +10,9 @@ import {
   MessageCircleQuestion,
   LoaderCircle,
 } from 'lucide-react'
+import { chatMenu } from './menuPosition'
 import { DropdownMenu } from 'radix-ui'
-import './approval.css'
+import { useApprovalPreview } from './ApprovalPreview'
 type Question = {
   id: string
   question: string
@@ -30,7 +31,7 @@ export type Decision = {
   cwd?: string | null
   toolId?: string
   networkHost?: string
-  changes?: { path: string; diff: string; truncated?: boolean }[]
+  changes?: { path: string; diff: string }[]
   reason?: string
   diff?: string
   title?: string
@@ -45,33 +46,7 @@ export type Decision = {
     persistent?: boolean
   }[]
 }
-function Preview({ text }: { text: string }) {
-  const pre = useRef<HTMLPreElement>(null)
-  const [long, measure] = useState(false)
-  const [open, toggle] = useState(false)
-  useLayoutEffect(() => {
-    const el = pre.current!
-    const resize = new ResizeObserver(() =>
-      measure(el.scrollHeight > parseFloat(getComputedStyle(el).lineHeight) * 3 + 1),
-    )
-    resize.observe(el)
-    return () => resize.disconnect()
-  }, [text])
-  return (
-    <div className="approval-preview">
-      <pre ref={pre} dir="ltr" data-open={open}>
-        {text}
-      </pre>
-      {long && (
-        <button aria-expanded={open} onClick={() => toggle(!open)}>
-          {open ? '收起' : '展开'}
-        </button>
-      )}
-    </div>
-  )
-}
-
-function FileDiff({ diff, path, truncated }: { diff: string; path?: string; truncated?: boolean }) {
+function FileDiff({ diff, path }: { diff: string; path?: string }) {
   const [added, removed] = useMemo(() => {
     let a = 0,
       b = 0
@@ -88,7 +63,6 @@ function FileDiff({ diff, path, truncated }: { diff: string; path?: string; trun
         {path || '查看更改'} <span>+{added}</span> <span>−{removed}</span>
       </summary>
       <pre dir="ltr">{diff}</pre>
-      {truncated && <small>仅显示部分更改</small>}
     </details>
   )
 }
@@ -172,6 +146,8 @@ function Approval({
     }) ?? true
   const [pending, set] = useState(false)
   const [review, setReview] = useState<number>()
+  const { toggle, preview } = useApprovalPreview(r.text, active && review == null)
+  const menuTrigger = useRef<HTMLButtonElement>(null)
   const choices: NonNullable<Decision['choices']> = r.choices || [
     { label: r.questions?.length ? '跳过' : '拒绝', allow: false, index: 0 },
     { label: r.questions?.length ? '提交' : '允许一次', allow: true, index: 1, primary: true },
@@ -236,6 +212,7 @@ function Approval({
           {host && ' · ' + host}
           {question && ' · ' + origin}
         </span>
+        {!rule && toggle}
         {pager}
       </div>
       <div className="approval-body">
@@ -257,7 +234,7 @@ function Approval({
                 {folder}
               </div>
             )}
-            {r.text && <Preview text={r.text} />}
+            {preview}
             {r.changes?.map((change, i) => (
               <FileDiff key={i} {...change} />
             ))}
@@ -353,6 +330,7 @@ function Approval({
               {!!more.length && active && (
                 <DropdownMenu.Root modal={false}>
                   <DropdownMenu.Trigger
+                    ref={menuTrigger}
                     disabled={pending || paused}
                     data-primary={primary ? true : undefined}
                     aria-label="更多审批选项"
@@ -363,9 +341,9 @@ function Approval({
                   <DropdownMenu.Portal>
                     <DropdownMenu.Content
                       className="menu approval-options"
+                      {...chatMenu(menuTrigger.current)}
                       side="top"
                       align="end"
-                      collisionPadding={10}
                       sideOffset={6}
                     >
                       {more.map((c) => (

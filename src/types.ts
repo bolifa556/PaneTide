@@ -124,6 +124,7 @@ export type ServerRegistration = {
   programs: Record<string, Agent>
 }
 export type Connection = {
+  hostSystem?: import('./serverInfo').HostSystem
   registration?: ServerRegistration
   quotaSnapshot?: Record<string, import('./agentInfo').Quota>
   unavailable?: string[]

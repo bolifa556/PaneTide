@@ -140,9 +140,9 @@ export const defaults: Look = {
   lastWall: 0,
   motion: true,
 }
-export const defaultScene = (theme: number) => (theme < 3 ? theme : 3)
-export const measures = { medium: 640, standard: 736, wide: 912 }
-export const spacing = { compact: 1.4, standard: 1.6, relaxed: 1.85 }
+const defaultScene = (theme: number) => (theme < 3 ? theme : 3)
+const measures = { medium: 640, standard: 736, wide: 912 }
+const spacing = { compact: 1.4, standard: 1.6, relaxed: 1.85 }
 export function restoreLook(old: Partial<Look> & { compact?: boolean }): Look {
   const { compact, ...rest } = old
   const value = { ...defaults, ...rest }

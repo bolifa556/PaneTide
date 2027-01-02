@@ -161,6 +161,43 @@ pub async fn reserve_server(state: State<'_, Desktop>, id: Uuid) -> Result<(), S
     })
     .await
 }
+// An application round trip over the already authenticated SSH master.
+// Never attempt login or change the connection state to measure latency.
+pub(crate) fn probe_ssh(target: &crate::ssh::Target) -> Result<u64, String> {
+    if !target.control.as_ref().is_some_and(|m| m.usable()) {
+        return Err("SSH 通道不可用".into());
+    }
+    let start = std::time::Instant::now();
+    let reply = target.run_bounded("printf '\nPT_READY\n'", Vec::new(), 5)?;
+    if !reply.lines().any(|s| s.trim() == "PT_READY") {
+        return Err("未收到服务器响应".into());
+    }
+    Ok((start.elapsed().as_millis() as u64).max(1))
+}
+
+#[tauri::command]
+pub async fn server_ping(state: Scope) -> Result<u64, String> {
+    blocking(move || {
+        let target = state
+            .session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|a| a.conn.target.clone())
+            .or_else(|| {
+                state
+                    .direct
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|(t, _)| t.clone())
+            })
+            .ok_or("服务器未连接")?;
+        probe_ssh(&target)
+    })
+    .await
+}
+
 // Check the local master only. A nonzero command or PTY exit never proves a broken transport.
 #[tauri::command]
 pub fn ssh_alive(state: Scope) -> Option<bool> {

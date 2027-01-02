@@ -14,10 +14,14 @@ import { restoreQuestions, restoreDetails, reconcileAcp } from './recent'
 import { TurnLog, type Entry } from './turnLog'
 import { Edits, expand, adjust, type Paste, type Selection } from './editing'
 import { Delivery, type Letter } from './delivery'
+import { ToolOutputs } from './toolOutput'
 import type { ModelCatalog } from '../catalog'
 
 export type Capabilities = {
   occurrences?: boolean
+  itemOutput?: boolean
+  stepModel?: boolean
+  compact?: boolean
   resumeInterrupted?: boolean
   recoverable?: boolean
   nativeDelete?: boolean
@@ -50,10 +54,13 @@ export type Packet = Entry &
     type: string
     unread?: boolean
     ownerDevice?: string
+    applied?: boolean
+    version?: number
+    manage?: boolean
     external?: boolean
     authoritative?: boolean
     matches?: { id: string; snippet: string; turn?: string }[]
-    queue?: { id: string; requestId?: string; text: string }[]
+    queue?: { id: string; requestId?: string; text: string; editable?: boolean }[]
     guide?: string
     elapsedMs?: number
     token?: string
@@ -143,9 +150,13 @@ export class Room {
   issue?: import('./sessionStatus').SessionIssue
   modelWait: 'loading' | 'unavailable' | 'restart' | '' = ''
   transport = 0
-  nativeQueue: NonNullable<Packet['queue']> = []
+  stepRequest?: string
+  nativeQueue: (NonNullable<Packet['queue']>[number] & { revision?: string })[] = []
+  queueVersion?: number
+  queueRequest?: string
   search?: { id: string; accept: (hits: NonNullable<Packet['matches']>) => void }
   nativeBusy = false
+  manualCompact?: 'pending' | 'running'
   readRevision?: string
   resuming = false
   retrying = ''
@@ -225,8 +236,8 @@ export class Room {
   private changes = new Map<string, string>()
   private applying?: { key: string; value: string; write: (cmd: Command) => void }
   get displayedControls() {
-    const c = this.controls
-    if (!c || !this.applying) return c
+    const c = this.controls ?? this.previousControls
+    if (!c || !this.changes.size) return c
     return {
       ...c,
       saving: false,
@@ -238,7 +249,7 @@ export class Room {
   }
   get displayedSettings() {
     const s = this.settings
-    if (!s || !this.applying) return s
+    if (!s || !this.changes.size) return s
     return {
       ...s,
       applying: false,
@@ -248,9 +259,11 @@ export class Room {
   }
   selectConfig(key: string, value: string, write: (cmd: Command) => void) {
     this.changes.set(key, value)
-    if (!this.applying) this.flushConfig(write)
+    this.flushConfig(write)
   }
-  private flushConfig(write: (cmd: Command) => void) {
+  flushConfig(write: (cmd: Command) => void) {
+    if (this.applying || this.busy || this.locked || !this.loaded || (!this.settings && !this.controls))
+      return
     for (const [key, value] of this.changes) {
       const s = this.settings
       const f = this.controls?.fields.find((field) => idOf(field) === key)
@@ -300,6 +313,10 @@ export class Room {
       : undefined
   }
   private older?: TurnLog
+  private outputCache?: ToolOutputs
+  get outputs() {
+    return (this.outputCache ??= new ToolOutputs())
+  }
   transcript = new TurnLog()
   // Only an explicit send can survive an idle reconnect. A dispatched
   // request belongs exclusively to Delivery (and can become uncertain).
@@ -312,8 +329,7 @@ export class Room {
       !this.waiting &&
       !this.delivery.pending &&
       !this.wakeLetter &&
-      !this.requested &&
-      !this.resumeTurn &&
+      !this.nativeBusy &&
       !!(this.everLoaded || this.transcript.size)
     )
   }
@@ -398,7 +414,10 @@ export class Room {
     })
   }
   reset(phase: 'closed' | 'opening') {
-    this.cancelConfig()
+    this.outputCache?.clear()
+    this.outputCache = undefined
+    this.stepRequest = this.queueRequest = this.queueVersion = undefined
+    this.applying = undefined
     this.handoff = false
     this.pageReady?.(false)
     if (this.guidance) this.guidance = undefined
@@ -416,6 +435,7 @@ export class Room {
     this.transport = 0
     this.resumeOnly = false
     this.nativeBusy = this.resuming = false
+    this.manualCompact = undefined
     this.readRevision = undefined
     this.retrying = this.failure = ''
     this.thinking = undefined
@@ -431,7 +451,7 @@ export class Room {
     this.notice = ''
     this.skills = undefined
     this.descriptions = undefined
-    // Keep the last model/permissions visible (disabled) while reconnecting.
+    // Keep the last selection visible while reconnecting.
     // Only a new "loaded" packet may re-enable sending and replace capabilities.
     if (this.settings?.applying) this.settings = { ...this.settings, applying: false }
     this.fetching = false
@@ -472,10 +492,28 @@ export class Room {
       case 'occurrences':
         if (this.search && this.search.id === p.requestId && p.matches) this.search.accept(p.matches)
         break
-      case 'nativeQueue':
-        this.nativeQueue = p.queue ?? []
-        for (const row of this.nativeQueue) this.delivery.reconcile(row.requestId)
+      case 'stepSettings':
+        if (this.stepRequest === p.requestId && this.turn === p.turnId) {
+          this.stepRequest = undefined
+          if (!p.applied) this.notice = '本轮仍使用原模型设置，新选择将在下一轮生效'
+        }
         break
+      case 'queueReceipt':
+        if (this.queueRequest === p.requestId) this.queueRequest = undefined
+        break
+      case 'nativeQueue': {
+        if (p.version != null && this.queueVersion != null && p.version < this.queueVersion) break
+        this.queueVersion = p.manage ? p.version : undefined
+        const previous = new Map(this.nativeQueue.map((row) => [row.id, row]))
+        this.nativeQueue = (p.queue ?? []).map((row) => {
+          this.delivery.reconcile(row.requestId)
+          const old = previous.get(row.id)
+          return old?.revision != null && old.text === row.text && row.editable
+            ? { ...row, revision: old.revision }
+            : row
+        })
+        break
+      }
       case 'nativeState':
         this.nativeBusy = p.state === 'active'
         break
@@ -627,9 +665,19 @@ export class Room {
         this.turn = p.turnId
         break
       }
+      case 'interaction':
+      case 'patch':
       case 'output':
       case 'delta':
       case 'item':
+        if (
+          p.kind === 'contextCompaction' &&
+          this.manualCompact &&
+          !this.refreshing &&
+          !this.older &&
+          (!this.turn || p.turnId === this.turn)
+        )
+          this.manualCompact = 'running'
         if (!this.refreshing && !this.older && p.type === 'item' && p.kind === 'userMessage') {
           const key =
             p.requestId ||
@@ -701,6 +749,8 @@ export class Room {
       case 'done':
         if (p.turnId && this.turn && p.turnId !== this.turn) break
         this.nativeBusy = false
+        this.manualCompact = undefined
+        this.stepRequest = undefined
         this.outgoing.clear()
         if (this.launch?.dispatched) this.launch = undefined
         this.stopping = false
@@ -726,6 +776,11 @@ export class Room {
           !!p.turnId && this.lastDone !== p.turnId && !this.busy,
         )
       case 'notice':
+        if (p.op === 'compact') {
+          if (this.manualCompact === 'pending') this.manualCompact = undefined
+          if (p.capabilities?.compact === false) this.caps = { ...this.caps, compact: false }
+        }
+        if (p.op === 'queue' && this.queueRequest === p.requestId) this.queueRequest = undefined
         if (p.op === 'edit' && p.requestId) {
           if (this.editing?.request === p.requestId && !p.uncertain) {
             this.editing = { ...this.editing, request: undefined, error: p.message || '消息未修改' }

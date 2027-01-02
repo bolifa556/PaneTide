@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event'
 import { Continuation, transferOf, runtimeId } from './chat/continuation'
 import { Exchanges, selectedChats } from './chat/consultation'
 import { referenceLines } from './chat/context'
@@ -178,7 +179,14 @@ export default function Conversation({
   const receive = useRef<((data: Uint8Array) => void) | null>(null)
   const [expanded, zoom] = useState(false)
   const [sideOpen, openSide] = useState(false)
-  const [sides, setSides] = useState<Side[]>([])
+  const [removedSides] = useState(
+    () => new Set(model.saved.removals.flatMap((m) => (m.root === raw(id) && m.side ? [m.side] : []))),
+  )
+  const [sideRows, setSides] = useState<Side[]>([])
+  const sides = useMemo(
+    () => sideRows.filter((row) => !removedSides.has(row.id)),
+    [sideRows, removedSides],
+  )
   const [selected, select] = useState<Side>({ id: '', name: '' })
   const [tabs, setTabs] = useState<string[]>([])
   const counter = useRef(0)
@@ -345,6 +353,15 @@ export default function Conversation({
   // A peer without a process of its own checks the current writer through
   // the paired host. A read-only native Desktop session has a channel and
   // cannot be claimed. A stale click must never close a newer writer.
+  const journalChanged = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    const watch = listen<string>('journal-changed', ({ payload }) => {
+      if (payload === historyKey(id) && main.locked) journalChanged.current?.()
+    })
+    return () => {
+      void watch.then((stop) => stop())
+    }
+  }, [id, main])
   const stationClaim = useRef<(() => void) | undefined>(undefined)
   const pendingHandoff = !!main.wakeLetter
   const detached = !channel.current
@@ -356,7 +373,8 @@ export default function Conversation({
     let active = true,
       timer = 0,
       generation: string | undefined
-    const check = async (claim = false) => {
+    let lastPull = 0
+    const check = async (claim = false, changed = false) => {
       clearTimeout(timer)
       if (!active || channel.current || !main.locked || (!claim && main.lease === 'claiming')) return
       if (claim && !generation) {
@@ -387,11 +405,12 @@ export default function Conversation({
           reconnect()
           return
         }
-        if (main.lease !== result.state) {
+        if (main.lease !== result.state || changed || Date.now() - lastPull > 30000) {
+          lastPull = Date.now()
           main.lease = result.state === 'released' ? 'closed' : result.state
           redraw()
           if (main.lease === 'idle' || main.lease === 'busy')
-            void syncHistory(id)
+            await syncHistory(id)
               .then(async (changed) => {
                 if (!active || (!changed && main.transcript.size)) return
                 const page = await historyPage(id)
@@ -418,6 +437,7 @@ export default function Conversation({
       if (active && main.lease !== 'closed')
         timer = window.setTimeout(() => void check(), main.lease === 'busy' ? 3000 : 8000)
     }
+    journalChanged.current = () => void check(false, true)
     stationClaim.current = () => void check(true)
     main.lease = undefined
     void check()
@@ -425,6 +445,7 @@ export default function Conversation({
       active = false
       clearTimeout(timer)
       stationClaim.current = undefined
+      journalChanged.current = undefined
     }
   }, [
     personalLock,
@@ -581,6 +602,7 @@ export default function Conversation({
       if (readOnlySides) return
       key = 'draft:' + crypto.randomUUID()
     }
+    if (removedSides.has(key)) return
     const r = rooms.get(key)
     if (readOnlySides) {
       if (
@@ -913,6 +935,7 @@ export default function Conversation({
           r.locked ||
           r.stopping ||
           r.resuming ||
+          !!r.manualCompact ||
           (r.nativeBusy && !r.busy) ||
           !!r.editing ||
           !!r.retrying ||
@@ -1168,15 +1191,19 @@ export default function Conversation({
       conn = crypto.randomUUID()
     const decoder = new TextDecoder()
     channel.current = conn
-    const releaseControls = watchControls(
+    const controlEvents = watchControls(
       conn,
       execution,
       model.servers.get(slot)?.c.device.route,
       station,
       rooms,
     )
+    // ACP and app-server can deliver individual results up to 44/48 MiB.
+    // Join a split JSON line once. Resplitting its growing prefix per chunk
+    // made large patches quadratic, and the old 16 MiB guard closed the chat.
     let alive = true,
-      buffer = ''
+      buffered = 0
+    const parts: string[] = []
     const resume = () => {
       if (alive && main.transport === 4) void invoke('resume_transport', { id: conn }).catch(() => {})
     }
@@ -1294,6 +1321,9 @@ export default function Conversation({
         if (alive && String(e).includes('另一台设备已更新')) live.current.setToast(String(e))
       }
     }
+    journalChanged.current = () => {
+      if (alive && main.locked) void pullHistory()
+    }
     // Let native startup run in parallel with journal retrieval. Only hold
     // replay completion, otherwise a fast, partial ACP load can overwrite a
     // complete journal arriving a moment later from another device.
@@ -1340,6 +1370,11 @@ export default function Conversation({
         .catch((e) => live.current.setToast(String(e)))
     }
     function consume(p: Packet) {
+      if (
+        (p.target && removedSides.has(p.target)) ||
+        ((p.type === 'selected' || p.type === 'sideChanged') && removedSides.has(p.id))
+      )
+        return
       if (hydrating && (deferred.length || ['historyEnd', 'modelsPending', 'loaded'].includes(p.type))) {
         deferred.push(p)
         return
@@ -1558,7 +1593,7 @@ export default function Conversation({
         return redraw()
       }
       if (p.type === 'sides') {
-        const list = p.rows || []
+        const list = (p.rows || []).filter((row: Side) => !removedSides.has(row.id))
         counter.current = Math.max(counter.current, list.length)
         for (const row of list) {
           const r = rooms.all.get(row.id)
@@ -1574,17 +1609,12 @@ export default function Conversation({
       }
       if (p.type === 'notice' && p.op === 'sides') restoreTabs((t) => (t === 'loading' ? 'done' : t))
       if (p.type === 'sideChanged') {
-        if (p.action === 'delete') writer.removeRoom(p.id)
-        else
-          writer.metadata(p.id, { archived: p.action === 'archive', name: rooms.all.get(p.id)?.title })
+        writer.metadata(p.id, { archived: p.action === 'archive', name: rooms.all.get(p.id)?.title })
         const r = rooms.all.get(p.id)
-        if (r && (p.action === 'delete' || p.action === 'archive')) {
+        if (r && p.action === 'archive') {
           live.current.taskAlerts.forget(id, r.key)
           setTabs((old) => old.filter((k) => k !== p.id))
-          if (p.action === 'delete') {
-            memory.forgetRoom(r.key)
-            rooms.forget(r)
-          } else r.reset('closed')
+          r.reset('closed')
           if (current.current === p.id) {
             openSide(false)
             current.current = ''
@@ -1700,6 +1730,14 @@ export default function Conversation({
       if (p.side && !p.target) return
       const r = p.side ? rooms.all.get(p.target!) : main
       if (!r) return
+      if (p.type === 'itemOutput') {
+        const entry = r.outputs.receive(p, r.transcript)
+        if (entry) {
+          writer.track(r, entry)
+          redraw()
+        }
+        return
+      }
       if (p.type === 'nativeReadState') {
         r.readRevision = p.unread ? p.token : undefined
         if (!p.side)
@@ -1779,6 +1817,7 @@ export default function Conversation({
       const retrying = r.retrying
       const completed =
         p.type === 'done' && p.status === 'completed' && p.turnId && r.turn === p.turnId && r.busy
+      controlEvents.reconcile(r, p)
       if (r.control) advanceControl(r, p)
       if (r.receive(p, r.log, memory) && r === main) {
         saveSelection()
@@ -1790,6 +1829,8 @@ export default function Conversation({
         ((p.type === 'permission' && p.confirmed) || (p.type === 'controls' && !p.saving))
       )
         saveSelection()
+      if (p.type === 'done' || p.type === 'loaded' || p.type === 'controls')
+        r.flushConfig((cmd) => write(cmd, r))
       exchanges.observe(r, p)
       writer.track(r, p)
       if (chat.agent === 'codex' && r.more && ['loaded', 'done'].includes(p.type)) {
@@ -1879,10 +1920,11 @@ export default function Conversation({
       if (!alive) return
       const released = locked && (gaveUpControl || main.lease === 'closed')
       alive = false
+      journalChanged.current = undefined
       stopWatching()
       inspection.current = undefined
       exchanges.close()
-      releaseControls()
+      controlEvents.close()
       for (const r of rooms.all.values()) settleControl(r)
       window.removeEventListener('online', resume)
       window.removeEventListener('panetide:resume-connections', resume)
@@ -1918,11 +1960,20 @@ export default function Conversation({
       if (!alive) return
       noteTraffic(slot)
       try {
-        buffer += decoder.decode(chunk, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop()!
-        if (buffer.length > 16 * 1024 * 1024) throw Error()
-        for (const line of lines) consume(JSON.parse(line))
+        const lines = decoder.decode(chunk, { stream: true }).split('\n')
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i]
+          buffered += line.length
+          if (buffered > 64 * 1024 * 1024) throw Error()
+          if (i === lines.length - 1) {
+            if (line) parts.push(line)
+            break
+          }
+          if (parts.length) parts.push(line)
+          const packet = parts.length ? parts.join('') : line
+          parts.length = buffered = 0
+          consume(JSON.parse(packet))
+        }
         void invoke('ack_terminal', { id: conn, bytes: chunk.byteLength, active: activeTurn }).catch(
           () => {},
         )
@@ -1942,9 +1993,17 @@ export default function Conversation({
         window.dispatchEvent(new CustomEvent('panetide:ssh-check', { detail: slot }))
       if (
         [0, 85, 87, 255].includes(code) &&
-        main.quietIdle &&
-        !activeTurn &&
-        !Array.from(rooms.all.values()).some((r) => r.wakeLetter || r.delivery.rows.length)
+        (main.loaded || main.everLoaded || main.transcript.size > 0) &&
+        !first.current &&
+        !Array.from(rooms.all.values()).some(
+          (r) =>
+            r.busy ||
+            r.waiting ||
+            r.launch ||
+            r.wakeLetter ||
+            r.delivery.pending ||
+            r.delivery.rows.length,
+        )
       ) {
         close()
         live.current.activity.set(id, 'idle')
@@ -1965,7 +2024,7 @@ export default function Conversation({
         return
       }
       if (startup && !main.transcript.size) main.requested = true
-      const result = sessionExit(code, agent, startup?.op, startup?.rpcCode)
+      const result = sessionExit(code, agent, startup?.op, startup?.rpcCode, startup?.message)
       if (continuity && [77, 81, 83].includes(code))
         return rejectSwitch('原生会话无法安全恢复，请转换为新对话')
       close(result.message, result.setup, result.locked)
@@ -2398,6 +2457,34 @@ export default function Conversation({
               tabs={tabs.map(viewRow)}
               current={shell ? terminalTab.id : selected.id}
               closeTab={closeTab}
+              removeSide={
+                readOnlySides &&
+                (main.locked ||
+                  !!external ||
+                  chat.agent !== 'codex' ||
+                  (connected && !disconnected && !main.transport))
+                  ? undefined
+                  : (key) => {
+                      if (
+                        !key ||
+                        temporary(key) ||
+                        key === terminalTab.id ||
+                        viewRow(key).busy ||
+                        viewRow(key).waiting
+                      )
+                        return
+                      removedSides.add(key)
+                      model.removeSide(chat, key)
+                      writer.removeRoom(key)
+                      model.taskAlerts.forget(id, key)
+                      memory.forgetRoom(key)
+                      if (tabs.includes(key)) closeTab(key)
+                      const room = rooms.all.get(key)
+                      if (room) rooms.forget(room)
+                      setSides((old) => old.filter((s) => s.id !== key))
+                      if (!readOnlySides) write({ op: 'side', action: 'release', id: key })
+                    }
+              }
               agents={Array.from(workers.values())}
               switchTo={chooseSide}
               inspect={() => {

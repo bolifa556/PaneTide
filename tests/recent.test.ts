@@ -19,7 +19,8 @@ const rows: Entry[] = [
 ]
 test('recent transcript previews only carry bounded display text scoped to one account and instance', () => {
   const value = previewText(new TurnLog(rows), identity)
-  expect(value).not.toMatch(/hidden-output|never-keep-image|editable|t-1|pwd/)
+  expect(value).not.toMatch(/hidden-output|never-keep-image|editable|t-1/)
+  expect(value).toContain('pwd')
   expect(readPreview(value, identity + 'x')).toBeUndefined()
   const recovered = readPreview(value, identity)!
   expect(recovered.size).toBe(4)
@@ -28,8 +29,25 @@ test('recent transcript previews only carry bounded display text scoped to one a
   expect(
     previewText(new TurnLog([{ ...rows[0], text: 'token: abc', kind: 'commandExecution' }]), identity),
   ).toBe('')
-  for (const text of ['api_key: private', 'A'.repeat(100000)])
-    expect(previewText(new TurnLog([{ ...rows[0], text }]), identity)).toBe('')
+  expect(previewText(new TurnLog([{ ...rows[0], text: 'api_key: sample' }]), identity)).toContain(
+    'api_key: sample',
+  )
+  expect(previewText(new TurnLog([{ ...rows[0], text: 'A'.repeat(100000) }]), identity)).toBe('')
+})
+test('interaction text survives a replay of the same command only', () => {
+  const row = {
+    kind: 'commandExecution',
+    id: 'shell',
+    turnId: 'turn',
+    text: 'read',
+    status: 'completed',
+  }
+  const prior = new TurnLog([{ ...row, stdin: 'line1\nline2\n', toolInput: '--flag=demo' }])
+  const read = (input: Entry) => restoreDetails(prior, new TurnLog([input])).item('shell')
+  expect(read(row)?.stdin).toBe('line1\nline2\n')
+  expect(read(row)?.toolInput).toBe('--flag=demo')
+  expect(read({ ...row, turnId: 'another' })?.stdin).toBeUndefined()
+  expect(read({ ...row, text: 'other' })?.stdin).toBeUndefined()
 })
 test('a live replay supersedes a preview and ambiguous replies cannot inherit questions', () => {
   const local = readPreview(previewText(new TurnLog(rows), identity), identity)!

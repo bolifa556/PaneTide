@@ -6,7 +6,7 @@ import type { Agent } from './types'
 import { HostForm } from './HostForm'
 import { NetworkSettings } from './NetworkSettings'
 import { Remote } from './Remote'
-import { Servers, SyncedServer, sharedHost } from './Servers'
+import { Servers } from './Servers'
 import { Login } from './Login'
 import { smoothList } from './wheel'
 import { useCallback, useRef, useLayoutEffect, useState, useEffect } from 'react'
@@ -246,11 +246,7 @@ export function Settings({ m, b }: { m: Model; b: Bridge }) {
             station ? (
               <MachineDetail m={m} d={station} add={add} />
             ) : detail ? (
-              !m.servers.get(m.scope) && (m.scope.startsWith('server:') || sharedHost(m, m.scope)) ? (
-                <SyncedServer m={m} />
-              ) : (
-                <Remote key={m.scope} m={m} b={b} add={add} />
-              )
+              <Remote key={m.scope} m={m} b={b} add={add} />
             ) : (
               <Machine m={m} />
             )

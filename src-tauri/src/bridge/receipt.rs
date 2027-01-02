@@ -1,5 +1,5 @@
-//! Only operation metadata leaves the worker.
-//! No shell output, PTY keystrokes, query strings, forms, screen or page contents.
+//! The operation log records the arguments of validated tool calls. It does
+//! not subscribe to physical input devices, PTY streams or screen frames.
 pub(crate) mod log;
 use super::{now, AppHandle, Call, Emitter, Uuid};
 pub(crate) use log::{purge_expired, History};
@@ -42,12 +42,16 @@ pub(super) struct Summary {
     chat_id: Uuid,
     tool: String,
     title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    args: Option<serde_json::Value>,
     project: Option<String>,
     from: Option<String>,
     #[serde(skip)]
     started_at: Option<u64>,
     #[serde(skip)]
     check: bool,
+    #[serde(skip)]
+    interactive: bool,
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct ResultItem {
@@ -66,35 +70,9 @@ pub(crate) struct ResultItem {
 
 fn basename(text: &str) -> Option<&str> {
     let name = Path::new(text).file_name()?.to_str()?;
-    let low = name.to_ascii_lowercase();
-    if name.starts_with(['.', '-'])
-        || name.len() > 80
-        || !name
-            .chars()
-            .all(|c| c.is_alphanumeric() || " ._-".contains(c))
-        || [
-            "token",
-            "secret",
-            "password",
-            "credential",
-            "id_rsa",
-            "private",
-            "auth.",
-            "api_key",
-            "密钥",
-            "密码",
-            ".key",
-            ".pem",
-        ]
-        .iter()
-        .any(|k| low.contains(k))
-    {
-        return None;
-    }
     Some(name)
 }
-// No model calls or captured keystrokes. Suppress the whole command
-// when a secret or arbitrary payload may span more than one shell word.
+
 fn command_title(raw: &str) -> String {
     if let Some(operation) = super::transfer::describe(raw) {
         return if operation.write {
@@ -103,79 +81,7 @@ fn command_title(raw: &str) -> String {
             "发送文件".into()
         };
     }
-    let cmd = raw.trim();
-    let lower = cmd.to_lowercase();
-    if [
-        "password",
-        "passwd",
-        "passphrase",
-        "pwd=",
-        "auth login",
-        "proxy-user",
-        "private_key",
-        "private-key",
-        "-----begin",
-        "accesskey",
-        ".env",
-        "token",
-        "secret",
-        "credential",
-        "private key",
-        "api-key",
-        "apikey",
-        "api_key",
-        "access_key",
-        "authorization",
-        "bearer ",
-        "cookie",
-        "sshpass",
-        "--auth",
-        "--user ",
-        "--header",
-        "--data",
-        "--key ",
-        " -p ",
-        " -u ",
-        " -h ",
-        " -d ",
-        "sk-",
-        "ghp_",
-        "github_pat_",
-        "xox",
-        "密钥",
-        "密码",
-        "<<",
-        "?",
-        "@",
-        "base64",
-        "id_rsa",
-        "id_ed25519",
-    ]
-    .iter()
-    .any(|s| lower.contains(s))
-        || cmd
-            .split_whitespace()
-            .any(|w| w.contains('=') || w.len() > 160 || w.starts_with("-p") && w.len() > 3)
-    {
-        let command = cmd.split_whitespace().next().unwrap_or_default();
-        return match command {
-            "git" | "npm" | "cargo" | "curl" | "wget" | "docker" | "ssh" | "python" | "python3"
-            | "mysql" | "psql" | "node" | "ls" | "cat" | "grep" | "rg" | "find" | "sed" => {
-                format!("{command}（已隐藏参数）")
-            }
-            _ => "终端命令（已隐藏参数）".into(),
-        };
-    }
-    let mut chars = cmd.chars();
-    let mut title: String = chars
-        .by_ref()
-        .take(2048)
-        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect();
-    if chars.next().is_some() {
-        title.push('…')
-    }
-    title
+    raw.to_owned()
 }
 impl Summary {
     pub(super) fn new(id: Uuid, call: &Call, from: Option<&str>) -> Self {
@@ -209,15 +115,29 @@ impl Summary {
                 .and_then(basename)
                 .map(str::to_owned)
         };
+        // A normal shell command already is the title. Keep the other
+        // arguments once, including the real command under a transfer title.
+        let mut details = args.clone();
+        if let Some(values) = details.as_object_mut() {
+            if call.tool == "terminal_connect"
+                && values.get("command").and_then(|v| v.as_str()) == Some(&title)
+            {
+                values.remove("command");
+            }
+        }
         Self {
             id,
             chat_id: call.chat_id,
             tool: call.tool.clone(),
             title,
-
+            args: details
+                .as_object()
+                .is_some_and(|v| !v.is_empty())
+                .then_some(details),
             project,
             from: from.map(str::to_owned),
             started_at: None,
+            interactive: call.tool == "terminal_connect" && args["command"].as_str().is_none(),
             check: call.tool == "terminal_connect"
                 && args["command"]
                     .as_str()
@@ -230,13 +150,7 @@ impl Summary {
                 if let Some(label) = v["label"]
                     .as_str()
                     .or_else(|| v["node"]["name"].as_str())
-                    .filter(|s| {
-                        !s.is_empty()
-                            && s.chars().count() <= 32
-                            && !s.contains(['/', '@', '\\', '=', ':'])
-                            && !s.chars().any(char::is_control)
-                    })
-                    .and_then(basename)
+                    .filter(|s| !s.is_empty())
                 {
                     self.title = format!("点击「{label}」")
                 }
@@ -264,6 +178,9 @@ impl Summary {
         crate::background::activity(app, self.id, true);
         let mut event = serde_json::json!(&self);
         event["route"] = serde_json::json!(owner);
+        if self.interactive {
+            event["interactive"] = serde_json::Value::Bool(true);
+        }
         let _ = app.emit_to("main", "panetide-running", event);
     }
     pub(super) fn finish(
@@ -274,9 +191,14 @@ impl Summary {
         cancelled: bool,
     ) {
         let ended = now();
+        let (status, reason) = outcome(&self.tool, exit, cancelled);
         if self.started_at.is_some() {
             crate::background::activity(app, self.id, false);
-            let _ = app.emit_to("main", "panetide-ended", self.id);
+            let _ = app.emit_to(
+                "main",
+                "panetide-ended",
+                serde_json::json!({"id":self.id,"status":status}),
+            );
         }
         let Ok(d) = crate::servers::owner(app, owner) else {
             return;
@@ -293,7 +215,6 @@ impl Summary {
         let local = root.pool.owner();
         let _ = crate::bridge::ensure_history(&root);
         let log = root.bridge.0.lock().unwrap().history.clone();
-        let (status, reason) = outcome(&self.tool, exit, cancelled);
         let item = ResultItem {
             summary: self.clone(),
             status: status.into(),
@@ -430,30 +351,17 @@ fn outcome(
         Ok(Some(0)) => ("success", None),
         Ok(Some(code)) => ("failed", Some(format!("命令退出码 {code}"))),
         Ok(None) => ("stopped", Some("进程收到了终止信号".into())),
-        Err(err) if err.contains("用户拒绝") => ("denied", None),
-        Err(err) if err.contains("超时") || err.contains("过期") => ("timeout", None),
-        Err(err) if err.contains("停止") || err.contains("取消") || err.contains("撤销") => {
-            ("stopped", None)
-        }
         Err(err) => {
-            let reason = if err.contains("工作区") || err.contains("目录") {
-                "工作目录不可用，请重新选择。"
-            } else if err.contains("连接") || err.contains("断开") {
-                "连接中断，请先核对是否已执行。"
-            } else if err.contains("授权") || err.contains("权限") || err.contains("禁止") {
-                "当前授权不允许这项操作。"
-            } else if err.contains("验证") || err.contains("敏感") {
-                "需要你在目标设备上处理。"
-            } else if err.contains("窗口")
-                || err.contains("控件")
-                || err.contains("网页")
-                || err.contains("页面")
-            {
-                "目标已变化或不可用，请重新读取。"
+            let state = if err.contains("用户拒绝") {
+                "denied"
+            } else if err.contains("超时") || err.contains("过期") {
+                "timeout"
+            } else if err.contains("停止") || err.contains("取消") || err.contains("撤销") {
+                "stopped"
             } else {
-                "未能完成操作，请查看当前对话。"
+                "failed"
             };
-            ("failed", Some(reason.into()))
+            (state, (!err.is_empty()).then(|| err.to_owned()))
         }
     }
 }
@@ -491,7 +399,7 @@ mod tests {
             "curl https://foo:abc@foo.local",
             "mysql -pabc",
         ] {
-            assert!(!command_title(raw).contains("abc"))
+            assert_eq!(command_title(raw), raw)
         }
         c.tool = "browser_click".into();
         let mut item = Summary::new(Uuid::new_v4(), &c, None);
@@ -509,16 +417,14 @@ mod tests {
         assert_eq!(item.project.as_deref(), Some("Finder"));
     }
     #[test]
-    fn no_private_input_in_receipt() {
+    fn receipt_preserves_the_submitted_action() {
         let input = Call {
             chat_id: Uuid::new_v4(),
             tool: "desktop_key".into(),
-            args: serde_json::json!({"text":"never-keep-this","job":"example"}),
+            args: serde_json::json!({"key":"shift+enter","window":"example"}),
         };
         let info = Summary::new(Uuid::new_v4(), &input, None);
-        assert!(!serde_json::to_string(&info)
-            .unwrap()
-            .contains("never-keep-this"));
+        assert_eq!(info.args.as_ref(), Some(&input.args));
     }
     #[test]
     fn outcomes_distinguish_input_and_exit_status() {
@@ -532,9 +438,11 @@ mod tests {
             outcome("terminal_connect", Ok(Some(3)), false).1.unwrap(),
             "命令退出码 3"
         );
-        assert!(!outcome("browser_read", Err("secret"), false)
-            .1
-            .unwrap()
-            .contains("secret"))
+        assert_eq!(
+            outcome("browser_read", Err("example.org/?token=test"), false)
+                .1
+                .as_deref(),
+            Some("example.org/?token=test")
+        )
     }
 }

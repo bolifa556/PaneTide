@@ -47,6 +47,8 @@
   padding-bottom: 4px;
 }
 .origin small {
+  flex: none;
+  max-width: 52%;
   font-size: 12px;
   margin-left: auto;
   color: var(--muted);

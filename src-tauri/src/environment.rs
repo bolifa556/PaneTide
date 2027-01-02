@@ -202,7 +202,7 @@ fn parse(output: &str, kind: Option<Agent>, route: Uuid, root: &str) -> Result<R
         tmux,
     })
 }
-fn inspect(
+pub(crate) fn inspect(
     state: &Desktop,
     target: Option<&Target>,
     kind: Option<Agent>,

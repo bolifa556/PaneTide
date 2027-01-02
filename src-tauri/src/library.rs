@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS grant_limits(
 -- Live turn authorizations and receipts never leave this application process.
 -- Ignore late writer flushes and in-flight replica downloads after removal.
 CREATE TEMP TABLE IF NOT EXISTS removed_here(chat TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TEMP TABLE IF NOT EXISTS retired_rooms(chat TEXT NOT NULL,room TEXT NOT NULL,PRIMARY KEY(chat,room)) WITHOUT ROWID;
 CREATE TEMP TABLE IF NOT EXISTS live_refs(
   source TEXT NOT NULL,target TEXT NOT NULL,peer TEXT NOT NULL,attempt TEXT NOT NULL,
   send INTEGER NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch()),
@@ -472,6 +473,15 @@ fn apply(db: &mut Connection, q: &Query) -> rusqlite::Result<Value> {
                 }
             }
         }
+        if q.op == "removeRoom" {
+            if q.room.is_empty() {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO retired_rooms VALUES(?,?)",
+                params![q.chat, q.room],
+            )?;
+        }
         apply_tx(&tx, q)?;
         if !retired.is_empty() {
             unlink_unused(&tx, &q.chat, retired)?;
@@ -494,6 +504,14 @@ fn removed_here(db: &Connection, chat: &str) -> rusqlite::Result<bool> {
 fn apply_tx(tx: &Connection, q: &Query) -> rusqlite::Result<()> {
     let chat = &q.chat;
     let room = &q.room;
+    if q.op == "write"
+        && !room.is_empty()
+        && tx
+            .prepare_cached("SELECT 1 FROM retired_rooms WHERE chat=? AND room=?")?
+            .exists(params![chat, room])?
+    {
+        return Ok(());
+    }
     if q.op != "delete" && removed_here(tx, chat)? {
         return Ok(());
     }
@@ -506,6 +524,7 @@ fn apply_tx(tx: &Connection, q: &Query) -> rusqlite::Result<()> {
         )?;
         if all {
             tx.execute("INSERT OR IGNORE INTO removed_here VALUES(?)", [chat])?;
+            tx.execute("DELETE FROM retired_rooms WHERE chat=?", [chat])?;
             tx.execute("DELETE FROM bookmarks WHERE chat=?", [chat])?;
             tx.execute("DELETE FROM mirror WHERE chat=?", [chat])?;
             tx.execute(
@@ -525,6 +544,15 @@ fn apply_tx(tx: &Connection, q: &Query) -> rusqlite::Result<()> {
         "INSERT OR IGNORE INTO rooms(chat,room) VALUES(?,?)",
         params![chat, room],
     )?;
+    let read_turn = |id: &str| {
+        tx.prepare_cached("SELECT rowid,data FROM turns WHERE chat=? AND room=? AND turn=?")?
+            .query_row(params![chat, room, id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()
+    };
+    let replacing = q.replace && q.until.is_none();
+    let mut replay = std::collections::HashMap::new();
     if let Some(cut) = &q.until {
         let from: i64 = tx.query_row(
             "SELECT seq FROM turns WHERE chat=? AND room=? AND turn=?",
@@ -532,7 +560,24 @@ fn apply_tx(tx: &Connection, q: &Query) -> rusqlite::Result<()> {
             |r| r.get(0),
         )?;
         remove_range(&tx, chat, room, from)?;
-    } else if q.replace {
+    } else if replacing {
+        // A one-page replay replaces the visible range. Hold only matching
+        // tool turns until they have gone through the same merge as a page.
+        // A fork/import instead owns the exact source snapshot.
+        if q.from.is_none() {
+            for block in &q.turns {
+                if block.items.iter().any(|e| {
+                    matches!(
+                        e["kind"].as_str(),
+                        Some("commandExecution" | "mcpToolCall" | "dynamicToolCall")
+                    )
+                }) {
+                    if let Some((_, prior)) = read_turn(&block.id)? {
+                        replay.insert(&block.id, prior);
+                    }
+                }
+            }
+        }
         remove_range(&tx, chat, room, i64::MIN)?
     }
     let mut next: i64 = tx.query_row(
@@ -584,23 +629,28 @@ fn apply_tx(tx: &Connection, q: &Query) -> rusqlite::Result<()> {
         }
     }
     for block in &q.turns {
-        let old = tx
-            .prepare_cached("SELECT rowid,data FROM turns WHERE chat=? AND room=? AND turn=?")?
-            .query_row(params![chat, room, block.id], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            })
-            .optional()?;
-        // A background Codex page carries native text and paths, not
-        // PaneTide's typed references or saved upload keys. Keep those fields
-        // only for the exact same turn and original user-message ID.
+        let old = if replacing {
+            None
+        } else {
+            read_turn(&block.id)?
+        };
+        // A native page need not include a command's output, typed references
+        // or saved upload keys. Restore them only on the original item.
         let mut restored;
         let mut items = &block.items;
-        if let Some((_, data)) = old.as_ref().filter(|_| q.prepend || q.head) {
+        let prior = replay.remove(&block.id);
+        let data = prior
+            .as_ref()
+            .or_else(|| old.as_ref().filter(|_| q.prepend || q.head).map(|(_, v)| v));
+        if let Some(data) = data {
             if [
                 "\"attachments\":",
                 "\"refs\":",
                 "\"quote\":",
                 "\"origin\":",
+                "\"toolInput\":",
+                "\"stdin\":",
+                "\"output\":",
                 "\"turnDiff\"",
                 "\"modelRerouted\"",
             ]
@@ -611,7 +661,7 @@ fn apply_tx(tx: &Connection, q: &Query) -> rusqlite::Result<()> {
                     serde_json::from_str(data).map_err(|_| rusqlite::Error::InvalidQuery)?;
                 restored = block.items.clone();
                 for msg in &mut restored {
-                    if msg["kind"] != "userMessage" || !msg["id"].is_string() {
+                    if !msg["id"].is_string() {
                         continue;
                     }
                     let Some(saved) = prior
@@ -620,6 +670,43 @@ fn apply_tx(tx: &Connection, q: &Query) -> rusqlite::Result<()> {
                     else {
                         continue;
                     };
+                    if msg["kind"] != "userMessage" {
+                        // Terminal interactions arrive as live events. Native pages
+                        // can omit them even for an otherwise identical tool.
+                        if msg["text"] == saved["text"]
+                            && ["runtime", "toolInput"].iter().all(|&key| {
+                                msg[key].is_null() || saved[key].is_null() || msg[key] == saved[key]
+                            })
+                        {
+                            if saved["status"] == msg["status"]
+                                && matches!(
+                                    msg["status"].as_str(),
+                                    Some("completed" | "failed" | "interrupted")
+                                )
+                                && saved["truncated"] != true
+                                && matches!(
+                                    msg["kind"].as_str(),
+                                    Some("commandExecution" | "mcpToolCall" | "dynamicToolCall")
+                                )
+                            {
+                                if let Some(output) = saved["output"].as_str() {
+                                    if msg["output"].as_str().is_none_or(|s| {
+                                        s.len() < output.len()
+                                            && s.contains("truncated for persistence ...")
+                                    }) {
+                                        msg["output"] = saved["output"].clone();
+                                        msg["truncated"] = Value::Bool(false);
+                                    }
+                                }
+                            }
+                            for field in ["toolInput", "stdin"] {
+                                if msg[field].is_null() && saved[field].is_string() {
+                                    msg[field] = saved[field].clone()
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if saved["attachments"]
                         .as_array()
                         .is_some_and(|v| !v.is_empty())
@@ -1149,6 +1236,46 @@ mod tests {
             drop(db);
             fs::remove_dir_all(root).unwrap();
         }
+    }
+    #[test]
+    fn native_replay_keeps_the_full_command_only_for_the_matching_turn() {
+        let root = root();
+        let mut db = connect(root.clone()).unwrap().db;
+        let result = "first\n".to_owned() + &"长输出\n".repeat(13000) + "last";
+        let mut event = json!({"id":"a","kind":"commandExecution","status":"completed","text":"cat log","output":result,"stdin":"next\n"});
+        let write = |db: &mut Connection, item: &Value, head: bool| {
+            apply(db,&query(json!({"op":"write","chat":"a","head":head,"turns":[{"id":"t","items":[item]}]}))).unwrap();
+        };
+        let read = |db: &Connection| {
+            page(db, &query(json!({"chat":"a"}))).unwrap()["turns"][0]["items"][0].clone()
+        };
+        write(&mut db, &event, false);
+        event.as_object_mut().unwrap().remove("stdin");
+        event["output"] = Value::Null;
+        write(&mut db, &event, true);
+        assert_eq!(read(&db)["output"], result);
+        assert_eq!(read(&db)["stdin"], "next\n");
+        event["output"] = json!("first\n... command output truncated for persistence ...\nlast");
+        write(&mut db, &event, true);
+        assert_eq!(read(&db)["output"], result);
+        let replace = |db: &mut Connection, item: &Value| {
+            apply(db,&query(json!({"op":"write","chat":"a","replace":true,"turns":[{"id":"t","items":[item]}]}))).unwrap()
+        };
+        replace(&mut db, &event);
+        assert_eq!(read(&db)["output"], result);
+        assert_eq!(read(&db)["stdin"], "next\n");
+        event["text"] = json!("cat another.log");
+        write(&mut db, &event, true);
+        assert_ne!(read(&db)["output"], result);
+        assert!(read(&db)["stdin"].is_null());
+        let mut mcp = json!({"kind":"mcpToolCall","status":"completed","id":"d","text":"server · read", "toolInput":"path-a", "output":"from A"});
+        write(&mut db, &mcp, false);
+        mcp["toolInput"] = json!("path-b");
+        mcp["output"] = Value::Null;
+        replace(&mut db, &mcp);
+        assert!(read(&db)["output"].is_null());
+        drop(db);
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn revisions_pagination_unicode_search_and_branch() {

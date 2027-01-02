@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { cleanFailure, failureSummary } from '../src/feedbackText'
 
-test('diagnostics hide secrets before rendering and copying', () => {
+test('diagnostic details and clipboard preserve the original input', () => {
   const text = cleanFailure(
     [
       'Error: 安装失败',
@@ -13,11 +13,12 @@ test('diagnostics hide secrets before rendering and copying', () => {
       '-----BEGIN OPENSSH PRIVATE KEY-----\nnever-copy\n-----END OPENSSH PRIVATE KEY-----',
     ].join('\n'),
   )
-  expect(text).not.toContain('never-copy')
+  expect(text).toContain('Authorization: Bearer never-copy')
+  expect(text).toContain('?secret=never-copy#test')
   expect(text).toContain('some.example/path')
   expect(failureSummary(text)).toBe('安装失败')
   expect(cleanFailure(text)).toEqual(text)
-  expect(cleanFailure('x'.repeat(90000))).toHaveLength(3000)
+  expect(cleanFailure('x'.repeat(90000))).toHaveLength(90000)
 })
 test('first line explains common failures without erasing technical detail', () => {
   expect(failureSummary('write ENOSPC')).toContain('空间')

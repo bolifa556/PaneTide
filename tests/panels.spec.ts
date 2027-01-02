@@ -558,3 +558,163 @@ test('left stack with two agents keeps horizontal hover thin and workspace actio
   await expect(page.locator('.pane:visible')).toHaveCount(3)
   expect(await page.evaluate(() => (window as any).stats.attach)).toBe(2)
 })
+
+for (const placement of ['left', 'top', 'right', 'bottom', 'companion']) {
+  test('composer menus and approvals stay inside split ' + placement, async ({ page }) => {
+    await page.addInitScript(() => {
+      ;(window as any).extraModels = 26
+    })
+    await newChat(page)
+    await startChat(page)
+    const companion = placement === 'companion'
+    if (companion) {
+      await page.getByLabel('对话面板', { exact: true }).click()
+      await page.getByRole('button', { name: '新建侧边聊天' }).click()
+      await page.getByLabel('侧聊消息', { exact: true }).fill('只在侧聊里继续')
+      await page.getByLabel('发送侧聊', { exact: true }).click()
+      await expect(page.locator('.thread-companion article')).toBeVisible()
+    } else if (placement === 'left' || placement === 'top') {
+      await aim(
+        page,
+        page.locator('.chat [data-chat=chat0]').first(),
+        page.locator('.pane.active'),
+        placement === 'left' ? 0.9 : 0.5,
+        placement === 'left' ? 0.5 : 0.9,
+      )
+      await page.mouse.up()
+    } else {
+      await page.locator('.pane.active .handle').click({ button: 'right' })
+      await page.getByRole('menuitem', { name: '新建分屏' }).hover()
+      await page
+        .getByRole('menuitem', { name: placement === 'bottom' ? '在下方新建' : '在右侧新建' })
+        .click()
+      await startChat(page)
+    }
+    if (!companion) await expect(page.locator('.pane')).toHaveCount(2)
+    await page.setViewportSize({ width: companion ? 1140 : 790, height: 610 })
+    const room = companion
+      ? page.locator('.thread-companion')
+      : page.locator('.thread-main')[placement === 'left' || placement === 'top' ? 'first' : 'last']()
+    const owner = companion ? { side: true, target: 's1' } : {}
+    const box = (await room.boundingBox())!
+    if (placement === 'bottom') expect(box.y).toBeGreaterThan(300)
+    if (placement === 'right' || companion) expect(box.x).toBeGreaterThan(380)
+    const editor = room.locator('textarea').last()
+    const draft = '检查下项目状态\n'.repeat(6)
+    await editor.fill(draft)
+    const check = async (sel: string) => {
+      const el = page.locator(sel).first()
+      await expect(el).toBeVisible()
+      await expect
+        .poll(async () => {
+          const p = await room.boundingBox(),
+            b = await el.boundingBox()
+          return !p || !b
+            ? Infinity
+            : Math.max(
+                p.x - b.x,
+                p.y - b.y,
+                b.x + b.width - p.x - p.width,
+                b.y + b.height - p.y - p.height,
+              )
+        })
+        .toBeLessThanOrEqual(1)
+      await shot(page, placement + '-' + sel.slice(1).split(':')[0])
+    }
+    for (const [selector, target] of [
+      ['.permission-button', '.pt-agent-options'],
+      ['.mode-button', '.pt-agent-options'],
+      ['.pt-add-trigger', '.pt-add-menu'],
+      ['.model-trigger', '.model-flyout'],
+    ]) {
+      await room.locator(selector).first().click()
+      await check(target)
+      if (selector === '.model-trigger') {
+        if (companion) {
+          // The side session names a model outside the current catalogue.
+          await check('.model-flyout.list')
+          await page.locator('.model-options button').first().click()
+          await check('.model-flyout.model')
+        }
+        await page.locator('.model-name').click()
+        await check('.model-flyout.list')
+      }
+      await page.keyboard.press('Escape')
+      await expect(page.locator(target)).toHaveCount(0)
+    }
+    await page.evaluate(
+      (owner) => (window as any).emitChat({ ...owner, type: 'usage', used: 3800, size: 48000 }),
+      owner,
+    )
+    const meter = room.locator('.pt-meter')
+    await meter.hover()
+    await check('.pt-meter-tip')
+    await page.mouse.move(0, 0)
+    for (const symbol of ['@', '/']) {
+      await editor.fill('')
+      await editor.pressSequentially(symbol)
+      await check(symbol === '@' ? '.pt-mentions' : '.pt-commands:not(.pt-mentions)')
+      await page.keyboard.press('Escape')
+    }
+    await editor.fill(draft)
+    await page.evaluate((owner) => {
+      const send = (window as any).emitChat
+      send({ ...owner, type: 'working', turnId: 'live' })
+      send({
+        ...owner,
+        type: 'approval',
+        toolId: 'test',
+        id: 0,
+        title: '执行命令',
+        cwd: null,
+        text: 'ls /tmp/' + 'long-path'.repeat(45) + '\n' + 'echo test\n'.repeat(15),
+      })
+    }, owner)
+    const approval = room.locator('.thread-approval:visible')
+    await expect(approval).toBeVisible()
+    const toggle = approval.getByRole('button', { name: '展开', exact: true })
+    await expect(toggle).toBeInViewport({ ratio: 0.95 })
+    await expect
+      .poll(() =>
+        approval.locator('pre').evaluate((pre) => {
+          const top = pre.getBoundingClientRect().top
+          return pre.closest('.approval-body')!.getBoundingClientRect().bottom - top
+        }),
+      )
+      .toBeGreaterThan(35)
+    await toggle.click()
+    await expect(approval.locator('pre')).toHaveCSS('overflow-y', 'visible')
+    expect(
+      await approval.locator('.approval-body').evaluate((e) => e.scrollHeight > e.clientHeight),
+    ).toBe(true)
+    const ensureVisible = async () => {
+      await expect(approval.getByRole('button', { name: '允许一次', exact: true })).toBeInViewport({
+        ratio: 0.98,
+      })
+      if ((await room.boundingBox())!.height >= 360) {
+        await expect(room.locator('.thread-send')).toBeInViewport({ ratio: 0.98 })
+        await expect(room.locator('.thread-editor')).toBeInViewport({ ratio: 0.98 })
+        expect(
+          await room.locator('.thread-foot').evaluate((el) => el.scrollHeight - el.clientHeight),
+        ).toBeLessThanOrEqual(1)
+      } else await expect(room.locator('.thread-foot')).toBeHidden()
+      await expect
+        .poll(() =>
+          approval.locator('pre').evaluate((pre) => {
+            const body = pre.closest('.approval-body')!.getBoundingClientRect()
+            return body.bottom - Math.max(body.top, pre.getBoundingClientRect().top)
+          }),
+        )
+        .toBeGreaterThan(35)
+    }
+    await ensureVisible()
+    await shot(page, 'approval-expanded-' + placement)
+    await page.evaluate(
+      (owner) => (window as any).emitChat({ ...owner, type: 'resolved', id: 0 }),
+      owner,
+    )
+    await expect(editor).toBeVisible()
+    await expect(editor).toHaveValue(draft)
+    await expect(room.locator('.thread-send')).toBeInViewport({ ratio: 0.98 })
+  })
+}

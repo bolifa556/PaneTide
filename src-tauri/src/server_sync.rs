@@ -368,6 +368,9 @@ mod tests {
     }
 }
 
+pub(crate) type Searches =
+    std::sync::Arc<std::sync::Mutex<HashMap<(Uuid, Uuid), std::sync::mpsc::Sender<()>>>>;
+
 // No caller-provided path or native ID. Resolve both membership and runtime
 // under the same connection lock, then perform the bounded read outside it.
 #[tauri::command]
@@ -377,9 +380,20 @@ pub async fn search_dialogue(
     chats: Vec<Uuid>,
     query: String,
     offset: Option<usize>,
+    ticket: Option<Uuid>,
+    archived: Option<bool>,
+    progress: tauri::ipc::Channel<Value>,
 ) -> Result<Value, String> {
+    if query.is_empty() {
+        if let Some(ticket) = ticket {
+            if let Some(pending) = state.searches.lock().unwrap().remove(&(route, ticket)) {
+                let _ = pending.send(());
+            }
+        }
+        return Ok(json!({}));
+    }
     crate::blocking(move || {
-        if query.trim().is_empty() || query.len() > 384 || chats.len() > 80 {
+        if query.trim().is_empty() || query.len() > 384 || chats.len() > 512 {
             return Ok(json!({}));
         }
         let (target, ids) = {
@@ -408,17 +422,22 @@ pub async fn search_dialogue(
                 .collect();
             (c.target_for(instance)?, ids)
         };
-        let cmd = target.inside(&format!(
-            "python3 -I -c {}",
-            crate::ssh::quote(include_str!("search_dialogue.py"))
-        ));
-        let raw = target.run_bounded(
-            &cmd,
-            json!({"query":query,"ids":ids,"offset":offset.unwrap_or(0)})
-                .to_string()
-                .into_bytes(),
-            6,
-        )?;
+        use std::io::Write;
+        let cmd=target.command(&crate::runtime::command(&target,"search"))?;
+        let payload=json!({"query":query,"ids":ids,"offset":offset.unwrap_or(0),"codex":target.codex,"archived":archived.unwrap_or(false)}).to_string();
+        // The remote runtime reads one 64 KiB control line, including UUIDs.
+        if payload.len() >= 65536 {return Err("搜索范围过大".into())}
+        let (cancel,signal)=std::sync::mpsc::channel();
+        let key=(route,ticket.unwrap_or_else(Uuid::new_v4));
+        state.searches.lock().unwrap().insert(key,cancel);
+        let result=crate::ssh::execute_reporting(cmd,move|mut pipe|{
+            if writeln!(pipe,"{payload}").is_ok() && signal.recv_timeout(std::time::Duration::from_secs(9)).is_ok(){
+                let _=writeln!(pipe,"cancel");
+            }
+        },9,Some(progress));
+        state.searches.lock().unwrap().remove(&key);
+        if state.pool.owner()!=route{return Err("连接已变更".into())}
+        let raw=result?;
         serde_json::from_str(raw.lines().last().unwrap_or(""))
             .map_err(|_| "无法搜索远程消息".into())
     })

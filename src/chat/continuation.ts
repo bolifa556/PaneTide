@@ -141,7 +141,7 @@ export async function checkpoint(binding: NativeBinding, blocks: Block[], root: 
     replies: own.filter((b) => answer(b.items)).length,
   }
 }
-export function increment(blocks: Block[], b: NativeBinding) {
+function increment(blocks: Block[], b: NativeBinding) {
   if (!b.after) return blocks
   const cursor = blocks.findIndex((v) => v.id === b.after)
   if (cursor < 0) throw Error(conflict)

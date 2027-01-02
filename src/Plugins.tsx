@@ -287,7 +287,6 @@ function PluginPreview({ id }: { id: Plugin }) {
         <section>
           <h3>本机终端</h3>
           <SettingLine name="运行环境">未安装</SettingLine>
-          <SettingLine name="命令执行权限">仅高风险时询问</SettingLine>
         </section>
       ) : id === 'browser' ? (
         <>
@@ -295,13 +294,6 @@ function PluginPreview({ id }: { id: Plugin }) {
             <h3>浏览器</h3>
             {toggle('Microsoft Edge')}
             {toggle('Google Chrome')}
-            {toggle('允许网页截图')}
-          </section>
-          <section>
-            <h3>网站权限</h3>
-            <button className="remote-action" disabled>
-              ＋ 添加网站
-            </button>
           </section>
         </>
       ) : (
@@ -310,17 +302,6 @@ function PluginPreview({ id }: { id: Plugin }) {
             <h3>系统权限</h3>
             <SettingLine name="辅助功能">—</SettingLine>
             <SettingLine name="屏幕录制">—</SettingLine>
-          </section>
-          <section>
-            <h3>应用权限</h3>
-            <button className="remote-action" disabled>
-              ＋ 添加应用
-            </button>
-          </section>
-          <section>
-            <h3>操作方式</h3>
-            {toggle('允许窗口截图')}
-            {toggle('允许前台操作')}
           </section>
         </>
       )}

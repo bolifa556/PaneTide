@@ -18,7 +18,6 @@ import { Dialogs } from './Dialogs'
 const Settings = lazy(() => import('./Settings').then((module) => ({ default: module.Settings })))
 import { useBridge } from './bridge'
 import { PluginSetup } from './PluginSettings'
-import { Approval, RunningTools } from './Approval'
 import './workspace.css'
 import { dragBackground } from './windowDrag'
 import type { useWallpaper } from './wallpaper'
@@ -89,8 +88,6 @@ export default function Workspace({
   const device = useBridge(model.setToast, model.localDevice.id, hidden, false, '@device')
   const settingsSlot =
     model.view === 'remote' ? available.find((s) => s.id === model.scope)?.id : undefined
-  const [requests, setRequests] = useState<string[]>([])
-  const next = device.approval ? '@device' : requests.find((id) => available.some((x) => x.id === id))
   return (
     <div
       data-parked-window={hidden || undefined}
@@ -169,8 +166,6 @@ export default function Workspace({
             m={model}
             hidden={hidden}
             visible={settingsSlot === id}
-            first={next === id}
-            queue={setRequests}
           />
         ))}
         {model.view && settingsSlot === undefined && (
@@ -183,14 +178,12 @@ export default function Workspace({
           const opts = device.caps.preparing?.[id]
           if (!opts || (model.view === 'plugins' && (!model.pluginPage || model.pluginPage === id)))
             return null
-          if (id === 'browser' ? !opts.browsers.length : !Object.keys(opts.apps).length) return null
+          if (id === 'browser' && !opts.browsers.length) return null
           return <PluginSetup key={id} id={id} b={device} opts={opts} background />
         })}
-        {device.approval && <Approval m={model} b={device} key={device.approval.id} />}
       </main>
-      <RunningTools b={device} m={model} />
       <AppUpdate model={model} />
-      {model.popup && next === undefined && <Dialogs key={model.popup.kind} m={model} />}
+      {model.popup && <Dialogs key={model.popup.kind} m={model} />}
       {model.toast && (
         <Toast key={model.toastSequence} message={model.toast} close={() => model.setToast('')} />
       )}
@@ -205,16 +198,12 @@ function ServerBridge({
   m,
   hidden,
   visible,
-  first,
-  queue,
 }: {
   slot: string
   c: Connection
   m: Model
   hidden: boolean
   visible: boolean
-  first: boolean
-  queue: React.Dispatch<React.SetStateAction<string[]>>
 }) {
   const b = useBridge(
     m.setToast,
@@ -223,12 +212,6 @@ function ServerBridge({
     c.profile.devices.some((d) => d.id !== c.device.id && !!d.route),
     slot,
   )
-  const pending = !!b.approval
-  useEffect(() => {
-    if (!pending) return
-    queue((q) => [...q, slot])
-    return () => queue((q) => q.filter((x) => x !== slot))
-  }, [pending, slot, queue])
   return (
     <>
       {visible && m.view && (
@@ -236,7 +219,6 @@ function ServerBridge({
           <Settings m={m} b={b} key={m.view} />
         </Suspense>
       )}
-      {first && b.approval && <Approval m={m} b={b} key={b.approval.id} />}
     </>
   )
 }

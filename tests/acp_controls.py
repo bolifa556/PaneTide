@@ -139,6 +139,39 @@ def answer(i, index, allowed, want):
 answer(1, 1, True, "workspace")
 answer("1", 2, False, "never")
 answer(2, 0, False, None)
+# A file change is the same complete diff in approval and history, even if
+# an Agent sends only the tool ID for the permission request.
+source = "x" * 48000 + "\n"
+replacement = source + "完整的末行\n"
+blocks = [
+    {"type": "diff", "path": "large.py", "oldText": source, "newText": replacement},
+    {"type": "diff", "path": "next.py", "oldText": "old", "newText": "new"},
+]
+s.update(
+    {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "large-change",
+        "title": "edit",
+        "content": blocks,
+    }
+)
+s.permission("change", dict(p, toolCall={"toolCallId": "large-change"}))
+changes = events[-1][1]["changes"]
+assert len(changes) == 2 and changes[0]["diff"].endswith("+完整的末行")
+assert changes[1]["diff"].endswith("+new")
+s.prompt({"op": "decide", "id": "change", "index": 0, "allow": True})
+s.update(
+    {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "large-change",
+        "status": "completed",
+    }
+)
+assert events[-1][1]["changes"] == changes
+raw_command = "  print " + ("a" * 40000) + "  "
+assert (
+    s.tool_description({"rawInput": {"command": raw_command}})["target"] == raw_command
+)
 # A native reference-only permission request must describe the original action.
 s.update(
     dict(
@@ -165,10 +198,13 @@ s.update(dict(sessionUpdate="tool_call_update", toolCallId="a", status="in_progr
 s.permission(0, dict(p, toolCall={"toolCallId": "a"}))
 choice = events[-1][1]
 assert (
-    choice["text"] == "write\n/tmp/proof.txt"
+    choice["text"].startswith("write\n/tmp/proof.txt")
+    and "private body" in choice["text"]
     and choice["reason"] == "workspace-write · save result"
 )
-assert "private body" not in str(events) and "private body" not in str(s.tools)
+assert "private body" in s.tools["a"]["toolInput"] and "private body" not in str(
+    s.tools["b"]
+)
 s.prompt(dict(op="decide", id=0, index=2, allow=False))
 assert sent[-1]["id"] == 0 and sent[-1]["result"]["outcome"]["optionId"] == "never"
 s.update(dict(sessionUpdate="tool_call_update", toolCallId="a", status="failed"))
@@ -914,3 +950,21 @@ sample.model = "gemini-4-neon"
 sample.usage(dict(size=1048576, used=256000))
 assert events[-1][1] == dict(size=1048576, used=256000)
 print("PASS verified envelopes, literal user markers and unmodified context window")
+
+# Only the affected session receives the original RPC message for its details.
+opening = Acp(None, "/", None, "qoder")
+errors = []
+opening.emit = lambda event, **fields: errors.append((event, fields))
+rpc_error = {"code": -32000, "message": "Unable to load /work/a"}
+try:
+    opening.receive({"id": opening.next_id("session/load"), "error": rpc_error})
+except SystemExit as exc:
+    assert exc.code == 81
+else:
+    raise AssertionError("failed load accepted")
+assert errors == [
+    (
+        "startupFailure",
+        {"op": "session/load", "rpcCode": -32000, "message": rpc_error["message"]},
+    )
+]

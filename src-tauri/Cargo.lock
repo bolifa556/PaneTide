@@ -2764,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "panetide"
-version = "0.41.4"
+version = "0.41.5"
 dependencies = [
  "base64 0.22.1",
  "cc",

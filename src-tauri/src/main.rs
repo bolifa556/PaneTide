@@ -85,6 +85,7 @@ struct Desktop {
     background: Arc<std::sync::atomic::AtomicU64>,
     pool: terminal::Pool,
     folders: folder_reader::Folders,
+    searches: server_sync::Searches,
     bridge: bridge::Bridge,
     browser: local_tools::browser::Hub,
     controller: local_tools::desktop::Controller,
@@ -647,7 +648,6 @@ fn main() {
                 bridge::plugin_stop,
                 bridge::visual::control_frame,
                 bridge::visual::control_badge,
-                bridge::decide,
                 updater::update_health,
                 #[cfg(windows)]
                 platform::webview::check_component,
@@ -711,6 +711,7 @@ fn main() {
                 servers::reserve_server,
                 servers::close_server,
                 servers::ssh_alive,
+                servers::server_ping,
                 window_material,
                 window_opacity,
                 drag_window,
@@ -735,6 +736,7 @@ fn main() {
                 terminal::stop_terminal,
                 terminal::check_removal,
                 terminal::delete_chat,
+                terminal::delete_companion,
                 terminal::terminal_status,
                 terminal::sync_threads
             ];

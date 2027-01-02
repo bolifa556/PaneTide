@@ -52,6 +52,10 @@ with tempfile.TemporaryDirectory() as td:
     assert call(2, put, path=str(path), content="rejected") is None
     assert "rejected" in events[-1][1]["diff"]
     assert approve(2, False) is None and path.read_text().startswith("a")
+    large = "x" * 52000 + "\n文件尾部"
+    call(90, put, path="sample.txt", content=large)
+    assert ("+" + large.replace("\n", "\n+")) in events[-1][1]["diff"]
+    assert approve(90, False) is None and path.read_text().startswith("a")
     call(3, put, path="sample.txt", content="old")
     path.write_text("new")
     assert approve(3, True) is None and path.read_text() == "new"

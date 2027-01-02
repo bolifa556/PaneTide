@@ -979,6 +979,48 @@ pub(crate) fn remove_owned(
     }
     auth.update(&Change::Delete { id, native })
 }
+// A companion never owns its parent's PTY, profile row or mapping file.
+pub(crate) fn remove_companion(
+    connection: &Connection,
+    chat_id: Uuid,
+    child: Uuid,
+) -> Result<(), String> {
+    let chat = connection.chat(chat_id)?;
+    if chat.agent != Agent::Codex || child.is_nil() || chat.thread == Some(child) {
+        return Err("侧聊关联无效".into());
+    }
+    let target = connection.target_for(chat.instance)?;
+    let body = json!({"id":chat_id, "codex":target.codex, "thread":chat.thread, "companion":child});
+    let cmd = crate::runtime::command(&target, &STANDARD.encode(body.to_string()));
+    let reply = target.run(&cmd, vec![])?;
+    if reply.lines().last() != Some("companion-deleted") {
+        return Err("侧聊尚未删除".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_companion(
+    state: crate::servers::Scope,
+    chat_id: Uuid,
+    child: Uuid,
+) -> Result<(), String> {
+    blocking(move || {
+        let c = state
+            .session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|a| a.conn.clone())
+            .ok_or("服务器未连接")?;
+        if c.device.route != state.pool.owner() {
+            return Err("连接已变化".into());
+        }
+        remove_companion(&c, chat_id, child)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn check_removal(
     state: crate::servers::Scope,

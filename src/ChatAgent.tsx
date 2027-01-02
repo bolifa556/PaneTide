@@ -6,7 +6,7 @@ import type { Model } from './useWorkspace'
 import { usePeek } from './Peek'
 import { cleanFailure } from './InstallFeedback'
 
-export function sharedProgram(m: Model, chat: Chat) {
+function sharedProgram(m: Model, chat: Chat) {
   const c = m.servers.get(slotOf(chat.runtimeId ?? chat.id))?.c
   return c && !c.station
     ? serverPrograms(c).find((p) =>

@@ -72,6 +72,8 @@ else:
             timeout=5,
         )
         assert "private details" not in result.stderr
+        if variant == "unsupported":
+            assert "PT_DELETE_UNSUPPORTED" in result.stderr, result.stderr
         assert (
             result.returncode == 0
             and result.stdout.strip() == ("ready" if check else "deleted")

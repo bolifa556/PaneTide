@@ -234,3 +234,8 @@
 .quota-strip .quota-track[data-period='plan']:nth-of-type(3) {
   --meter: var(--5h);
 }
+
+.quota-strip[data-stale] .quota-track {
+  filter: grayscale(1);
+  opacity: 0.65;
+}

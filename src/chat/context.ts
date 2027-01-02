@@ -77,7 +77,7 @@ export function refTarget(m: Model, w: Pick<FolderSource, 'slot' | 'device'>): R
       return { type: 'server', id: w.slot, label: m.servers.name(w.slot), identity: serverIdentity(c) }
   }
 }
-export function targetAddress(m: Model, t: RefTarget) {
+function targetAddress(m: Model, t: RefTarget) {
   if (t.type === 'device') {
     if (m.stations.list.some((d) => d.id === t.id && d.online)) return '@device:' + t.id
   } else {

@@ -1,8 +1,10 @@
 import { Tooltip } from 'radix-ui'
+import { useRef, useState } from 'react'
+import { chatMenu } from './menuPosition'
 
 export type Usage = { used?: number | null; size?: number | null }
 
-export function windowUsage({ used, size }: Usage) {
+function windowUsage({ used, size }: Usage) {
   if (
     used == null ||
     !Number.isSafeInteger(used) ||
@@ -24,13 +26,16 @@ export function windowUsage({ used, size }: Usage) {
 }
 
 export function ContextMeter({ usage }: { usage?: Usage }) {
+  const anchor = useRef<HTMLSpanElement>(null)
+  const [open, setOpen] = useState(false)
   const info = usage && windowUsage(usage)
   if (!info) return null
   return (
     <Tooltip.Provider delayDuration={180} disableHoverableContent>
-      <Tooltip.Root>
+      <Tooltip.Root open={open} onOpenChange={setOpen}>
         <Tooltip.Trigger asChild>
           <span
+            ref={anchor}
             className="pt-meter"
             tabIndex={0}
             role="meter"
@@ -67,7 +72,7 @@ export function ContextMeter({ usage }: { usage?: Usage }) {
             className="pt-meter-tip"
             side="top"
             sideOffset={0}
-            collisionPadding={10}
+            {...chatMenu(anchor.current)}
             hideWhenDetached
           >
             <div>背景信息窗口：</div>

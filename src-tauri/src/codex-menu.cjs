@@ -5,14 +5,11 @@ const { discover, settings, modelsForAccount } = require('./codex-settings.cjs')
 const skillIndex = require('./codex-skills.cjs')
 
 async function menu(call, cwd, needModels) {
-  const [options, config, features, models, skills] = await Promise.all([
+  const [options, config, models, skills] = await Promise.all([
     discover(call, cwd),
     call('config/read', { cwd, includeLayers: false })
       .then((v) => v.config)
       .catch(() => null),
-    call('experimentalFeature/list', { limit: 500 })
-      .then((v) => v.data)
-      .catch(() => []),
     needModels ? modelsForAccount(call).catch(() => []) : undefined,
     skillIndex(call, cwd)
       .list(new Set())
@@ -25,7 +22,7 @@ async function menu(call, cwd, needModels) {
     approvalsReviewer: config?.approvals_reviewer,
     supportsReviewer: config && Object.hasOwn(config, 'approvals_reviewer'),
   }).describe()
-  const goal = features.some((f) => f.name === 'goals' && f.enabled === true)
+  const goal = options.features.has('goals')
   return {
     models,
     settings: { profiles, modes },
