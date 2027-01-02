@@ -595,7 +595,12 @@ test('device network settings keep direct links independent of optional relays',
   await expect(page.getByRole('switch', { name: '跨网直连', exact: true })).toBeChecked()
   await expect(page.getByText('网络使用范围')).toHaveCount(0)
   const expand = page.locator('.network-expand')
-  await expand.click()
+  await expand.hover()
+  await page.mouse.down()
+  const panel = page.locator('.network-connections')
+  await expect(panel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await page.mouse.up()
+  await expect(panel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await expect(expand).toHaveAttribute('aria-expanded', 'true')
   await expect(page.locator('.network-paths')).toBeVisible()
   await shot(page, 'network-expanded')
@@ -837,8 +842,7 @@ test('cross-server execution shows the target and literal command, Escape refuse
       target: 'build · alice@build.example:22',
     })
   }, command)
-  await expect(page.locator('.approval,.tool-activity'))
-    .toHaveCount(0)
+  await expect(page.locator('.approval,.tool-activity')).toHaveCount(0)
 })
 
 test('new chat groups agents under named hosts and routes identical labels by slot', async ({
@@ -1087,7 +1091,18 @@ test('a synchronized SSH server owns its programs, projects and search results w
   await expect(page.locator('.server-time')).toContainText(/\d+ ms/)
   const measured = await page.locator('.server-time').innerText()
   expect(parseInt(measured.match(/(\d+) ms/)![1], 10)).toBeGreaterThan(27)
-  await page.locator('.server-path .fold-trigger').click()
+  const server = page.locator('.server-path .fold-trigger')
+  const peer = page.locator('.network-paths > .connection-line').first()
+  await expect(peer).toBeVisible()
+  const style = (el: Element) => [
+    getComputedStyle(el).fontSize,
+    getComputedStyle(el).lineHeight,
+    el.getBoundingClientRect().height,
+    el.getBoundingClientRect().right,
+  ]
+  expect(await server.evaluate(style)).toEqual(await peer.evaluate(style))
+  await server.click()
+  await expect(server).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   const path = page.getByRole('list', { name: '连接路径' })
   await expect(path.locator('li')).toHaveCount(3)
   await expect(path.locator('li').first()).toHaveText('MacBook Pro')

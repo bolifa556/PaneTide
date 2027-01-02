@@ -28,6 +28,45 @@ function pathLabel(peer: Machine, hosts: Model['servers']['list']) {
     : [peer.transport, peer.path].filter(Boolean).join(' · ') || '设备连接'
 }
 
+function ConnectionLine({
+  name,
+  summary,
+  latency,
+  open,
+  toggle,
+}: {
+  name: string
+  summary: string
+  latency?: number
+  open?: boolean
+  toggle?: () => void
+}) {
+  const body = (
+    <>
+      <span className="connection-name">
+        {name}
+        {toggle && <Arrow open={!!open} />}
+      </span>
+      <span className="connection-info">
+        {summary} ·{' '}
+        <span
+          className={toggle ? 'server-time' : undefined}
+          title={toggle ? '通过当前连接测得的服务器响应时间，包含通道建立时间' : undefined}
+        >
+          {ms(latency)}
+        </span>
+      </span>
+    </>
+  )
+  return toggle ? (
+    <button type="button" className="connection-line fold-trigger" aria-expanded={open} onClick={toggle}>
+      {body}
+    </button>
+  ) : (
+    <div className="connection-line">{body}</div>
+  )
+}
+
 function ServerPath({
   link,
   timing,
@@ -45,16 +84,13 @@ function ServerPath({
   const summary = peer ? protocol + ' · 经 ' + peer.name + ' 中转' : tunnel ? protocol : 'SSH · 直连'
   return (
     <div className="server-path">
-      <button className="fold-trigger" aria-expanded={open} onClick={() => show(!open)}>
-        <span>
-          <strong>{name}</strong>
-          <small>{summary}</small>
-        </span>
-        <span className="server-time" title="通过当前连接测得的服务器响应时间，包含通道建立时间">
-          {ms(timing?.total)}
-        </span>
-        <Arrow open={open} />
-      </button>
+      <ConnectionLine
+        name={name}
+        summary={summary}
+        latency={timing?.total}
+        open={open}
+        toggle={() => show(!open)}
+      />
       <Reveal open={open}>
         <ol className="route-steps" aria-label="连接路径">
           <li>{local}</li>
@@ -298,7 +334,7 @@ export function NetworkSettings({ m }: { m: Model }) {
         {(error || (!restricted && info?.error)) && <InlineError message={error || info?.error} />}
         <FoldPanel
           open={expanded}
-          className="network-connections"
+          className="network-connections fold-plain"
           header={
             <button
               type="button"
@@ -323,10 +359,12 @@ export function NetworkSettings({ m }: { m: Model }) {
               />
             ))}
             {peers.map((d) => (
-              <SettingLine key={d.id} name={d.name}>
-                {pathLabel(d, hosts)}
-                {d.latency != null ? ' · ' + d.latency + ' ms' : ''}
-              </SettingLine>
+              <ConnectionLine
+                key={d.id}
+                name={d.name}
+                summary={pathLabel(d, hosts)}
+                latency={d.latency}
+              />
             ))}
             {!peers.length && !links.length && <small>暂无连接</small>}
             <SettingLine

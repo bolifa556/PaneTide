@@ -517,9 +517,6 @@
   margin-inline: -9px;
   min-width: 0;
 }
-.agent-entry > .fold-panel[data-open='true']:not(:has(.fold-trigger:is(:hover, :focus-visible))) {
-  background: transparent;
-}
 .agent-entry > .fold-panel {
   margin-inline: 0;
 }

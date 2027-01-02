@@ -37,11 +37,11 @@
   padding-inline: var(--fold-inset);
   border-radius: inherit;
 }
-.fold-panel[data-open='true'],
-.fold-panel:has(.fold-trigger:enabled:is(:hover, :focus-visible)) {
+.fold-panel:not(.fold-plain)[data-open='true'],
+.fold-panel:not(.fold-plain):has(.fold-trigger:enabled:is(:hover, :focus-visible)) {
   background: color-mix(in srgb, var(--fg) 3.8%, transparent);
 }
-.fold-panel:has(.fold-trigger:enabled:active) {
+.fold-panel:not(.fold-plain):has(.fold-trigger:enabled:active) {
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   transition-duration: 0s;
 }

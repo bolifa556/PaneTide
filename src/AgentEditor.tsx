@@ -345,6 +345,7 @@ export function AgentEditor({
   return (
     <div ref={entry} className="agent-entry">
       <FoldPanel
+        className="fold-plain"
         open={edit}
         header={
           <button

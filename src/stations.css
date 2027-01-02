@@ -450,35 +450,37 @@
   padding: 5px 0;
   font-size: 13px;
 }
-.network-paths .server-path > .fold-trigger {
-  width: calc(100% + 2 * var(--fold-inset));
-  margin-inline: calc(-1 * var(--fold-inset));
+.network-paths .connection-line {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  color: var(--sub);
+  min-height: 33px;
+  padding: 5px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.connection-line .connection-name {
   display: flex;
   align-items: center;
-  gap: 9px;
-  text-align: left;
-  padding: 7px var(--fold-inset);
-  border-radius: var(--pt-control-radius);
-  font-size: 13px;
+  gap: 5px;
 }
-.server-path .fold-trigger:is(:hover, :focus-visible) {
-  background: var(--hover);
+.connection-line .connection-info {
+  text-align: right;
 }
-.server-path strong,
-.server-path small {
-  display: block;
-  overflow-wrap: anywhere;
-  font-weight: 400;
+.connection-line .connection-info > span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.route-steps small {
+  color: var(--sub);
+  font-size: 12px;
   line-height: 1.55;
 }
-.server-path strong {
-  color: var(--fg);
-}
-.server-path small {
-  font-size: 12px;
-  color: var(--sub);
-}
-.server-time,
 .route-steps small span {
   margin-left: auto;
   white-space: nowrap;
