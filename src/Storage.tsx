@@ -53,7 +53,7 @@ function Location({
   const text = displayPath(path)
   const split = text.lastIndexOf(text.includes('\\') && !text.startsWith('/') ? '\\' : '/') + 1
   const value = (
-    <span className="storage-path" title={text}>
+    <span className="storage-path" data-hint={text}>
       <span>{text.slice(0, split)}</span>
       <span>{text.slice(split)}</span>
     </span>
@@ -62,7 +62,7 @@ function Location({
     <span className="storage-location">
       <span>{label}</span>
       {change ? (
-        <button className="history-path" disabled={disabled} title={text} onClick={change}>
+        <button className="history-path" disabled={disabled} data-hint={text} onClick={change}>
           {value}
           <ChevronRight size={14} />
         </button>

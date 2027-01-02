@@ -206,7 +206,7 @@ function Group({
           )}
         </h3>
         {changed && open && (
-          <button className="icon" aria-label={'重置' + name} title={'重置' + name} onClick={reset}>
+          <button className="icon" aria-label={'重置' + name} data-hint={'重置' + name} onClick={reset}>
             <RotateCcw />
           </button>
         )}
@@ -432,7 +432,7 @@ export function Appearance({ m, openFonts }: Props & { openFonts: () => void }) 
                 <button
                   key={i}
                   aria-pressed={l.scene === i}
-                  title={s.name}
+                  data-hint={s.name}
                   aria-label={s.name}
                   onClick={() => setScene(i)}
                   style={{ background: s.css === 'none' ? 'var(--panel)' : s.css }}
@@ -440,7 +440,7 @@ export function Appearance({ m, openFonts }: Props & { openFonts: () => void }) 
               ))}
               {m.wallpaper.url && (
                 <button
-                  title="本机壁纸"
+                  data-hint="本机壁纸"
                   aria-label="本机壁纸"
                   aria-pressed={l.scene === 4}
                   style={{ background: 'url(' + m.wallpaper.url + ') center/cover' }}
@@ -460,7 +460,7 @@ export function Appearance({ m, openFonts }: Props & { openFonts: () => void }) 
               />
               <button
                 aria-label="选择本地背景图片"
-                title="选择本地背景图片"
+                data-hint="选择本地背景图片"
                 onClick={() => input.current?.click()}
               >
                 <ImagePlus />
@@ -468,7 +468,7 @@ export function Appearance({ m, openFonts }: Props & { openFonts: () => void }) 
               {m.wallpaper.url && (
                 <button
                   aria-label="清除本机壁纸"
-                  title="清除本机壁纸"
+                  data-hint="清除本机壁纸"
                   onClick={async () => {
                     if (await m.wallpaper.choose(null))
                       m.prefs({ lastWall: 0, ...(l.scene === 4 ? { scene: 3 } : {}) })

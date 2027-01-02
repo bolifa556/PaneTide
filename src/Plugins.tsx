@@ -247,7 +247,7 @@ export function Plugins({ m, b }: { m: Model; b: Bridge }) {
                     <Glyph item={item} />
                     <span className="plugin-copy">
                       <b>{item.name}</b>
-                      <small title={summary(item)}>{summary(item)}</small>
+                      <small data-hint={summary(item)}>{summary(item)}</small>
                     </span>
                     {installed(item.id) && (b.caps.outdated.includes(item.id) || status[item.id]) && (
                       <span className="install-state">

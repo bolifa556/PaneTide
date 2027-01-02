@@ -241,7 +241,7 @@ export function Dialogs({ m }: { m: Model }) {
             >
               {deletion && item ? (
                 <div className="removal">
-                  <div className="removal-name" title={item.name}>
+                  <div className="removal-name" data-hint={item.name}>
                     {item.name}
                   </div>
                   {canDeleteNative && (
@@ -312,7 +312,7 @@ export function Dialogs({ m }: { m: Model }) {
                         {path ? (
                           <span>
                             <b>{targetName}</b>
-                            <small title={path}>{path}</small>
+                            <small data-hint={path}>{path}</small>
                           </span>
                         ) : (
                           <span>选择工作区</span>

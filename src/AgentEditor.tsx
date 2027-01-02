@@ -65,7 +65,7 @@ function AgentAccount({
   return (
     <>
       {label && (
-        <small className="agent-account" title={label}>
+        <small className="agent-account" data-hint={label}>
           {label}
         </small>
       )}
@@ -352,7 +352,7 @@ export function AgentEditor({
             aria-expanded={edit}
             type="button"
             className="agent-line fold-trigger"
-            title={path || undefined}
+            data-hint={path || undefined}
             disabled={!expandable || busy}
             onClick={toggle}
           >
@@ -360,7 +360,7 @@ export function AgentEditor({
             <span className="program-info">
               {heading}
               {readOnly && candidate.accountLabel ? (
-                <small className="agent-account" title={candidate.accountLabel}>
+                <small className="agent-account" data-hint={candidate.accountLabel}>
                   {candidate.accountLabel}
                 </small>
               ) : active === false ? (
@@ -392,7 +392,7 @@ export function AgentEditor({
                 ) : null)
               )}
               {candidate.problem && !candidate.signedOut && (
-                <small className="danger" title={cleanFailure(candidate.problem)}>
+                <small className="danger" data-hint={cleanFailure(candidate.problem)}>
                   {cleanFailure(candidate.problem).split('\n')[0]}
                 </small>
               )}
@@ -408,7 +408,7 @@ export function AgentEditor({
                 type="button"
                 className="program-path"
                 aria-label="复制程序路径"
-                title={path || undefined}
+                data-hint={path || undefined}
                 onClick={() =>
                   navigator.clipboard.writeText(path).then(
                     () => m.setToast('已复制程序路径'),

@@ -51,7 +51,7 @@ function ConnectionLine({
         {summary} ·{' '}
         <span
           className={toggle ? 'server-time' : undefined}
-          title={toggle ? '通过当前连接测得的服务器响应时间，包含通道建立时间' : undefined}
+          data-hint={toggle ? '通过当前连接测得的服务器响应时间，包含通道建立时间' : undefined}
         >
           {ms(latency)}
         </span>

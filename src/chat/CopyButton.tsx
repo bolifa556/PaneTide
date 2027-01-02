@@ -13,7 +13,7 @@ export function CopyButton({
     <button
       type="button"
       aria-label={state || label}
-      title={state || label}
+      data-hint={state || label}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(typeof value === 'string' ? value : value())

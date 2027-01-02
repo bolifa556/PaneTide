@@ -64,7 +64,7 @@ export function SelectionTools({ log, quote }: { log: Log; quote: (text: string,
       <CopyButton value={selected.text} label="复制选中内容" />
       <button
         aria-label="引用选中内容"
-        title="引用选中内容"
+        data-hint="引用选中内容"
         onClick={() => {
           quote(selected.text, selected.id)
           window.getSelection()?.removeAllRanges()

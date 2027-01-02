@@ -371,7 +371,7 @@ export function Remote({ m, b, add }: { m: Model; b: Bridge; add: () => void }) 
             <>
               <SettingLine name="环境状态">
                 {checked ? (
-                  <span title="上次检测通过" className="offline-pass">
+                  <span data-hint="上次检测通过" className="offline-pass">
                     <Check />
                     已就绪
                   </span>

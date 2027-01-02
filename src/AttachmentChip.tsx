@@ -33,7 +33,7 @@ export function AttachmentChip({
     <div
       className={'composer-file' + (item.image ? ' image' : '')}
       data-missing={item.missing}
-      title={item.missing ? '文件缺失，请移除后重新添加' : item.file.name}
+      data-hint={item.missing ? '文件缺失，请移除后重新添加' : item.file.name}
     >
       {item.image ? (
         <img

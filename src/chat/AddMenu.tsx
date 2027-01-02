@@ -31,7 +31,7 @@ export function DraftGoal({ rooms, disabled }: { rooms: Rooms; disabled: boolean
   return (
     <div className="thread-goal">
       <Target size={14} />
-      <span title={text}>目标 · {text}</span>
+      <span data-hint={text}>目标 · {text}</span>
       <button
         type="button"
         className="icon small"
@@ -143,7 +143,7 @@ export function ReferenceChips({
         <button
           key={refKey(r)}
           type="button"
-          title={('target' in r && r.target ? r.target.label + ' · ' : '') + r.name}
+          data-hint={('target' in r && r.target ? r.target.label + ' · ' : '') + r.name}
           aria-label={'移除 ' + r.label}
           onClick={() => change(refs.filter((item) => item !== r))}
         >
@@ -301,7 +301,7 @@ export function AddMenu({
         <Popover.Trigger
           className="icon pt-add-trigger"
           aria-label="添加附件"
-          title="添加"
+          data-hint="添加"
           disabled={disabled}
         >
           <Plus size={19} />

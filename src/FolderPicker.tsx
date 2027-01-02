@@ -442,7 +442,7 @@ export function FolderPicker({
           )}
           <section>
             <header>
-              <Dialog.Title title={server}>
+              <Dialog.Title data-hint={server}>
                 {program
                   ? choices.length
                     ? '选择要添加的程序'
@@ -556,7 +556,7 @@ export function FolderPicker({
                 className="icon"
                 disabled={locked}
                 aria-pressed={hidden}
-                title="显示隐藏文件夹"
+                data-hint="显示隐藏文件夹"
                 aria-label="显示隐藏文件夹"
                 onClick={() => void load({ path, hidden: !hidden }, 'replace')}
               >
@@ -565,7 +565,7 @@ export function FolderPicker({
               <button
                 className="icon"
                 disabled={locked || loading}
-                title="刷新"
+                data-hint="刷新"
                 aria-label="刷新目录"
                 onClick={() => void load({ path }, 'replace', true)}
               >
@@ -593,7 +593,7 @@ export function FolderPicker({
                 </button>
               </form>
             ) : (
-              <div className="folder-path" title={displayPath(path)} onClick={editPath}>
+              <div className="folder-path" data-hint={displayPath(path)} onClick={editPath}>
                 <div
                   ref={(node) => {
                     if (node) node.scrollLeft = node.scrollWidth
@@ -731,7 +731,7 @@ export function FolderPicker({
                   }
                   disabled={locked || loading}
                   tabIndex={-1}
-                  title={name}
+                  data-hint={name}
                   onClick={(e) => {
                     if (reference && page) {
                       const from = page.folders.indexOf(selected),
@@ -761,7 +761,7 @@ export function FolderPicker({
                   {isProgramFile(name) ? reference ? <FileText /> : <SquareTerminal /> : <Folder />}
                   <span>{name}</span>
                   {reference && (
-                    <i className="ref-toggle" title="多选">
+                    <i className="ref-toggle" data-hint="多选">
                       {selection.includes(name) && <Check />}
                     </i>
                   )}
@@ -801,7 +801,7 @@ export function FolderPicker({
             {error ? (
               <InlineError className="folder-info danger" message={error} />
             ) : (
-              <div className="folder-info" title={opening || destination}>
+              <div className="folder-info" data-hint={opening || destination}>
                 {program && !selected
                   ? device
                     ? '选择应用、程序文件或安装目录'

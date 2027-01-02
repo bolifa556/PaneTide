@@ -78,7 +78,7 @@ export function PaneFrame({
               <button
                 className="icon small"
                 aria-label={restore ? '还原分屏' : '放大面板'}
-                title={restore ? '返回原布局' : '放大面板'}
+                data-hint={restore ? '返回原布局' : '放大面板'}
                 onClick={() => m.toggleZoom(id)}
               >
                 {restore ? <Minimize2 /> : <ArrowUpRight />}
@@ -88,7 +88,7 @@ export function PaneFrame({
               <button
                 className="icon small close-pane"
                 aria-label="移出面板"
-                title={'移出工作区  ' + m.keys.label('W')}
+                data-hint={'移出工作区  ' + m.keys.label('W')}
                 disabled={m.launches.includes(id)}
                 onClick={() => m.hide(id)}
               >

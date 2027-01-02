@@ -114,6 +114,30 @@ const outcomes: Record<string, string> = {
   working: '正在等待对话回复',
   waiting: '正在等待对话回复',
 }
+// Presentation only. Keep the submitted command untouched for details and copy.
+function remoteCommand(e: Entry) {
+  let command = e.text
+  if (e.toolInput && e.kind !== 'commandExecution') {
+    try {
+      const args = JSON.parse(e.toolInput)
+      if (typeof args?.command === 'string') command = args.command
+    } catch {}
+  }
+  const wrapped = /^\s*(?:\S*[\\/])?(?:ba|z|fi)?sh\s+-[il]*c\s+(['"])([\s\S]*)\1\s*$/.exec(command)
+  command = wrapped?.[2] ?? command
+  const match = invocation.exec(command)
+  if (match)
+    command = command
+      .slice(match[0].length - (match[2]?.length ?? 0))
+      .trim()
+      .replace(/^run\s+/, '')
+  command = command.replace(/^(['"])([\s\S]*)\1$/, '$2').trim()
+  if (/^(?:panetide|pt)\s*[·.:/]\s*(?:terminal_connect|server_ssh)$/i.test(command)) return ''
+  return command
+    .replace(/^\[Console\]::OutputEncoding\s*=\s*\[(?:System\.)?Text\.Encoding\]::UTF8\s*;\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 export function activityLabel(e: Entry, run: Entry[] = [e]) {
   const kind = toolKind(e)
   if (!kind && (e.action === 'read' || e.action === 'search')) {
@@ -152,6 +176,21 @@ export function activityLabel(e: Entry, run: Entry[] = [e]) {
   if (!kind) return
   const [Icon, verb] = activities[kind]
   const failed = run.some((t) => t.status === 'failed' || !!t.exitCode)
+  if (kind === 'remote') {
+    const command = remoteCommand(e)
+    const label = failed
+      ? '命令执行失败'
+      : e.status === 'declined'
+        ? '已拒绝执行'
+        : e.status === 'interrupted'
+          ? '已停止运行'
+          : e.status === 'inProgress'
+            ? '正在运行'
+            : e.durationMs && e.durationMs >= 1000
+              ? '已在 ' + Math.round(e.durationMs / 1000) + 's 内运行'
+              : '已运行'
+    return { Icon, verb, title: command ? label + ' ' + command : label + '命令' }
+  }
   const title = run.some((t) => t.status === 'inProgress')
     ? '正在' + verb
     : run.some((t) => t.status === 'declined')

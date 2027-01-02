@@ -230,7 +230,7 @@ function Approval({
             {r.reason && <small>{r.reason}</small>}
             {workspace && <div className="approval-location">工作区 · {workspace}</div>}
             {folder && !question && (
-              <div className="approval-location" title={folder}>
+              <div className="approval-location" data-hint={folder}>
                 {folder}
               </div>
             )}

@@ -331,7 +331,7 @@ export function Link({ href, children }: { href?: string; children: ReactNode })
           ) : (
             <a
               href={value}
-              title={value}
+              data-hint={value}
               onClick={(e) => {
                 e.preventDefault()
                 void run('open')
@@ -423,7 +423,7 @@ export function Link({ href, children }: { href?: string; children: ReactNode })
         </Menu.Portal>
       </Menu.Root>
       {working && !inDialog && (
-        <button className="file-cancel" title="取消" aria-label="取消传输" onClick={cancel}>
+        <button className="file-cancel" data-hint="取消" aria-label="取消传输" onClick={cancel}>
           <LoaderCircle className="spin" size={14} />
           {progress && format(progress.bytes) + ' / ' + format(progress.total)}
         </button>

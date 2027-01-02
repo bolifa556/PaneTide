@@ -277,7 +277,7 @@ export const MessageNavigation = memo(function MessageNavigation({
         <button
           className="pt-latest"
           aria-label="回到最新消息"
-          title="回到最新消息"
+          data-hint="回到最新消息"
           style={{ top: size - 43 }}
           onClick={() => {
             if (log.current) {

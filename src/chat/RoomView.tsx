@@ -321,14 +321,23 @@ export function RoomView({
     !r.delivery.rows.length &&
     !model.saved.disconnected.includes(id) &&
     (!r.loaded || !!transport) &&
-    !!(r.everLoaded || entries.length || r.modelWait || (side && temporary(r.key))) &&
+    !!(
+      r.phase === 'opening' ||
+      r.everLoaded ||
+      entries.length ||
+      r.modelWait ||
+      (side && temporary(r.key))
+    ) &&
     !(chat.linkedWorkspace && !chat.workspace)
   const configuring =
     ready && !locked && r.loaded && !blocked && (r.settings?.applying || r.controls?.saving)
+  const queueDuringRecovery =
+    !!transport && r.busy && ready && !locked && !r.launch && !r.delivery.pending
   const canSend =
     !!(
       available ||
       configuring ||
+      queueDuringRecovery ||
       canWake ||
       (automatic && ready && !r.delivery.rows.length) ||
       (launching && ready && !blocked)
@@ -397,7 +406,7 @@ export function RoomView({
   }, [r])
   useReading(log, r, memory, visible)
   function add(list: FileList | File[]) {
-    if (!ready || !list.length) return
+    if (!rooms.restored || !list.length) return
     const problem = addFiles(rooms, r, list, !!caps.files, imageInput)
     if (problem) note(problem)
   }
@@ -415,6 +424,11 @@ export function RoomView({
     rooms.redraw()
   }
   function submit() {
+    if (queueDuringRecovery && canSend) {
+      rooms.enqueue(r, canSteer ? r.turn : undefined)
+      if (transport === 4) retry()
+      return
+    }
     if (automatic && canSend) {
       if (chat.workspace && !model.workspaceOnline(chat.workspace)) return note('请先连接工作区设备')
       r.wakeLetter = rooms.enqueue(r)
@@ -557,7 +571,15 @@ export function RoomView({
       }
       return
     }
-    if (transport || !r.busy || r.stopping) return
+    if (!r.busy || r.stopping || locked) return
+    if (transport && r.turn) {
+      r.stopOnResume = r.turn
+      r.stopping = true
+      r.delivery.pause()
+      rooms.redraw()
+      if (transport === 4) retry()
+      return
+    }
     r.stopping = true
     r.delivery.pause()
     rooms.redraw()
@@ -911,9 +933,9 @@ export function RoomView({
           )}
           {goal && (
             <div className="thread-goal">
-              <span title={goal.objective}>目标 · {goal.objective}</span>
+              <span data-hint={goal.objective}>目标 · {goal.objective}</span>
               {goal.seconds != null && (
-                <time title="目标累计用时">
+                <time data-hint="目标累计用时">
                   {Math.floor(goal.seconds / 60)} 分 {goal.seconds % 60} 秒
                 </time>
               )}
@@ -1035,7 +1057,7 @@ export function RoomView({
                       mode: r.settings?.mode,
                       applying: r.settings?.applying,
                     }
-                    if (r.busy && r.turn && r.caps.stepModel) {
+                    if (!transport && !locked && r.busy && r.turn && r.caps.stepModel) {
                       r.stepRequest = crypto.randomUUID()
                       write({
                         op: 'stepSettings',

@@ -178,7 +178,7 @@ export function UpdateLine({ disabled }: { disabled: boolean }) {
           data-current={phase === 'current' || undefined}
           onClick={check}
           aria-label={phase === 'current' ? '已是最新版，再次检查更新' : undefined}
-          title={phase === 'current' ? '再次检查更新' : undefined}
+          data-hint={phase === 'current' ? '再次检查更新' : undefined}
         >
           {wait(phase) ? (
             <LoaderCircle size={14} className="spin" />
@@ -265,7 +265,7 @@ export function AppUpdate({ model }: { model: Model }) {
           {!installing && (
             <button
               className="icon app-update-close"
-              title={busy ? '转到后台' : '关闭'}
+              data-hint={busy ? '转到后台' : '关闭'}
               aria-label={busy ? '转到后台' : '关闭更新'}
               onClick={close}
             >

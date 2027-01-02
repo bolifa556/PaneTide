@@ -6,7 +6,7 @@ async function queue(page: Page) {
     const emit = (window as any).emitChat
     emit({ type: 'loaded', busy: true, turnId: 'live-1', capabilities: { files: true, images: true } })
   })
-  await page.locator('.thread-main [title="任务结束后发送"]').click()
+  await page.locator('.thread-main [data-hint="任务结束后发送"]').click()
 }
 async function open(page: Page) {
   await mockIpc(page)
@@ -141,7 +141,7 @@ test('outbox and fresh draft survive a reload without resending', async ({ page 
   await page.reload()
   await expect(field).toHaveValue('保留当前输入')
   await expect(page.locator('.pt-letter')).toContainText('排队并保留附件')
-  await expect(page.locator('.pt-letter-files')).toHaveAttribute('title', 'draft.txt')
+  await expect(page.locator('.pt-letter-files')).toHaveAttribute('data-hint', 'draft.txt')
   await expect(page.locator('.pt-letter')).toContainText('已暂停')
   expect(
     await page.evaluate(() => ((window as any).inputs || []).filter((m: any) => m.op === 'send')),
@@ -796,7 +796,7 @@ test('an upload failure keeps both the failed attachment and a newer input witho
   const row = main.locator('.pt-letter')
   await expect(row).toContainText('上传已中断')
   await expect(row).toContainText('原始消息')
-  await expect(row.locator('.pt-letter-files')).toHaveAttribute('title', 'pending.txt')
+  await expect(row.locator('.pt-letter-files')).toHaveAttribute('data-hint', 'pending.txt')
   await expect(field).toHaveValue('这是新的草稿')
   if (process.env.PT_REVIEW && test.info().project.name === 'mac-webkit') {
     await page.mouse.move(712, 305)

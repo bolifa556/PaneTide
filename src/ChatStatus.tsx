@@ -15,7 +15,7 @@ export function ChatStatus({ phase, unread }: { phase?: Activity; unread: boolea
   const text = label || (unread ? '未读' : undefined)
   if (!text) return null
   return (
-    <small className="chat-status" data-status={label ? phase : 'unread'} title={text} aria-label={text}>
+    <small className="chat-status" data-status={label ? phase : 'unread'} data-hint={text} aria-label={text}>
       {phase === 'opening' || phase === 'working' ? (
         <i className="activity-ring" />
       ) : phase === 'waiting' ? (

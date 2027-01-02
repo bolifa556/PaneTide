@@ -123,7 +123,7 @@ function Line({
             <b dir="ltr" className={copyable ? 'op-command' : ''}>
               {highlight(title, term)}
             </b>
-            <small title={secondary}>{highlight(secondary, term)}</small>
+            <small data-hint={secondary}>{highlight(secondary, term)}</small>
           </button>
         </div>
         {live ? (
@@ -136,7 +136,7 @@ function Line({
           </button>
         ) : (
           when && (
-            <time dateTime={when.toISOString()} title={when.toLocaleString()}>
+            <time dateTime={when.toISOString()} data-hint={when.toLocaleString()}>
               {!full && day(item.time) !== '今天' ? day(item.time) : timeFormat.format(when)}
             </time>
           )
@@ -144,7 +144,7 @@ function Line({
         <span
           className="operation-outcome"
           data-result={item.status}
-          title={state.label}
+          data-hint={state.label}
           aria-label={state.label}
         >
           <state.Icon className={live ? 'spin' : ''} />

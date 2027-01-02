@@ -516,7 +516,7 @@ export function ChatSearch({ m, project }: { m: Model; project?: Project }) {
                               'project-info search-tip',
                             )
                           }
-                          title={archives ? '恢复并打开' : undefined}
+                          data-hint={archives ? '恢复并打开' : undefined}
                           onClick={() => visit(h, preview)}
                         >
                           <span>

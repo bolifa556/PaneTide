@@ -56,7 +56,7 @@ export function RuntimeDirectory({
       </span>
       <button
         className="directory-row"
-        title={displayPath(value)}
+        data-hint={displayPath(value)}
         aria-label="选择运行环境安装位置"
         onClick={() => choose(true)}
       >

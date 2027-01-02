@@ -178,7 +178,7 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
             <SettingLine name="连接状态">
               <span
                 className={d.online ? 'online' : ''}
-                title={[d.path, d.latency != null ? d.latency + ' ms' : ''].filter(Boolean).join(' · ')}
+                data-hint={[d.path, d.latency != null ? d.latency + ' ms' : ''].filter(Boolean).join(' · ')}
               >
                 {d.online ? (d.path ? d.path + ' · 在线' : '在线') : '离线'}
               </span>
@@ -267,7 +267,7 @@ export function MachineDetail({ m, d, add }: { m: Model; d: Machine; add: () => 
               className="directory-row"
               onClick={() => pick(directorySession(d.id, '@device', d.id))}
             >
-              默认工作目录<span title={displayPath(info.directory)}>{displayPath(info.directory)}</span>
+              默认工作目录<span data-hint={displayPath(info.directory)}>{displayPath(info.directory)}</span>
               <ChevronRight />
             </button>
             {folders && (
@@ -358,14 +358,14 @@ export function programItems(
       {index > 0 && <Menu.Separator />}
       <Menu.Group aria-label={name}>
         {(groups.length > 1 || key.startsWith('device:')) && (
-          <Menu.Label title={name}>{name}</Menu.Label>
+          <Menu.Label data-hint={name}>{name}</Menu.Label>
         )}
         {agents.map((a) => {
           const active = selected === a.key
           const label = active ? '取消默认' : '设为默认'
           return (
             <div className="program-option" key={a.key}>
-              <Menu.Item title={a.path || a.name} onSelect={choose ? () => choose(a.key) : a.select}>
+              <Menu.Item data-hint={a.path || a.name} onSelect={choose ? () => choose(a.key) : a.select}>
                 <AgentIcon kind={a.kind} />
                 <span className="choice-caption">
                   <span>{a.name}</span>
@@ -379,7 +379,7 @@ export function programItems(
                 <Menu.CheckboxItem
                   className="favorite-agent"
                   checked={active}
-                  title={label}
+                  data-hint={label}
                   aria-label={label + ' · ' + a.host + ' · ' + a.name}
                   onSelect={(e) => e.preventDefault()}
                   onCheckedChange={(v) => favorite(v ? a.key : undefined)}
@@ -412,7 +412,7 @@ function NewChatChoices({ m }: { m: Model }) {
       {missing && (
         <>
           {!!groups.length && <Menu.Separator />}
-          <Menu.Item onSelect={() => favorite()} title="取消默认，恢复自动选择">
+          <Menu.Item onSelect={() => favorite()} data-hint="取消默认，恢复自动选择">
             <Star size={15} />
             取消离线默认项
           </Menu.Item>

@@ -934,7 +934,7 @@ function TerminalImpl(props: Options) {
       )}
       {phase === 'ready' && !!unsent && !why && !attempt.watch && (
         <div className="term-message pt-first-pty">
-          <span title={unsent}>
+          <span data-hint={unsent}>
             {initialError || '待发送'} · {unsent}
           </span>
           <button disabled={blocked} onClick={() => void sendInitial(true)}>

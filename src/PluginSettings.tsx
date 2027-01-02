@@ -324,7 +324,7 @@ export function PluginSetup({
                 扩展管理
                 <ArrowUpRight />
               </button>
-              <button disabled={!!pending} onClick={() => void execute('folder')} title={info.folder}>
+              <button disabled={!!pending} onClick={() => void execute('folder')} data-hint={info.folder}>
                 显示文件夹
                 <Folder />
               </button>
@@ -493,7 +493,7 @@ export function BrowserSettings({ b, opts }: Settings) {
                       type="button"
                       disabled={!!pending}
                       className="text-action"
-                      title={n === 'edge' ? 'edge://extensions' : 'chrome://extensions'}
+                      data-hint={n === 'edge' ? 'edge://extensions' : 'chrome://extensions'}
                       onClick={() => void execute('manage', false, n)}
                     >
                       扩展管理
@@ -505,7 +505,7 @@ export function BrowserSettings({ b, opts }: Settings) {
                     <button
                       type="button"
                       className="text-action"
-                      title={info?.folder}
+                      data-hint={info?.folder}
                       onClick={() => void execute('folder')}
                     >
                       显示文件夹

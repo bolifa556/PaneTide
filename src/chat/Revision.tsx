@@ -188,7 +188,7 @@ function InlineEditor({ item, draft }: { item: Entry; draft: Revision }) {
             />
             <button
               className="pt-revise-add"
-              title="添加附件"
+              data-hint="添加附件"
               aria-label="添加附件"
               disabled={!!draft.request}
               onClick={() => picker.current?.click()}
@@ -243,7 +243,7 @@ function Download({ file }: { file: NonNullable<Entry['attachments']>[number] })
       <button
         disabled={!chat}
         className="pt-saved-file"
-        title={'另存为 · ' + file.name}
+        data-hint={'另存为 · ' + file.name}
         onClick={() => {
           if (!chat) return
           fail('')
@@ -289,13 +289,13 @@ export function UserMessage({
         (time || item.text || editable) && (
           <>
             {time && (
-              <time dateTime={time.toISOString()} title={time.toLocaleString()}>
+              <time dateTime={time.toISOString()} data-hint={time.toLocaleString()}>
                 {clock.format(time)}
               </time>
             )}
             {item.text && <CopyButton value={item.text} label="复制消息" />}
             {editable && (
-              <button title="编辑消息" aria-label="编辑消息" onClick={() => edit.begin(item)}>
+              <button data-hint="编辑消息" aria-label="编辑消息" onClick={() => edit.begin(item)}>
                 <Pencil size={14} />
               </button>
             )}

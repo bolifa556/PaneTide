@@ -59,7 +59,7 @@ export function DraftHeader({
         }}
       >
         {locked && <LockKeyhole className="pane-lock" />}
-        <span title={project?.path}>{project?.name || page.projectName || '新对话'}</span>
+        <span data-hint={project?.path}>{project?.name || page.projectName || '新对话'}</span>
       </div>
       <Menu.Root modal={false}>
         <Menu.Trigger className="icon small" aria-label="对话操作">
@@ -382,7 +382,7 @@ export function useCompose(
             <button
               className="secondary"
               disabled={m.servers.loading.includes(slot!)}
-              title={m.servers.name(slot!)}
+              data-hint={m.servers.name(slot!)}
               onClick={() =>
                 void m.servers.connect(slot!).catch((e) => note(String(e).replace(/^Error: /, '')))
               }
@@ -611,7 +611,7 @@ function DraftGreeting({
         {message ||
           (project ? (
             <>
-              你想让我们在 <span title={location}>{project}</span> 中构建什么？
+              你想让我们在 <span data-hint={location}>{project}</span> 中构建什么？
             </>
           ) : (
             '我们要构建什么？'

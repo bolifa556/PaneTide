@@ -50,10 +50,10 @@ export function wireLinks(t: Terminal, host: HTMLElement, open: (value: string) 
     },
     hover(_, value) {
       const url = webUrl(value)
-      if (url) host.title = url
+      if (url) host.dataset.hint = url
     },
     leave() {
-      host.removeAttribute('title')
+      delete host.dataset.hint
     },
   } satisfies ILinkHandler
   t.options.linkHandler = handler
@@ -126,7 +126,7 @@ export function markLinks(row: HTMLElement, runs: Run[]) {
       const a = Math.max(0, run.start - start),
         b = Math.min(s.length, run.end - start)
       const link = document.createElement('span')
-      link.dataset.web = link.title = run.url
+      link.dataset.web = link.dataset.hint = run.url
       link.textContent = s.slice(a, b)
       el.append(s.slice(offset, a), link)
       offset = b

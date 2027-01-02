@@ -141,6 +141,7 @@ export class Room {
   started?: number
   lastDone?: string
   notice = ''
+  stopOnResume?: string
   stopping = false
   editing?: Revision
   lease?: 'busy' | 'idle' | 'unsupported' | 'claiming' | 'closed'
@@ -421,6 +422,7 @@ export class Room {
     this.handoff = false
     this.pageReady?.(false)
     if (this.guidance) this.guidance = undefined
+    this.stopOnResume = undefined
     this.stopping = false
     this.editing = undefined
     if (!this.launch || phase === 'closed') this.delivery.detach()
@@ -445,12 +447,10 @@ export class Room {
     this.approvals.clear()
     this.awaitingTools = []
     this.planRequest = undefined
-    this.turn = this.lastDone = this.usage = this.commands = this.older = undefined
+    this.turn = this.lastDone = this.older = undefined
     this.controls = undefined
     this.dismissPrediction()
     this.notice = ''
-    this.skills = undefined
-    this.descriptions = undefined
     // Keep the last selection visible while reconnecting.
     // Only a new "loaded" packet may re-enable sending and replace capabilities.
     if (this.settings?.applying) this.settings = { ...this.settings, applying: false }
@@ -631,7 +631,7 @@ export class Room {
         }
         break
       case 'loaded': {
-        if (p.locked || p.busy) this.failWake()
+        if (p.locked) this.failWake()
         this.everLoaded = true
         this.requested = false
         this.resumeOnly = !!p.resumeOnly
@@ -647,6 +647,7 @@ export class Room {
         this.refreshing = false
         if (this.controls || p.config) this.previousControls = undefined
         this.caps = p.capabilities || { images: p.imageInput }
+        const selected = this.settings?.changed ? this.settings : undefined
         const config = p.config
         if (!config) this.settings = undefined
         else
@@ -660,6 +661,10 @@ export class Room {
                   ? 'fast'
                   : 'standard',
           }
+        if (selected && this.settings) {
+          const { model, effort, speed, tier } = selected
+          Object.assign(this.settings, { model, effort, speed, tier, changed: true })
+        }
         this.started = p.busy && p.elapsedMs != null ? Date.now() - p.elapsedMs : undefined
         this.phase = p.busy ? 'working' : 'ready'
         this.turn = p.turnId
@@ -753,6 +758,7 @@ export class Room {
         this.stepRequest = undefined
         this.outgoing.clear()
         if (this.launch?.dispatched) this.launch = undefined
+        this.stopOnResume = undefined
         this.stopping = false
         this.preview = undefined
         this.phase = 'ready'

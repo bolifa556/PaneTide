@@ -73,6 +73,40 @@ export function PeekProvider({ children }: { children: ReactNode }) {
     return { hide, leave, show, retain, refresh }
   }, [])
   useLayoutEffect(() => {
+    let anchor: HTMLElement | undefined
+    const over = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || e.buttons || !(e.target instanceof Element)) return
+      const el = e.target.closest<HTMLElement>('[data-hint]')
+      const label = el?.dataset.hint?.trim()
+      if (
+        !el ||
+        !label ||
+        el === anchor ||
+        el.closest(
+          '[data-peek],.rail-peek,.pt-shine,.quota-strip,.pt-path,[data-state=open][aria-expanded=true]',
+        )
+      )
+        return
+      const visible = el.textContent?.trim() || ''
+      if (
+        visible &&
+        el.scrollWidth <= el.clientWidth + 1 &&
+        el.scrollHeight <= el.clientHeight + 1 &&
+        (label === visible ||
+          visible.includes(label) ||
+          el.matches('.agent-line,.handle,.model-trigger'))
+      )
+        return
+      anchor = el
+      control.show(el, () => label, 'ui-hint')
+    }
+    const out = (e: PointerEvent) => {
+      if (!anchor || (e.relatedTarget instanceof Node && anchor.contains(e.relatedTarget))) return
+      anchor = undefined
+      control.hide()
+    }
+    window.addEventListener('pointerover', over, true)
+    window.addEventListener('pointerout', out, true)
     const close = (e: Event) => {
       if (!layer.current?.contains(e.target as Node)) control.hide()
     }
@@ -85,6 +119,8 @@ export function PeekProvider({ children }: { children: ReactNode }) {
     window.addEventListener('blur', control.hide)
     window.addEventListener('keydown', key)
     return () => {
+      window.removeEventListener('pointerover', over, true)
+      window.removeEventListener('pointerout', out, true)
       window.removeEventListener('pointerdown', close, true)
       window.removeEventListener('scroll', close, true)
       window.removeEventListener('resize', control.hide)
@@ -137,9 +173,11 @@ export function PeekProvider({ children }: { children: ReactNode }) {
       el.style.top = Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, top)) + 'px'
       return
     }
-    const hint = entry.kind === 'pt-file-hint'
+    const hint = entry.kind === 'pt-file-hint' || entry.kind === 'ui-hint'
     const right = hint
-      ? rect.left
+      ? entry.kind === 'ui-hint'
+        ? rect.left + (rect.width - el.offsetWidth) / 2
+        : rect.left
       : (entry.anchor.closest('.rail, .quota-more-menu') || entry.anchor).getBoundingClientRect().right +
         9
     const above = rect.top - el.offsetHeight - 7
@@ -166,6 +204,7 @@ export function PeekProvider({ children }: { children: ReactNode }) {
             className={'rail-peek ' + entry.kind}
             ref={layer}
             role={
+              entry.kind === 'ui-hint' ||
               entry.kind === 'pt-file-hint' ||
               entry.kind === 'agent-detail' ||
               entry.kind === 'project-info search-tip'

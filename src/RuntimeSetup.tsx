@@ -55,7 +55,7 @@ export function LocationField({
         aria-label={'选择' + label}
         className="catalog-folder"
         aria-invalid={invalid || undefined}
-        title={path}
+        data-hint={path}
         disabled={disabled}
         onClick={() => pick(true)}
       >
@@ -161,7 +161,7 @@ export function RuntimeSetup({
             type="button"
             className="remote-action"
             disabled={busy}
-            title={'切换到' + environmentName(destination.runtime, !destination.native)}
+            data-hint={'切换到' + environmentName(destination.runtime, !destination.native)}
             onClick={async () => {
               set(true)
               try {

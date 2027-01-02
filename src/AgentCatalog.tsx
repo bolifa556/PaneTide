@@ -141,7 +141,7 @@ function InstallMenu({
           type="button"
           disabled={disabled}
           className="remote-action danger"
-          title={cleanFailure(job.error)}
+          data-hint={cleanFailure(job.error)}
           onClick={() => void prepare(kind)}
         >
           安装失败 ›

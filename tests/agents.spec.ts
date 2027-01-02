@@ -80,7 +80,7 @@ test('install paths are on target, dependency is conditional and the official si
   await button(page, '授权').click()
   await expect(page.getByLabel('Codex 设备授权')).toContainText('TEST-1234')
   await page.evaluate(() => (window as any).completeSignIn(true))
-  await expect(page.locator('.agent-line')).toHaveAttribute('title', /我的应用\/codex\/codex/)
+  await expect(page.locator('.agent-line')).toHaveAttribute('data-hint', /我的应用\/codex\/codex/)
   await shot(page, 'installed')
   expect(
     await page.evaluate(() => (window as any).setupCalls.filter((x: any) => x.action === 'install')),
@@ -107,7 +107,7 @@ test('healthy environment skips setup, failed installation keeps the chosen path
     .locator('.program-results')
     .getByText(/ChatGPT.app/)
     .click()
-  await expect(page.locator('.agent-line')).toHaveAttribute('title', /ChatGPT\.app/)
+  await expect(page.locator('.agent-line')).toHaveAttribute('data-hint', /ChatGPT\.app/)
 })
 test('first server setup uses the SSH runtime and its own installation directory', async ({ page }) => {
   await page.evaluate(() => {
@@ -165,7 +165,7 @@ test('one SSH connection keeps multiple instances and a stable account default',
   const items = main.locator('[role=group] [role=menuitem]')
   await expect(items).toHaveCount(2)
   await expect(items.last()).toContainText('Codex · PaneTide')
-  await expect(items.last()).toHaveAttribute('title', /agents\/codex\/codex$/)
+  await expect(items.last()).toHaveAttribute('data-hint', /agents\/codex\/codex$/)
   await expect
     .poll(() =>
       main
@@ -322,7 +322,7 @@ test('Desktop association can prepare a private runtime without installing anoth
     .locator('.program-results')
     .getByText(/ChatGPT.app/)
     .click()
-  await expect(page.locator('.agent-line')).toHaveAttribute('title', /ChatGPT\.app/)
+  await expect(page.locator('.agent-line')).toHaveAttribute('data-hint', /ChatGPT\.app/)
   expect(
     await page.evaluate(() => [(window as any).installedEnvironment, (window as any).setupCalls ?? []]),
   ).toEqual(['/Users/test/.panetide/environment', []])
@@ -362,7 +362,7 @@ test('removing the first program elsewhere changes the active list and keeps a l
   await expect(draft).toHaveValue('第二个实例的草稿')
   await button(page, '选择 Agent 新建对话').click()
   await expect(rows).toHaveCount(1)
-  await expect(rows.first()).toHaveAttribute('title', active.path)
+  await expect(rows.first()).toHaveAttribute('data-hint', active.path)
   await page.keyboard.press('Escape')
   expect(await page.evaluate(() => (window as any).stats.attach)).toEqual(attached)
   await button(page, '新建对话').first().click()

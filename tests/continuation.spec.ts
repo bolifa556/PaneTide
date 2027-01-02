@@ -456,7 +456,7 @@ test('two Codex installations on one server switch by instance and resume the or
     const d = await dialog(page)
     const row = d.locator('.transfer-list button').filter({ hasText: 'Codex' })
     await expect(row).toHaveCount(1)
-    await expect(row).toHaveAttribute('title', file)
+    await expect(row).toHaveAttribute('data-hint', file)
     await expect(row.locator('small')).toContainText(file.includes('second') ? 'second' : '/usr/bin')
     if (file.includes('second')) await shot(page, 'switch-instance')
     await row.click()
@@ -542,7 +542,7 @@ test('a consultation enters the live chat once without touching the editor and a
     await page.evaluate(() => (window as any).inputs.filter((m: any) => m.requestId === 'ticket')),
   ).toHaveLength(1)
   await shot(page, 'consultation')
-  await page.getByTitle('打开来源对话').click()
+  await page.locator('[data-hint="打开来源对话"]').click()
   await expect(page.locator('.pane.active .pane-bar')).toContainText('训练日志检查')
   await page.locator('[data-chat="chat0"]').first().click()
   await expect(draft).toHaveValue('这条草稿还没写完')

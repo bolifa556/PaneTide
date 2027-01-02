@@ -212,7 +212,7 @@ function Thumbnail({ pic, open }: { pic: Picture; open: () => void }) {
           aria-busy={(!painted && !failed) || undefined}
           data-sized={!!initial || undefined}
           style={initial}
-          title={failed ? '点击重试' : pic.name}
+          data-hint={failed ? '点击重试' : pic.name}
           aria-label={failed ? '重试读取 ' + pic.name : '预览 ' + pic.name}
           onClick={failed ? retry : open}
         >

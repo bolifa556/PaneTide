@@ -18,7 +18,7 @@ export function TextCard({
   return (
     <Dialog.Root onOpenChange={() => set(false)}>
       <div className="pt-paste">
-        <Dialog.Trigger className="pt-paste-open" title="预览文本">
+        <Dialog.Trigger className="pt-paste-open" data-hint="预览文本">
           <ScanText size={19} />
           <strong>{heading}</strong>
         </Dialog.Trigger>

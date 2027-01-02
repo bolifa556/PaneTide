@@ -187,7 +187,7 @@ function NativeChoices({ frame, t, pending, onRequest, enabled, verified }: Choi
           data-unrestricted={(permission && c.label === 'Full Access') || undefined}
           onClick={() => choose(i)}
           aria-disabled={!verified || !!pending}
-          title={permission ? undefined : c.detail}
+          data-hint={permission ? undefined : c.detail}
         >
           {permission ? (
             <span>
@@ -634,7 +634,7 @@ export function Composer({
             <button
               className="compose-action add"
               type="button"
-              title="添加图片或文件"
+              data-hint="添加图片或文件"
               aria-label="添加图片或文件"
               disabled={busy || !isInput}
               onClick={() => picker.current?.click()}
@@ -665,7 +665,7 @@ export function Composer({
               <button
                 type="button"
                 className="compose-action warning"
-                title="查看终端警告"
+                data-hint="查看终端警告"
                 aria-label="查看终端警告"
                 onClick={() => sendKey('\x1bOQ')}
               >

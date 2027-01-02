@@ -1070,3 +1070,29 @@ test('a missing native delete method waits for a new connection without losing t
   await expect.poll(() => page.evaluate(() => (window as any).deleted?.native)).toBe(true)
   await expect(row).toHaveCount(0)
 })
+
+test('recovery holds a submitted message until attach and sends it once', async ({ page }) => {
+  await page.addInitScript(() => {
+    ;(window as any).structuredHistory = 'codex'
+  })
+  await enter(page)
+  await page.evaluate(() => {
+    const w = window as any
+    w.attachBarrier = new Promise<void>((done) => {
+      w.continueAttach = done
+    })
+  })
+  await page.locator('[data-chat="chat0"]').first().click()
+  await expect(page.locator('.pt-restoring')).toBeVisible()
+  await field(page).fill('恢复后发送')
+  await field(page).press('Enter')
+  await expect(field(page)).toHaveValue('')
+  await field(page).fill('保留草稿')
+  await page.evaluate(() => (window as any).continueAttach())
+  await expect
+    .poll(() =>
+      page.evaluate(() => ((window as any).inputs || []).filter((m: any) => m.op === 'send').length),
+    )
+    .toBe(1)
+  await expect(field(page)).toHaveValue('保留草稿')
+})

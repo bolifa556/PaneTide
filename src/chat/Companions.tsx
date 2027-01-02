@@ -120,7 +120,7 @@ export function Companions({
               }
             }}
             onClick={() => (row.archived && !readOnly ? action(row, 'unarchive') : select(row.id))}
-            title={row.waiting ? row.name + ' · 等待确认' : row.unread ? row.name + ' · 未读' : row.name}
+            data-hint={row.waiting ? row.name + ' · 等待确认' : row.unread ? row.name + ' · 未读' : row.name}
           >
             {row.waiting ? (
               <i className="pt-waiting" aria-label="等待确认" />
@@ -199,7 +199,7 @@ export function Companions({
               aria-label="对话面板"
               data-waiting={pending.length > 0 || undefined}
               data-unread={(!pending.length && unread) || undefined}
-              title={pending.length ? '侧聊等待确认' : unread ? '有未读侧聊' : '对话面板'}
+              data-hint={pending.length ? '侧聊等待确认' : unread ? '有未读侧聊' : '对话面板'}
             >
               <List size={18} />
             </Popover.Trigger>,
@@ -298,7 +298,7 @@ export function Companions({
                 {context(row, true)}
                 <button
                   aria-label={row.id === current ? '关闭当前标签' : '关闭标签 ' + row.name}
-                  title="关闭标签页"
+                  data-hint="关闭标签页"
                   onClick={() => closeTab(row.id)}
                 >
                   <X size={13} />
@@ -312,7 +312,7 @@ export function Companions({
                 data-waiting={unseen.length > 0 || undefined}
                 className="icon pt-new-tab"
                 aria-label="新建标签页"
-                title="新建标签页"
+                data-hint="新建标签页"
               >
                 <Plus size={17} />
               </Menu.Trigger>
@@ -349,7 +349,7 @@ export function Companions({
           <button
             className="icon"
             aria-label="收起侧聊"
-            title={mainWaiting ? '主聊等待确认' : '收起侧聊'}
+            data-hint={mainWaiting ? '主聊等待确认' : '收起侧聊'}
             data-waiting={mainWaiting || undefined}
             onClick={close}
           >

@@ -813,7 +813,7 @@ test('runtime detail groups checks, shared install directory and workspace witho
   const panel = page.locator('.runtime-panel')
   await expect(panel.locator('.runtime-more')).not.toContainText(/Codex|登录/)
   await expect(panel.locator('.runtime-more .setting-line').first()).toHaveCSS('height', '33px')
-  await expect(panel.locator('.runtime-recheck')).toHaveAttribute('title', '重新检测')
+  await expect(panel.locator('.runtime-recheck')).toHaveAttribute('data-hint', '重新检测')
   await shot(page, 'components-server')
 })
 test('environment conflicts can be fixed at the reported directory before download', async ({
@@ -950,7 +950,7 @@ test('a failed dependency install keeps the selected application and allows anot
   await page.locator('.folder-picker').getByText('Runtimes', { exact: true }).click()
   await button('选择').click()
   await button('安装并继续').click()
-  await expect(page.locator('.agent-line')).toHaveAttribute('title', /ChatGPT\.app/)
+  await expect(page.locator('.agent-line')).toHaveAttribute('data-hint', /ChatGPT\.app/)
   const last = await page.evaluate(() => (window as any).environmentChecks.at(-1))
   expect(last.confirm.directory).toBe('/Users/test/Runtimes')
   expect(last.program).toContain('ChatGPT.app')
@@ -1261,7 +1261,7 @@ test('reading controls persist, the smaller screen stays contained and resets ar
   const choose = (group: string, label: string) =>
     page.getByRole('group', { name: group }).getByRole('button', { name: label, exact: true }).click()
   await choose('背景样式', '壁纸')
-  await page.locator('.backgrounds [title="深海"]').click()
+  await page.locator('.backgrounds [data-hint="深海"]').click()
   await page.locator('.themes button').last().hover()
   await expect(page.locator('.theme-preview')).toHaveAttribute('data-sample', 'ocean')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'gpt-light')
@@ -1403,6 +1403,7 @@ test('mixed tools keep one open work group from execution through completion', a
   })
   await expect(page.getByRole('button', { name: '已检查源码' })).toHaveAttribute('aria-expanded', 'true')
   await expect(page.getByRole('button', { name: 'example.ts', exact: true })).toBeVisible()
+  await expect(page.locator('.pt-run')).toHaveCount(1)
   await expect(page.locator('.pt-run .pt-run')).toHaveCount(0)
 })
 
@@ -1437,4 +1438,50 @@ test('only the final reply owns the assistant actions and completion time', asyn
   await expect(replies.locator('.pt-message-actions')).toHaveCount(1)
   await expect(replies.last().locator('.pt-message-actions time')).toHaveCount(1)
   await expect(replies.last().locator('.pt-message-actions button').first()).toBeVisible()
+})
+
+test('remote command group has one visible guide and distinct inline previews', async ({ page }) => {
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const emit = (window as any).emitChat
+    const add = (id: string, kind: string, text: string) =>
+      emit({ id, kind, text, type: 'item', turnId: 'remote', status: 'completed' })
+    add('q', 'userMessage', '看看这两个有什么区别')
+    add('intro', 'agentMessage', '先核对两处目录的安装信息。')
+    add(
+      'dir',
+      'commandExecution',
+      "pt @LAPTOP '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-ChildItem D:\\Study\\Mathematica'",
+    )
+    add('reg', 'commandExecution', 'pt @LAPTOP run "Get-ItemProperty HKLM:\\Software\\Wolfram"')
+    add('answer', 'agentMessage', '**检查完成**。两个目录指向不同的安装位置。')
+    add('end', 'turnEnd', '')
+  })
+  const header = page.getByRole('button', { name: '已运行 2 条命令' })
+  await header.click()
+  const steps = page.locator('.pt-run')
+  await expect(steps).toHaveCount(1)
+  await expect(steps).toHaveCSS('border-left-width', '1px')
+  const labels = steps.locator('.pt-fold > button:first-child')
+  await expect(labels).toHaveCount(2)
+  await expect(labels.first()).toContainText('已运行 Get-ChildItem')
+  await expect(labels.last()).toContainText('已运行 Get-ItemProperty')
+  expect((await labels.first().boundingBox())!.x - (await header.boundingBox())!.x).toBeGreaterThan(16)
+  await labels.first().click()
+  await expect(steps.locator('.pt-command')).toContainText('pt @LAPTOP')
+  await expect(steps.locator('header,footer')).toHaveCount(0)
+  await page.mouse.move(1, 1)
+  if (process.env.PT_REVIEW)
+    await page
+      .locator('.pt-turn')
+      .last()
+      .screenshot({ path: process.env.PT_REVIEW + '/remote-' + test.info().project.name + '.png' })
+  const search = page.getByLabel('搜索聊天', { exact: true }).first()
+  await expect(search).not.toHaveAttribute('title')
+  await search.hover()
+  await expect(page.locator('.ui-hint')).toHaveText('搜索聊天')
+  await page.mouse.move(1, 1)
+  await expect(page.locator('.ui-hint')).toHaveCount(0)
 })

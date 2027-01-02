@@ -91,7 +91,7 @@ test('server detail rescans without another login and auto-connect is independen
   await shot(page, 'program-picker')
   await page.getByRole('button', { name: '取消', exact: true }).click()
   await page.getByLabel('返回设备详情').click()
-  await expect(page.locator('.agent-line').first()).toHaveAttribute('title', /\/usr\/bin\/codex/)
+  await expect(page.locator('.agent-line').first()).toHaveAttribute('data-hint', /\/usr\/bin\/codex/)
   await page.getByRole('switch', { name: '自动连接', exact: true }).click()
   await page.reload()
   await expect(page.locator('.server-row')).toContainText('未连接')
@@ -279,7 +279,7 @@ test('remote rows, sections and inspection explanations', async ({ page }) => {
   await page.getByRole('option', { name: 'codex', exact: true }).first().click()
   await page.getByRole('button', { name: '选择', exact: true }).click()
   await expect(page.locator('.agent-line')).toHaveCount(2)
-  await expect(page.locator('.agent-line').first()).toHaveAttribute('title', /\/usr\/bin\/codex/)
+  await expect(page.locator('.agent-line').first()).toHaveAttribute('data-hint', /\/usr\/bin\/codex/)
   await expect.poll(() => page.evaluate(() => (window as any).registered?.path)).toBe('/home/dev/codex')
 })
 
@@ -690,7 +690,7 @@ test.describe('Agent paths at Retina scale', () => {
       expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(1.5)
     }
     await page.getByLabel('返回设备详情').click()
-    await expect(agents.locator('.agent-line').first()).toHaveAttribute('title', /\/usr\/bin\/codex/)
+    await expect(agents.locator('.agent-line').first()).toHaveAttribute('data-hint', /\/usr\/bin\/codex/)
     await page.getByText('外观设置', { exact: true }).click()
     await page.getByText('浅色', { exact: true }).click()
     await page.getByText('设备管理', { exact: true }).click()

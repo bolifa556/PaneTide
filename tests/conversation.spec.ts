@@ -267,8 +267,8 @@ test('Desktop transcript keeps process, commands and result separate', async ({ 
   const toggle = page.locator('.pt-turn > .pt-fold > button').first()
   await toggle.click()
   await page.locator('.pt-fold .pt-fold > button').first().click()
-  await page.locator('.pt-run button').first().click()
-  await expect(page.locator('.pt-shell footer')).toContainText('成功')
+  await expect(page.locator('.pt-shell')).toBeVisible()
+  await expect(page.locator('.pt-shell footer')).toHaveCount(0)
   if (process.env.PT_THEMES)
     await page.screenshot({
       path: process.env.PT_THEMES + '/expanded-' + test.info().project.name + '.png',
@@ -362,7 +362,8 @@ test('Desktop transcript keeps process, commands and result separate', async ({ 
     'true',
   )
   const commands = page.locator('.pt-run > .pt-fold')
-  await expect(commands.nth(0).locator('footer')).toContainText('成功')
+  await expect(commands.nth(0).locator('.pt-shell')).toBeVisible()
+  await expect(commands.nth(0).locator('footer')).toHaveCount(0)
   await commands.nth(1).getByRole('button').first().click()
   await expect(commands.nth(1).locator('footer')).toHaveText('失败')
 })
@@ -475,7 +476,7 @@ test('Desktop wide layout, live approvals and automatic queue cancellation', asy
     emit({ type: 'loaded', busy: true, capabilities: { sideChat: true, images: true, files: true } })
   })
   await field.fill('再核对一次')
-  await page.getByTitle('任务结束后发送').click()
+  await page.locator('[data-hint="任务结束后发送"]').click()
   await expect(field).toBeEnabled()
   await field.fill('继续写')
   await page.getByLabel('取消排队').click()
@@ -621,7 +622,7 @@ test('attachment isolation, queue and history use the intended editor', async ({
     })
   })
   await field.fill('下一轮 🌊')
-  await main.getByTitle('任务结束后发送').click()
+  await main.locator('[data-hint="任务结束后发送"]').click()
   await page.evaluate(() => {
     ;(window as any).emitChat({ type: 'done', status: 'completed' })
   })

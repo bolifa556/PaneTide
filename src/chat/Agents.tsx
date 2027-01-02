@@ -86,7 +86,7 @@ export function AgentEvent({
               ? '等待 '
               : ''
         return (
-          <button key={id} title={detail || '打开子智能体 ' + name} onClick={() => inspect(id)}>
+          <button key={id} data-hint={detail || '打开子智能体 ' + name} onClick={() => inspect(id)}>
             {prefix}
             <span>
               <Mark id={id} />

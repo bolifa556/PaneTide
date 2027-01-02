@@ -313,7 +313,7 @@ export function ModelSurface({
   const title = [name, level?.label].filter(Boolean).join(' ')
   if (fixed)
     return (
-      <span className="model-trigger fixed-model" title={title}>
+      <span className="model-trigger fixed-model" data-hint={title}>
         {triggerLabel}
       </span>
     )
@@ -323,7 +323,7 @@ export function ModelSurface({
         <button
           type="button"
           aria-label={models ? '模型与思考强度' : name}
-          title={title}
+          data-hint={title}
           onPointerDown={() => {
             keyboard.current = false
           }}
@@ -470,7 +470,7 @@ export function ModelSurface({
                               <DropdownMenu.Trigger
                                 className="icon tier"
                                 aria-label="生成速度"
-                                title={'生成速度 · ' + speedChoice?.label}
+                                data-hint={'生成速度 · ' + speedChoice?.label}
                                 data-active={accelerated || undefined}
                               >
                                 {speedChoice?.value === 'ultrafast' ? (
@@ -509,7 +509,7 @@ export function ModelSurface({
                               type="button"
                               className="icon tier"
                               aria-label={speedTitle}
-                              title={accelerated ? '关闭快速模式' : '开启快速模式'}
+                              data-hint={accelerated ? '关闭快速模式' : '开启快速模式'}
                               data-speed={speedTarget}
                               aria-pressed={accelerated}
                               onClick={() => apply('speed', speedTarget)}

@@ -210,7 +210,7 @@ export function ChatActions({ m, chat, reconnect, context = false }: Props & { c
               )}
               {ungroup && !!projects.length && <Menu.Separator />}
               {projects.map((p) => (
-                <Menu.Item title={p.path} key={p.id} onSelect={() => void m.move(chat.id, p.id)}>
+                <Menu.Item data-hint={p.path} key={p.id} onSelect={() => void m.move(chat.id, p.id)}>
                   <FolderOpen />
                   <span>{p.name}</span>
                 </Menu.Item>

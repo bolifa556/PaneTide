@@ -104,7 +104,7 @@ export function Editor({
 }: Props) {
   const editor = useRef<HTMLTextAreaElement>(null)
   const anchor = useRef<HTMLDivElement>(null)
-  useFileDrop(anchor, ready && !disconnected ? add : undefined)
+  useFileDrop(anchor, ready ? add : undefined)
   const [panel, show] = useState<Panel>()
   const [expanded, expand] = useState(false)
   const [overflow, markOverflow] = useState(false)
@@ -275,7 +275,7 @@ export function Editor({
             <button
               type="button"
               data-composer-expand-toggle=""
-              title={expanded ? '收起编辑区 (Esc)' : '放大编辑区'}
+              data-hint={expanded ? '收起编辑区 (Esc)' : '放大编辑区'}
               aria-label={expanded ? '收起编辑区' : '放大编辑区'}
               aria-expanded={expanded}
               onMouseDown={(e) => e.preventDefault()}
@@ -500,7 +500,7 @@ export function Editor({
                   className="model-trigger pending-model"
                   disabled={discover.pending || !ready}
                   onClick={discover.retry}
-                  title="重新读取模型与配置"
+                  data-hint="重新读取模型与配置"
                 >
                   {discover.pending ? '正在读取配置…' : '读取模型与配置'}
                 </button>
@@ -509,7 +509,7 @@ export function Editor({
                 (!hasModels ? (
                   <span
                     className="model-trigger fixed-model pending-model"
-                    title="首次发送时核对可用模型与思考强度"
+                    data-hint="首次发送时核对可用模型与思考强度"
                   >
                     <span>{settings.model || '自动选择'}</span>{' '}
                     <em>
@@ -548,7 +548,7 @@ export function Editor({
               className="thread-send"
               onMouseDown={(e) => e.preventDefault()}
               aria-label={stopping ? '正在停止' : (interrupt ? '停止' : '发送') + (side ? '侧聊' : '')}
-              title={
+              data-hint={
                 stopping
                   ? '正在停止'
                   : interrupt
@@ -557,7 +557,7 @@ export function Editor({
                       ? '任务结束后发送'
                       : '发送消息'
               }
-              disabled={interrupt ? stopping || !ready || disconnected : !canSend}
+              disabled={interrupt ? stopping || !ready || (disconnected && !room.turn) : !canSend}
               onClick={() => {
                 if (interrupt) return stop()
                 history.current = { n: 0 }
@@ -607,7 +607,7 @@ export function Editor({
                 onMouseDown={(e) => e.preventDefault()}
                 onPointerMove={() => highlight(i)}
                 onClick={() => choose(key)}
-                title={ref?.label || hint || key}
+                data-hint={ref?.label || hint || key}
               >
                 {ref && <ReferenceIcon r={ref} />}
                 <span>{ref?.label || key}</span>

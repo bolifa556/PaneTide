@@ -107,7 +107,7 @@ function Selector({
         data-full={!!choice?.danger}
         data-plan={!access && first.value?.toLowerCase() === 'plan'}
         aria-label={name + (choice ? ' · ' + choice.label : '')}
-        title={choice ? name + ' · ' + choice.label + (fixed ? '，当前仅此选项' : '') : name}
+        data-hint={choice ? name + ' · ' + choice.label + (fixed ? '，当前仅此选项' : '') : name}
       >
         <Icon size={15} className="pt-field-icon" />
         <span>{display}</span>

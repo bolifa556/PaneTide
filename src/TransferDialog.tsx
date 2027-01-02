@@ -81,7 +81,7 @@ export function TransferDialog({ model: m, request }: { model: Model; request: R
               <X />
             </Dialog.Close>
           </div>
-          <p className="transfer-source" title={chat.name}>
+          <p className="transfer-source" data-hint={chat.name}>
             <AgentIcon kind={chat.agent} />
             <span>{chat.name}</span>
           </p>
@@ -115,7 +115,7 @@ export function TransferDialog({ model: m, request }: { model: Model; request: R
             {targets.map(({ a, reason }) => (
               <button
                 key={a.key}
-                title={reason || a.path}
+                data-hint={reason || a.path}
                 disabled={working || !!reason}
                 aria-pressed={target?.a.key === a.key}
                 onClick={() => {

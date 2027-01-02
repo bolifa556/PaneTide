@@ -917,7 +917,7 @@ export default function Conversation({
     if (!conn || !rooms.restored || !rooms.storage.active || !connected || first.current) return
     for (const r of rooms.all.values()) {
       if (r.launch?.dispatched) continue
-      if (r.wakeLetter && r.loaded && !main.transport && (r.busy || r.locked || r.waiting || blocked)) {
+      if (r.wakeLetter && r.loaded && !main.transport && !main.modelWait && (r.locked || blocked)) {
         r.failWake()
         rooms.redraw()
         continue
@@ -1212,6 +1212,15 @@ export default function Conversation({
       main.transport = attempt
       if (attempt === 4) for (const r of rooms.all.values()) r.failWake()
       if (!attempt && !main.modelWait) main.requested = false
+      if (!attempt)
+        for (const room of rooms.all.values()) {
+          const expectedTurnId = room.stopOnResume
+          if (!expectedTurnId) continue
+          room.stopOnResume = undefined
+          if (room.busy && room.turn === expectedTurnId && !room.locked && !main.locked)
+            write({ op: 'stop', expectedTurnId }, room)
+          else room.stopping = false
+        }
       if (attempt === 4) {
         window.addEventListener('online', resume)
         window.addEventListener('panetide:resume-connections', resume)

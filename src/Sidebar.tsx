@@ -335,7 +335,7 @@ function ProjectRow({
                     data-has-draft={
                       m.saved.pages.some((v) => v.dirty && v.projectId === p.id) || undefined
                     }
-                    title="在这个项目中新建对话"
+                    data-hint="在这个项目中新建对话"
                     aria-label={'新建对话 ' + p.name}
                     onClick={start}
                     onContextMenu={(e) => {
@@ -471,14 +471,14 @@ export function Sidebar({ m, drag }: Props) {
         </button>
       </div>
       <div className="rail-heading">
-        <button aria-label="返回首页" title="PaneTide" className="brand-home" onClick={m.goHome}>
+        <button aria-label="返回首页" data-hint="PaneTide" className="brand-home" onClick={m.goHome}>
           <span className="wordmark" />
         </button>
         <span className="spacer" />
         <button
           className="icon sync-history"
           aria-label="同步历史"
-          title="同步历史"
+          data-hint="同步历史"
           disabled={m.syncing}
           onClick={() => void m.refresh()}
         >
@@ -487,7 +487,7 @@ export function Sidebar({ m, drag }: Props) {
         <button
           className="icon search-chats"
           aria-label="搜索聊天"
-          title="搜索聊天"
+          data-hint="搜索聊天"
           aria-keyshortcuts={m.keys.mac ? 'Meta+K' : 'Control+Shift+K'}
           onClick={() => m.setPopup({ kind: 'search' })}
         >
@@ -502,7 +502,7 @@ export function Sidebar({ m, drag }: Props) {
         <button
           aria-keyshortcuts={m.keys.mac ? 'Meta+N' : 'Control+Shift+N'}
           data-has-draft={m.saved.pages.some((p) => !p.projectId && p.dirty) || undefined}
-          title={m.saved.pages.some((p) => !p.projectId && p.dirty) ? '继续草稿' : undefined}
+          data-hint={m.saved.pages.some((p) => !p.projectId && p.dirty) ? '继续草稿' : undefined}
           onPointerDown={(e) => drag.newDrag(e)}
           onClick={() => void m.create()}
         >

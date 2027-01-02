@@ -349,7 +349,7 @@ export function useThreadFind(
       >
         <label
           className="pt-find-scope"
-          title={'查找范围 · ' + scope}
+          data-hint={'查找范围 · ' + scope}
           data-selected={scope !== '全部' || undefined}
         >
           <ListFilter size={15} />
@@ -384,7 +384,7 @@ export function useThreadFind(
         {query && <small role="status">{items.length ? index + 1 + ' / ' + total : '无结果'}</small>}
         <button
           aria-label="上一个结果"
-          title="上一个结果"
+          data-hint="上一个结果"
           disabled={!items.length}
           onClick={() => step(-1)}
         >
@@ -392,13 +392,13 @@ export function useThreadFind(
         </button>
         <button
           aria-label="下一个结果"
-          title="下一个结果"
+          data-hint="下一个结果"
           disabled={!items.length}
           onClick={() => step(1)}
         >
           <ArrowDown size={15} />
         </button>
-        <button aria-label="关闭查找" title="关闭查找" onClick={close}>
+        <button aria-label="关闭查找" data-hint="关闭查找" onClick={close}>
           <X size={15} />
         </button>
       </div>

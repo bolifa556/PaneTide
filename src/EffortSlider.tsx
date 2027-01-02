@@ -475,7 +475,7 @@ export function EffortSlider({
         <button
           type="button"
           className="persistent"
-          title="持续工作模式"
+          data-hint="持续工作模式"
           aria-label="持续工作模式"
           aria-pressed={joined}
           data-holding={hold === 'waiting' || undefined}

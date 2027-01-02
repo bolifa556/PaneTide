@@ -150,7 +150,7 @@ function Details({ row }: { row: Row }) {
     <>
       <div className="quota-devices">
         {Array.from(devices.values(), (s) => (
-          <div key={s.choice} title={s.device}>
+          <div key={s.choice} data-hint={s.device}>
             {s.local ? <Monitor /> : <Server />}
             <span>{s.device}</span>
           </div>

@@ -254,7 +254,7 @@ export function ImagePreview({
           }}
         >
           <header>
-            <Dialog.Title title={name}>{name}</Dialog.Title>
+            <Dialog.Title data-hint={name}>{name}</Dialog.Title>
             {files.length > 1 && (
               <span>
                 {index + 1} / {files.length}
@@ -279,7 +279,7 @@ export function ImagePreview({
                   <button
                     disabled={!!error}
                     aria-label="标注图片"
-                    title="标注图片"
+                    data-hint="标注图片"
                     onClick={() => editing.start(marks)}
                   >
                     <ScanLine />
@@ -291,7 +291,7 @@ export function ImagePreview({
                 <button
                   disabled={!file}
                   aria-label="复制图片"
-                  title="复制图片"
+                  data-hint="复制图片"
                   onClick={() => void copy()}
                 >
                   {file && copied === file ? <Check /> : <Copy />}

@@ -239,7 +239,7 @@ export function HostForm({
                       aria-describedby={invalid === 'key' ? 'host-error' : undefined}
                       autoComplete="off"
                       spellCheck={false}
-                      title={identity}
+                      data-hint={identity}
                       placeholder={
                         last?.alias && raw === address(last)
                           ? '跟随 SSH 配置'

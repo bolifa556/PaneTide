@@ -81,7 +81,7 @@ export function CommandApproval({ t }: { t: Terminal }) {
         key={view.screen + key}
         className="native-approval-option"
         aria-label={label}
-        title={label}
+        data-hint={label}
         style={{
           top: (row * 100) / t.rows + '%',
           height: (count * 100) / t.rows + '%',

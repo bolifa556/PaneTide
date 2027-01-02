@@ -492,7 +492,7 @@ export function Board({ m, drag }: { m: Model; drag: Drag }) {
                   <ChatContext m={m} chat={chat} reconnect={() => reconnectChat(id)}>
                     <div
                       className="handle"
-                      title={m.servers.list.length === 1 ? chat.cwd : undefined}
+                      data-hint={m.servers.list.length === 1 ? chat.cwd : undefined}
                       data-locked={m.locked.includes(id) || undefined}
                       onPointerDown={(e) => {
                         if (!m.locked.includes(id)) drag.chatDrag(e, id)

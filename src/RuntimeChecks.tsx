@@ -239,7 +239,7 @@ export function RuntimePanel({
           type="button"
           className="icon small runtime-recheck"
           aria-label="重新检测"
-          title="重新检测"
+          data-hint="重新检测"
           disabled={pending}
           onClick={refresh}
         >

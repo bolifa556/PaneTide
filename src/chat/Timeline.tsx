@@ -28,7 +28,6 @@ import {
 } from 'react'
 import {
   CodeXml,
-  Check,
   FileText,
   GitFork,
   Play,
@@ -194,7 +193,11 @@ function Fold({
 }) {
   const state = useContext(Folds)
   const key = JSON.stringify([state?.room, fold])
-  const [expanded, set] = useState(() => state?.view.isOpen(key) ?? initial)
+  const [expanded, set] = useState(
+    () =>
+      state?.view.isOpen(key) ??
+      (items?.some((e) => state?.view.isOpen(JSON.stringify([state.room, 'tool:' + e.id]))) || initial),
+  )
   const id = items ? undefined : fold.slice(fold.indexOf(':') + 1)
   const open = expanded || !!(state?.hit && (id === state.hit || items?.some((e) => e.id === state.hit)))
   return (
@@ -229,7 +232,7 @@ function changedFileUrl(path: string) {
 }
 function Stats({ lines, net }: { lines?: { add: number; remove: number }; net?: boolean }) {
   return lines ? (
-    <small className="pt-lines" title={net ? '本轮最终更改行数' : '各次更改累计行数'}>
+    <small className="pt-lines" data-hint={net ? '本轮最终更改行数' : '各次更改累计行数'}>
       <span>+{lines.add}</span>
       <span>−{lines.remove}</span>
     </small>
@@ -466,68 +469,30 @@ function ToolOutput({ e }: { e: Entry }) {
   const result = shellOutput(e)
   return (
     <div className="pt-shell">
-      <header>Shell</header>
       <CommandLine command={e.text} input={e.stdin} args={e.toolInput} />
       {result && <CommandResult text={result} />}
-      <footer>
-        {again}
-        {failed ? (
-          e.exitCode == null ? (
-            '失败'
-          ) : (
-            '退出码 ' + e.exitCode
-          )
-        ) : e.status === 'inProgress' ? null : e.status === 'completed' ? (
-          <>
-            <Check size={14} />
-            成功
-          </>
-        ) : e.status === 'declined' ? (
-          '已拒绝'
-        ) : e.status === 'interrupted' ? (
-          '已停止'
-        ) : (
-          e.status
-        )}
-      </footer>
+      {(again || failed || e.status === 'declined' || e.status === 'interrupted') && (
+        <footer>
+          {again}
+          {e.status === 'declined'
+            ? '已拒绝'
+            : e.status === 'interrupted'
+              ? '已停止'
+              : failed
+                ? e.exitCode == null
+                  ? '失败'
+                  : '退出码 ' + e.exitCode
+                : null}
+        </footer>
+      )}
     </div>
   )
 }
 
 function CommandLine({ command, input, args }: { command: string; input?: string; args?: string }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [long, measure] = useState(false)
-  const [opened, expand] = useState(false)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el || opened) return
-    const update = () => measure(el.scrollHeight > el.clientHeight + 1)
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [opened, command, input, args])
-  const more = long && !opened
   return (
     <div className="pt-command">
-      <div
-        ref={ref}
-        data-open={opened}
-        role={more ? 'button' : undefined}
-        aria-expanded={more ? false : undefined}
-        tabIndex={more ? 0 : undefined}
-        onClick={more ? () => expand(true) : undefined}
-        onKeyDown={
-          more
-            ? (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  expand(true)
-                }
-              }
-            : undefined
-        }
-      >
+      <div>
         <span>$ </span>
         {command}
         {args && '\n' + args}
@@ -585,8 +550,9 @@ function Process({
     return <Tool key={e.id} e={e} inspect={inspect} />
   })
   if (list.length < 2) return body
-  const live = [...list].reverse().find((e) => e.status === 'inProgress')
-  let title = receipt(steps)
+  const live = [...steps].reverse().find((e) => e.status === 'inProgress')
+  const { Icon, summary: fallback } = receipt(steps, !!live)
+  let title = fallback
   if (phase?.toolInput) {
     try {
       const { summary, past, labels } = JSON.parse(phase.toolInput)
@@ -604,17 +570,18 @@ function Process({
       fold={'work:' + list[0].id}
       items={list}
       title={
-        live && !phase ? (
-          runningLabel(live)
-        ) : (
-          <>
-            <Search size={15} />
-            <span title={durationMs ? '用时 ' + duration(durationMs) : undefined}>{title}</span>
-          </>
-        )
+        <>
+          <Icon size={15} />
+          <span
+            className={live ? 'pt-shine' : undefined}
+            data-hint={durationMs ? '用时 ' + duration(durationMs) : undefined}
+          >
+            {title}
+          </span>
+        </>
       }
     >
-      {body}
+      <div className="pt-run">{body}</div>
     </Fold>
   )
 }
@@ -635,20 +602,43 @@ function shellOutput(e: Entry) {
     )
   return match && Number(match[1]) === e.exitCode ? match[2] : e.output
 }
-function receipt(entries: Entry[]) {
-  const last = entries.at(-1)!
-  const reads = entries.filter((e) => e.action === 'read').length
-  const searches = entries.filter((e) => e.action === 'search' || e.kind === 'webSearch').length
-  const commands = entries.filter(
-    (e) => e.kind === 'commandExecution' && !toolKind(e) && e.action !== 'read' && e.action !== 'search',
-  ).length
-  const parts = [
-    reads && '读取 ' + reads + ' 个文件',
-    searches && '搜索 ' + searches + ' 次',
-    commands && '运行 ' + commands + ' 条命令',
-  ].filter(Boolean)
-  if (reads + searches + commands === entries.length) return '已' + parts.join('，')
-  return activityLabel(last)?.title ?? '已执行 ' + entries.length + ' 项操作'
+function receipt(entries: Entry[], running: boolean) {
+  const counts = new Map<string, number>()
+  for (const e of entries) {
+    const kind = toolKind(e)
+    const action =
+      kind === 'transfer'
+        ? '传输 # 次文件'
+        : kind === 'browser'
+          ? '操作浏览器 # 次'
+          : kind === 'desktop'
+            ? '操作电脑 # 次'
+            : kind === 'chat'
+              ? '查阅对话 # 次'
+              : kind === 'remote' ||
+                  (!kind &&
+                    e.kind === 'commandExecution' &&
+                    !['read', 'search', 'listFiles'].includes(e.action ?? ''))
+                ? '运行 # 条命令'
+                : kind === 'read' || e.action === 'read'
+                  ? '读取 # 个文件'
+                  : e.action === 'search' || e.kind === 'webSearch'
+                    ? '搜索 # 次'
+                    : e.action === 'listFiles'
+                      ? '浏览 # 个目录'
+                      : '执行 # 项操作'
+    counts.set(action, (counts.get(action) ?? 0) + 1)
+  }
+  const Icon =
+    counts.size === 1 && counts.has('运行 # 条命令')
+      ? TerminalSquare
+      : counts.has('搜索 # 次')
+        ? Search
+        : (activityLabel(entries[0])?.Icon ?? Wrench)
+  const summary =
+    (running ? '正在' : '已') +
+    [...counts].map(([label, count]) => label.replace('#', String(count))).join('，')
+  return { Icon, summary }
 }
 function Delivered({ e }: { e: Entry }) {
   const { openChat } = useContext(LinkSource)
@@ -660,7 +650,7 @@ function Delivered({ e }: { e: Entry }) {
           <button
             className="pt-note-source"
             onClick={() => openChat?.(e.origin!.source)}
-            title="打开来源对话"
+            data-hint="打开来源对话"
           >
             来自「{e.origin.title}」
           </button>
@@ -776,7 +766,7 @@ function Turn({ items, inspect, append, fork, previous, resume }: TimelineProps 
                 <button
                   type="button"
                   aria-label="从本轮创建分支"
-                  title="从本轮创建分支"
+                  data-hint="从本轮创建分支"
                   onClick={branch}
                 >
                   <GitFork size={14} />

@@ -55,7 +55,7 @@ export function WindowControls() {
           type="button"
           className="light-close"
           aria-label="关闭窗口"
-          title="关闭窗口"
+          data-hint="关闭窗口"
           onClick={() => void act('close', '关闭窗口')}
         >
           <span>
@@ -68,7 +68,7 @@ export function WindowControls() {
           type="button"
           className="light-minimize"
           aria-label="最小化窗口"
-          title="最小化窗口"
+          data-hint="最小化窗口"
           onClick={() => void act('minimize', '最小化窗口')}
         >
           <span>
@@ -81,7 +81,7 @@ export function WindowControls() {
           type="button"
           className="light-zoom"
           aria-label={zoom}
-          title={zoom}
+          data-hint={zoom}
           onClick={() => void act('toggleMaximize', zoom)}
         >
           <span>

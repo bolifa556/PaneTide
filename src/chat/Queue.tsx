@@ -137,7 +137,7 @@ function Row({
       className="pt-letter"
       data-native={native ? 'true' : undefined}
       data-state={m.state}
-      title={title}
+      data-hint={title}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes(transferType)) e.preventDefault()
       }}
@@ -160,7 +160,7 @@ function Row({
       {multi && queued ? (
         <button
           aria-label="调整顺序"
-          title="拖动排序或使用上下方向键"
+          data-hint="拖动排序或使用上下方向键"
           draggable
           onDragStart={(e) => e.dataTransfer.setData(transferType, m.id)}
           onKeyDown={(e) => {
@@ -180,7 +180,7 @@ function Row({
       {m.files.length > 0 && (
         <button
           className="pt-letter-files"
-          title={m.files.map((f) => f.file.name).join('\n')}
+          data-hint={m.files.map((f) => f.file.name).join('\n')}
           disabled={!images.length}
           onClick={() => show(true)}
         >
@@ -277,7 +277,7 @@ function Row({
             (delivery.rows[0] !== m || !m.expectedTurnId) && (
               <button
                 aria-label="立即发送"
-                title="立即发送"
+                data-hint="立即发送"
                 onClick={() => delivery.prioritize(m.id, steerTurn)}
               >
                 <Play size={14} />

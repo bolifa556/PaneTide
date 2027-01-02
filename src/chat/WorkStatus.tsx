@@ -104,7 +104,7 @@ function Shine({ title }: { title: string }) {
     }
   }, [title])
   return (
-    <span ref={ref} className="pt-shine pt-cadence" title={title} data-label={title}>
+    <span ref={ref} className="pt-shine pt-cadence" data-label={title}>
       {title}
     </span>
   )

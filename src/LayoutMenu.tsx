@@ -85,7 +85,7 @@ export function LayoutMenu({ m }: { m: Model }) {
       <Popover.Trigger
         className="icon layout-trigger"
         aria-label="工作区布局"
-        title="工作区布局"
+        data-hint="工作区布局"
         disabled={!enabled}
       >
         {m.restoring ? <Minimize2 /> : <Diagram tree={tree} compact />}
@@ -145,7 +145,7 @@ export function LayoutMenu({ m }: { m: Model }) {
                   disabled={!available}
                   aria-label={item.label}
                   aria-pressed={current === item.key}
-                  title={label}
+                  data-hint={label}
                   onFocus={() => setHint(label)}
                   onPointerEnter={() => setHint(label)}
                   onClick={() => {

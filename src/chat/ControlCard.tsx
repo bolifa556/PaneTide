@@ -258,7 +258,7 @@ export function ControlCard({ group, children }: { group: ActivityGroup; childre
             <button
               className="pt-preview-toggle"
               aria-label={hold ? '继续预览' : '暂停预览'}
-              title={hold ? '继续预览' : '暂停预览'}
+              data-hint={hold ? '继续预览' : '暂停预览'}
               onClick={() => setHold(!hold)}
             >
               {hold ? <Play size={13} /> : <Pause size={13} />}
