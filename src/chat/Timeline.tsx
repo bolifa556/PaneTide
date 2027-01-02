@@ -1,4 +1,4 @@
-import { toolKind, activityLabel } from './toolActivity'
+import { toolKind, activityLabel, commandSummary } from './toolActivity'
 import { isActivity } from './controlStream'
 import { ControlCard } from './ControlCard'
 import { changesFor } from './changes'
@@ -7,7 +7,7 @@ import { CopyButton } from './CopyButton'
 import { sections } from './markdown'
 import { LinkSource } from './MessageLink'
 import { UserMessage } from './Revision'
-import { runningLabel } from './WorkStatus'
+import { runningLabel, Shine } from './WorkStatus'
 import { Arrow, Reveal } from '../Disclosure'
 import { Gallery } from './Images'
 import { TurnLog, type Entry, type Block } from './turnLog'
@@ -89,6 +89,16 @@ function Code({ label, children, source }: { label: string; children: ReactNode;
 // Inline component definitions remount every block, losing selection, wrap
 // settings and the user's place inside a scrolled code sample.
 const markdownComponents: Components = {
+  p: ({ node, children }) => (
+    <p
+      data-han={
+        node?.children.some((child) => child.type === 'text' && /\p{Script=Han}/u.test(child.value)) ||
+        undefined
+      }
+    >
+      {children}
+    </p>
+  ),
   code: ({ children, className }) =>
     className?.includes('math-inline') ? (
       <Suspense fallback={children}>
@@ -339,6 +349,7 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
           : e.kind === 'webSearch'
             ? Search
             : Wrench)
+  const summaryText = shell ? commandSummary(e.text) : e.text
   const label = shell
     ? e.status === 'declined'
       ? '已拒绝执行'
@@ -363,9 +374,9 @@ function ToolDetail({ e, inspect }: { e: Entry; inspect: (id: string) => void })
           : (activity?.title ??
             (shell && failed && e.status !== 'declined'
               ? e.text
-                ? '命令执行失败（' + e.text + '）'
+                ? '命令执行失败（' + summaryText + '）'
                 : '命令执行未成功'
-              : [label, e.kind !== 'contextCompaction' && e.text].filter(Boolean).join(' ')))
+              : [label, e.kind !== 'contextCompaction' && summaryText].filter(Boolean).join(' ')))
   if (
     (!shell || !e.text) &&
     !e.output &&
@@ -471,28 +482,59 @@ function ToolOutput({ e }: { e: Entry }) {
     <div className="pt-shell">
       <CommandLine command={e.text} input={e.stdin} args={e.toolInput} />
       {result && <CommandResult text={result} />}
-      {(again || failed || e.status === 'declined' || e.status === 'interrupted') && (
-        <footer>
-          {again}
-          {e.status === 'declined'
-            ? '已拒绝'
-            : e.status === 'interrupted'
-              ? '已停止'
+      <footer>
+        {again}
+        {e.status === 'declined'
+          ? '已拒绝'
+          : e.status === 'interrupted' || e.status === 'cancelled'
+            ? '已停止'
+            : e.status === 'inProgress' || again
+              ? null
               : failed
                 ? e.exitCode == null
                   ? '失败'
                   : '退出码 ' + e.exitCode
-                : null}
-        </footer>
-      )}
+                : e.exitCode === 0 || e.status === 'completed'
+                  ? '成功'
+                  : '退出码未知'}
+      </footer>
     </div>
   )
 }
 
 function CommandLine({ command, input, args }: { command: string; input?: string; args?: string }) {
+  const line = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [overflow, setOverflow] = useState(false)
+  useLayoutEffect(() => {
+    const el = line.current!
+    if (expanded) return
+    const measure = () => setOverflow(el.scrollHeight > el.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [command, input, args, expanded])
   return (
     <div className="pt-command">
-      <div>
+      <div
+        ref={line}
+        data-expanded={expanded || undefined}
+        {...(overflow && !expanded
+          ? {
+              role: 'button',
+              tabIndex: 0,
+              'aria-expanded': false,
+              onClick: () => setExpanded(true),
+              onKeyDown: (ev: React.KeyboardEvent) => {
+                if (ev.key === 'Enter' || ev.key === ' ') {
+                  ev.preventDefault()
+                  setExpanded(true)
+                }
+              },
+            }
+          : {})}
+      >
         <span>$ </span>
         {command}
         {args && '\n' + args}
@@ -572,12 +614,11 @@ function Process({
       title={
         <>
           <Icon size={15} />
-          <span
-            className={live ? 'pt-shine' : undefined}
-            data-hint={durationMs ? '用时 ' + duration(durationMs) : undefined}
-          >
-            {title}
-          </span>
+          {live ? (
+            <Shine title={title} />
+          ) : (
+            <span data-hint={durationMs ? '用时 ' + duration(durationMs) : undefined}>{title}</span>
+          )}
         </>
       }
     >

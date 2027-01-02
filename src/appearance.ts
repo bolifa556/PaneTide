@@ -133,7 +133,7 @@ export const defaults: Look = {
   line: 1.23,
   density: 'standard',
   chatFont: '系统默认',
-  chatSize: 15,
+  chatSize: 14,
   spacing: 'standard',
   measure: 'standard',
   customScene: false,
@@ -141,8 +141,8 @@ export const defaults: Look = {
   motion: true,
 }
 const defaultScene = (theme: number) => (theme < 3 ? theme : 3)
-const measures = { medium: 640, standard: 736, wide: 912 }
-const spacing = { compact: 1.4, standard: 1.6, relaxed: 1.85 }
+const measures = { medium: 640, standard: 768, wide: 912 }
+const spacing = { compact: 1.4, standard: 1.625, relaxed: 1.85 }
 export function restoreLook(old: Partial<Look> & { compact?: boolean }): Look {
   const { compact, ...rest } = old
   const value = { ...defaults, ...rest }
@@ -234,11 +234,14 @@ export function lookProperties(p: Look, overrides: Overrides = savedOverrides())
     'menu-row-height': '33px',
     'inline-code-radius': '6px',
     'message-radius': '22px',
-    'editor-radius': '23px',
+    'editor-radius': '22px',
     'code-radius': '13px',
     tint: desktop ? t.link : t.accent,
     'chat-size': p.chatSize + 'px',
-    'chat-line': Math.round(p.chatSize * spacing[p.spacing]) + 'px',
+    'chat-line':
+      (p.spacing === 'standard'
+        ? p.chatSize * spacing.standard
+        : Math.round(p.chatSize * spacing[p.spacing])) + 'px',
     'chat-width': measures[p.measure] + 'px',
     'chat-font':
       p.chatFont === defaults.chatFont

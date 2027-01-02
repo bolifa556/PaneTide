@@ -1,4 +1,4 @@
-import { activityLabel } from './toolActivity'
+import { activityLabel, commandSummary } from './toolActivity'
 import { InlineError } from '../Feedback'
 import { SessionDetails } from './SessionDetails'
 import { useState, useEffect, useRef, useLayoutEffect } from 'react'
@@ -45,7 +45,7 @@ export function runningLabel(e: Entry) {
   if (operation)
     return (
       <>
-        <operation.Icon size={15} />
+        <operation.Icon size={16} />
         <Shine title={operation.title} />
       </>
     )
@@ -58,23 +58,17 @@ export function runningLabel(e: Entry) {
     if (e.kind === 'fileChange' && e.changes?.[0])
       title = '正在修改 ' + e.changes[0].path.split(/[\\/]/).at(-1)
     if (e.kind === 'collabAgentToolCall' && /^wait/.test(e.text)) title = '正在等待子代理完成'
-    if (e.kind === 'commandExecution' && !e.action) {
-      const command = e.text.replace(/^.*?\/(?:ba|z|fi)?sh\s+-\w*c\s+['"]?/, '').trim()
-      if (/^git\s+status\b/.test(command)) title = '正在检查工作区状态'
-      else if (/^git\s+diff\b/.test(command)) title = '正在对比文件更改'
-      else if (/^(?:(?:pnpm|yarn|npm|bun|cargo)\s+(?:run\s+)?test\b|pytest\b)/.test(command))
-        title = '正在运行测试'
-      else if (/^(?:pnpm|yarn|npm|bun|cargo)\s+(?:run\s+)?build\b/.test(command)) title = '正在构建项目'
-    }
+    if (e.kind === 'commandExecution' && !e.action && e.text.trim())
+      title = '正在运行 ' + commandSummary(e.text)
   }
   return (
     <>
-      <Icon size={15} />
+      <Icon size={16} />
       <Shine title={title} />
     </>
   )
 }
-function Shine({ title }: { title: string }) {
+export function Shine({ title }: { title: string }) {
   const ref = useRef<HTMLSpanElement>(null)
   const previous = useRef(title)
   useLayoutEffect(() => {
@@ -104,7 +98,7 @@ function Shine({ title }: { title: string }) {
     }
   }, [title])
   return (
-    <span ref={ref} className="pt-shine pt-cadence" data-label={title}>
+    <span ref={ref} className="pt-shine" data-label={title}>
       {title}
     </span>
   )
@@ -122,7 +116,7 @@ function Status({
 }) {
   return (
     <div className={'thread-state pt-work ' + style} role="status">
-      {!plain && <Icon size={15} aria-hidden />}
+      {!plain && <Icon size={16} aria-hidden />}
       <Shine title={title} />
     </div>
   )

@@ -60,10 +60,13 @@ export function toolKind(e: Entry): Kind | undefined {
 }
 // Replayed tools may contain a complete shell line. Inspect command positions
 // only. Quoted text, comments and here-doc bodies are never operations.
+function unwrapShell(source: string) {
+  const wrapped = /^\s*(?:\S*[\\/])?(?:ba|z|fi)?sh\s+-[il]*c\s+(['"])([\s\S]*)\1\s*$/.exec(source)
+  return wrapped?.[2] ?? source
+}
 function commandKind(source: string): Kind | undefined {
   if (!source.includes('pt')) return
-  const wrapped = /^\s*(?:\S*[\\/])?(?:ba|z|fi)?sh\s+-[il]*c\s+(['"])([\s\S]*)\1\s*$/.exec(source)
-  const text = wrapped?.[2] ?? source
+  const text = unwrapShell(source)
   let start = 0,
     quote = ''
   for (let i = 0; i <= text.length; i++) {
@@ -123,8 +126,7 @@ function remoteCommand(e: Entry) {
       if (typeof args?.command === 'string') command = args.command
     } catch {}
   }
-  const wrapped = /^\s*(?:\S*[\\/])?(?:ba|z|fi)?sh\s+-[il]*c\s+(['"])([\s\S]*)\1\s*$/.exec(command)
-  command = wrapped?.[2] ?? command
+  command = unwrapShell(command)
   const match = invocation.exec(command)
   if (match)
     command = command
@@ -133,10 +135,11 @@ function remoteCommand(e: Entry) {
       .replace(/^run\s+/, '')
   command = command.replace(/^(['"])([\s\S]*)\1$/, '$2').trim()
   if (/^(?:panetide|pt)\s*[·.:/]\s*(?:terminal_connect|server_ssh)$/i.test(command)) return ''
-  return command
-    .replace(/^\[Console\]::OutputEncoding\s*=\s*\[(?:System\.)?Text\.Encoding\]::UTF8\s*;\s*/i, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return commandSummary(command)
+}
+export function commandSummary(text: string) {
+  const value = text.trim()
+  return value.length > 500 ? value.slice(0, 499) + '…' : value
 }
 export function activityLabel(e: Entry, run: Entry[] = [e]) {
   const kind = toolKind(e)
@@ -170,7 +173,10 @@ export function activityLabel(e: Entry, run: Entry[] = [e]) {
       path,
       filename: read ? target : undefined,
       verb: state + verb,
-      title: state + verb + (target ? (read ? ' ' + target : '“' + target + '”') : ''),
+      title:
+        e.status === 'inProgress' && e.title
+          ? e.title
+          : state + verb + (target ? (read ? ' ' + target : '“' + target + '”') : ''),
     }
   }
   if (!kind) return

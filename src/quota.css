@@ -235,22 +235,18 @@
   --meter: var(--5h);
 }
 
-.quota-strip[data-stale] .quota-track {
-  filter: grayscale(1);
-  opacity: 0.65;
-}
-
 .rail-peek.ui-hint {
   pointer-events: none;
   max-width: min(320px, calc(100vw - 16px));
   overflow-wrap: anywhere;
-  padding: 5px 9px;
-  border-radius: 7px;
+  padding: 5px 12px;
+  border-radius: 16px;
   background: var(--panel);
   color: var(--fg);
   box-shadow:
     0 2px 12px #0002,
     0 0 0 1px color-mix(in srgb, var(--fg) 8%, transparent);
-  font-size: 12px;
-  line-height: 1.5;
+  font: 430 13px/18px var(--ui);
+  letter-spacing: -0.15px;
+  text-align: center;
 }

@@ -268,7 +268,7 @@ test('Desktop transcript keeps process, commands and result separate', async ({ 
   await toggle.click()
   await page.locator('.pt-fold .pt-fold > button').first().click()
   await expect(page.locator('.pt-shell')).toBeVisible()
-  await expect(page.locator('.pt-shell footer')).toHaveCount(0)
+  await expect(page.locator('.pt-shell footer')).toHaveText('成功')
   if (process.env.PT_THEMES)
     await page.screenshot({
       path: process.env.PT_THEMES + '/expanded-' + test.info().project.name + '.png',

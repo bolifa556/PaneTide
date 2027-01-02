@@ -583,7 +583,7 @@ test('five appearances, split width, reduced motion and wallpaper preserve both 
     await expect
       .poll(() =>
         shimmer.evaluate((el) => {
-          const css = getComputedStyle(el, el.classList.contains('pt-cadence') ? '::after' : null)
+          const css = getComputedStyle(el, '::after')
           return [
             css.animationDuration,
             css.animationName,
@@ -1426,7 +1426,7 @@ test('parallel commands hide idle thinking until fresh reasoning arrives', async
   )
   await expect(status).toHaveText('正在思考')
   await emit(page, cmd('list', 'inProgress'), cmd('help', 'inProgress'), cmd('help', 'completed'))
-  await expect(page.getByText('正在执行 2 条命令')).toBeVisible()
+  await expect(page.getByText('正在运行 2 条命令')).toBeVisible()
   await page.waitForTimeout(800)
   await expect(status).toHaveCount(0)
   await emit(page, { type: 'thinking', id: 'early', text: '并行检查', turnId })
@@ -1519,10 +1519,9 @@ test('chat and transfer operations use one quiet label, no duplicated shell comm
   )
   await expect(timeline.getByText('正在查阅对话', { exact: true })).toBeVisible()
   await emit(page, command('1', first, 'completed'), command('2', next))
-  await expect(timeline.getByText('正在查阅对话', { exact: true })).toHaveCount(1)
+  await expect(timeline.getByText('正在查阅对话 2 次', { exact: true })).toHaveCount(1)
   await emit(page, command('2', next, 'completed'), command('3', cp))
-  await expect(timeline.getByText('正在传输文件', { exact: true })).toBeVisible()
-  await expect(timeline.getByText('已查阅对话', { exact: true })).toBeVisible()
+  await expect(timeline.getByText('正在查阅对话 2 次，传输 1 次文件', { exact: true })).toBeVisible()
   await expect(timeline.locator('.pt-work')).toHaveCount(0)
   await expect(timeline).not.toContainText(/pt chat|pt cp|--cursor/)
   await shot(page, 'guided-tools')
@@ -1533,7 +1532,7 @@ test('chat and transfer operations use one quiet label, no duplicated shell comm
     { type: 'item', kind: 'turnEnd', turnId, id: 'end', status: 'completed' },
     { type: 'done', turnId, status: 'completed' },
   )
-  await expect(timeline.getByText('已查阅对话，已传输文件', { exact: true })).toBeVisible()
+  await expect(timeline.getByText('已查阅对话 2 次，传输 1 次文件', { exact: true })).toBeVisible()
   await expect(timeline).not.toContainText(/pt chat|pt cp|--cursor/)
 })
 
@@ -1847,7 +1846,10 @@ test('long shell lines expand in place and copy separately from the scrollable o
   const shell = page.locator('.pt-shell')
   await page.locator('[data-message="line"] > button').click()
   const line = shell.locator('.pt-command div')
-  await expect(line).not.toHaveAttribute('aria-expanded')
+  await expect(line).toHaveAttribute('aria-expanded', 'false')
+  expect((await line.boundingBox())!.height).toBeLessThanOrEqual(40)
+  await line.press('Enter')
+  await expect(line).toHaveAttribute('data-expanded', 'true')
   expect((await line.boundingBox())!.height).toBeGreaterThan(50)
   const block = shell.locator('pre')
   expect((await block.boundingBox())!.height).toBeLessThanOrEqual(145)
@@ -2166,7 +2168,7 @@ test('after completion, related operations have one summary and expand directly 
     { type: 'done', turnId, status: 'completed' },
   )
   const timeline = page.locator('.thread-main .thread-log')
-  const summary = timeline.getByText('已查阅对话', { exact: true })
+  const summary = timeline.getByText('已查阅对话 2 次', { exact: true })
   await expect(summary).toHaveCount(1)
   await summary.click()
   await expect(timeline.locator('.pt-run > .pt-fold')).toHaveCount(2)

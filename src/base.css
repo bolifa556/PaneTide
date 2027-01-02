@@ -9,16 +9,17 @@
   --row-h: 31px;
   --mono: var(--system-mono);
   --chat-font: var(--ui);
-  --chat-size: 15px;
-  --chat-line: 24px;
+  --chat-size: 14px;
+  --chat-line: 22.75px;
   --pt-small-size: 12px;
   --pt-caption-size: 13px;
-  --pt-detail-size: clamp(13px, calc(var(--chat-size) - 1px), 20px);
-  --pt-detail-color: color-mix(in srgb, var(--sub) 72%, var(--muted));
+  --pt-detail-size: var(--chat-size);
+  --pt-detail-color: color-mix(in srgb, var(--fg) 50%, transparent);
   --pt-card-radius: 16px;
   --pt-control-radius: 8px;
-  --chat-width: 736px;
-  --chat-weight: 400;
+  --chat-width: 768px;
+  font-weight: 430;
+  --chat-weight: 430;
   --bg: #fff;
   --view-alpha: color-mix(in srgb, var(--bg) var(--alpha, 84%), transparent);
   --sidebar: #14151c;
@@ -402,10 +403,6 @@ html[data-menu-hints] .menu-hint + .end {
   visibility: hidden;
 }
 
-:root[data-platform='macos'] {
-  --chat-weight: 500;
-  --chat-spacing: 0.08px;
-}
 :root[data-platform='windows'] {
   --ui: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI Emoji', sans-serif;
   --system-mono: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', 'Microsoft YaHei', monospace;

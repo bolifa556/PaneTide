@@ -25,6 +25,7 @@ export function PeekProvider({ children }: { children: ReactNode }) {
   const layer = useRef<HTMLDivElement>(null)
   const control = useMemo(() => {
     let timer = 0,
+      skipUntil = 0,
       current: Entry | undefined
     function retain() {
       clearTimeout(timer)
@@ -32,6 +33,7 @@ export function PeekProvider({ children }: { children: ReactNode }) {
     function hide() {
       retain()
       if (current) {
+        if (current.kind === 'ui-hint') skipUntil = performance.now() + 300
         current.anchor.removeAttribute('data-peek')
         current = undefined
         render(undefined)
@@ -54,7 +56,7 @@ export function PeekProvider({ children }: { children: ReactNode }) {
           current = { anchor, render: body, kind }
           render(current)
         },
-        immediate
+        immediate || (kind === 'ui-hint' && performance.now() < skipUntil)
           ? 0
           : current
             ? 38
@@ -62,7 +64,9 @@ export function PeekProvider({ children }: { children: ReactNode }) {
               ? 180
               : kind === 'pt-file-hint'
                 ? 230
-                : 450,
+                : kind === 'ui-hint'
+                  ? 150
+                  : 450,
       )
     }
     function refresh(anchor: HTMLElement, body: () => ReactNode) {
@@ -74,8 +78,17 @@ export function PeekProvider({ children }: { children: ReactNode }) {
   }, [])
   useLayoutEffect(() => {
     let anchor: HTMLElement | undefined
-    const over = (e: PointerEvent) => {
-      if (e.pointerType === 'touch' || e.buttons || !(e.target instanceof Element)) return
+    const over = (e: PointerEvent | FocusEvent) => {
+      if (
+        e instanceof FocusEvent &&
+        (!(e.target instanceof Element) || !e.target.matches(':focus-visible'))
+      )
+        return
+      if (
+        (e instanceof PointerEvent && (e.pointerType === 'touch' || e.buttons)) ||
+        !(e.target instanceof Element)
+      )
+        return
       const el = e.target.closest<HTMLElement>('[data-hint]')
       const label = el?.dataset.hint?.trim()
       if (
@@ -100,11 +113,13 @@ export function PeekProvider({ children }: { children: ReactNode }) {
       anchor = el
       control.show(el, () => label, 'ui-hint')
     }
-    const out = (e: PointerEvent) => {
+    const out = (e: PointerEvent | FocusEvent) => {
       if (!anchor || (e.relatedTarget instanceof Node && anchor.contains(e.relatedTarget))) return
       anchor = undefined
       control.hide()
     }
+    window.addEventListener('focusin', over, true)
+    window.addEventListener('focusout', out, true)
     window.addEventListener('pointerover', over, true)
     window.addEventListener('pointerout', out, true)
     const close = (e: Event) => {
@@ -119,6 +134,8 @@ export function PeekProvider({ children }: { children: ReactNode }) {
     window.addEventListener('blur', control.hide)
     window.addEventListener('keydown', key)
     return () => {
+      window.removeEventListener('focusin', over, true)
+      window.removeEventListener('focusout', out, true)
       window.removeEventListener('pointerover', over, true)
       window.removeEventListener('pointerout', out, true)
       window.removeEventListener('pointerdown', close, true)
@@ -180,7 +197,8 @@ export function PeekProvider({ children }: { children: ReactNode }) {
         : rect.left
       : (entry.anchor.closest('.rail, .quota-more-menu') || entry.anchor).getBoundingClientRect().right +
         9
-    const above = rect.top - el.offsetHeight - 7
+    const offset = entry.kind === 'ui-hint' ? 2 : 7
+    const above = rect.top - el.offsetHeight - offset
     const agent = entry.kind === 'agent-detail'
     const top = agent
       ? rect.bottom + el.offsetHeight + 14 <= innerHeight
@@ -189,7 +207,7 @@ export function PeekProvider({ children }: { children: ReactNode }) {
       : hint
         ? above >= 8
           ? above
-          : rect.bottom + 7
+          : rect.bottom + offset
         : rect.top
     el.style.top = Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, top)) + 'px'
     el.style.left =

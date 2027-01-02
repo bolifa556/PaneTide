@@ -33,7 +33,7 @@
   position: relative;
   /* Respond continuously to both axes, including the compact split sizes.
      The card stays centered in a large desktop pane. */
-  --gutter: clamp(7px, min(4cqw - 5px, 12cqh - 15px), 17px);
+  --gutter: 16px;
   --control: clamp(25px, min(6cqw + 10px, 6cqh + 16px), 31px);
   width: min(var(--chat-width), 100% - var(--gutter) * 2);
   margin: 0 auto min(15px, var(--gutter));

@@ -91,10 +91,8 @@ function sources(m: Model) {
   return out
 }
 
-function meterTime(value?: number) {
-  if (!value) return null
+function meterTime(value: number) {
   const diff = value * 1000 - Date.now()
-  if (diff <= 0) return '等待更新'
   if (diff < 86400000) {
     const m = Math.ceil(diff / 60000)
     return (m >= 60 ? Math.floor(m / 60) + ' 小时 ' : '') + (m % 60 ? (m % 60) + ' 分钟' : '') + '后重置'
@@ -135,17 +133,20 @@ function Details({ row }: { row: Row }) {
   const groups = [...new Set(meters.map((m) => m.group))]
   const devices = new Map(row.sources.map((s) => [s.local + ':' + s.route, s]))
   const updated = Math.min(...meters.map((m) => m.observed ?? quotas.observed(item.id) ?? 0))
+  const age = Math.floor((Date.now() - updated) / 60000)
   const [, tick] = useReducer((n) => n + 1, 0)
   useEffect(() => {
     // Refresh the relative time only while the popover is visible.
-    const next = [updated + 1800000, ...meters.map((m) => (m.resetsAt ? m.resetsAt * 1000 : 0))]
+    const next = [
+      updated ? updated + (age + 1) * 60000 : 0,
+      ...meters.map((m) => (m.resetsAt ? m.resetsAt * 1000 : 0)),
+    ]
       .map((t) => t - Date.now())
       .filter((t) => t > 0)
-    if (!next.length && !updated) return
+    if (!next.length) return
     const timer = window.setTimeout(tick, Math.min(60000, ...next) + 1)
     return () => clearTimeout(timer)
   })
-  const age = Math.floor((Date.now() - updated) / 60000)
   return (
     <>
       <div className="quota-devices">
@@ -181,27 +182,21 @@ function Details({ row }: { row: Row }) {
                     剩余 {m.credits?.toLocaleString()} / {m.total?.toLocaleString()} Credits
                   </small>
                 )}
-                {m.resetsAt && <small>{meterTime(m.resetsAt)}</small>}
+                {m.resetsAt && m.resetsAt * 1000 > Date.now() && <small>{meterTime(m.resetsAt)}</small>}
               </div>
             ))}
         </section>
       ))}
-      {row.stale ? (
-        <footer>暂未更新</footer>
-      ) : (
-        updated > 0 &&
-        age >= 30 && (
-          <footer>
-            {age < 60
+      {updated > 0 && (
+        <footer>
+          {age < 1
+            ? '刚刚更新'
+            : age < 60
               ? age + ' 分钟前更新'
-              : new Date(updated).toLocaleString('zh-CN', {
-                  month: 'numeric',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                }) + ' 更新'}
-          </footer>
-        )
+              : age < 1440
+                ? Math.floor(age / 60) + ' 小时前更新'
+                : Math.floor(age / 1440) + ' 天前更新'}
+        </footer>
       )}
     </>
   )
@@ -231,7 +226,6 @@ function Strip({ row }: { row: Row }) {
     <button
       ref={anchor}
       className="quota-strip"
-      data-stale={row.stale || undefined}
       aria-label={label}
       onPointerEnter={(e) => show(e.currentTarget)}
       onPointerLeave={peek.leave}
@@ -361,6 +355,7 @@ export function QuotaRail({ m }: { m: Model }) {
     const saved = snapshots.get(reg)
     if (!saved) continue
     const { item, quota } = saved
+    // A reset is not a new sample. Keep the last observation until the provider responds.
     const meters = quotaMeters(quota, 0).sort((a, b) => priority[a.period] - priority[b.period])
     if (!meters.length) continue
     const stale =
@@ -383,21 +378,6 @@ export function QuotaRail({ m }: { m: Model }) {
   const all = [...rows.values()]
   for (const row of all)
     if (row.sources.length > 1) row.meters = mergeMeters([poolMeters(row), row.meters])
-  // Expire individual windows at the reset boundary even between polls.
-  const [, expire] = useReducer((n) => n + 1, 0)
-  const boundary = Math.min(
-    ...all.flatMap((row) =>
-      row.meters.map((m) =>
-        m.resetsAt && m.resetsAt * 1000 > Date.now() ? m.resetsAt * 1000 : Infinity,
-      ),
-    ),
-  )
-  useEffect(() => {
-    const wait = boundary - Date.now()
-    if (m.windowHidden || !Number.isFinite(wait)) return
-    const timer = window.setTimeout(expire, Math.min(2147483647, Math.max(0, wait) + 1))
-    return () => clearTimeout(timer)
-  }, [boundary, m.windowHidden])
   useEffect(() => {
     const host = rail.current?.closest('.rail')
     if (!host) return

@@ -1,3 +1,4 @@
+import { Shine } from './WorkStatus'
 import {
   useEffect,
   useLayoutEffect,
@@ -237,8 +238,8 @@ export function ControlCard({ group, children }: { group: ActivityGroup; childre
             <Icon size={18} />
           )}
           <div>
-            <strong className={!handoff && !finished && !paused && !hold ? 'pt-shine' : undefined}>
-              {label}
+            <strong>
+              {!handoff && !finished && !paused && !hold ? <Shine title={label} /> : label}
             </strong>
             {info && <small>{info}</small>}
           </div>

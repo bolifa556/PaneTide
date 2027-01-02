@@ -732,9 +732,9 @@ test('private, relayed and remote allowances keep registration order across disc
   await expect(page.locator('.quota-more')).toHaveCount(1)
   await expect(strips).toHaveCount(4)
   await expect(strips.nth(1)).toHaveAttribute('aria-label', /shared@example/)
-  await expect(strips.first()).toHaveAttribute('data-stale', 'true')
+  await expect(strips.first().locator('.quota-track').first()).not.toHaveCSS('filter', /grayscale/)
   await strips.first().hover()
-  await expect(page.locator('.quota-detail')).toContainText('暂未更新')
+  await expect(page.locator('.quota-detail footer')).toContainText(/刚刚更新|前更新/)
   await page.keyboard.press('Escape')
   await page.evaluate(() => {
     const w = window as any
@@ -1153,7 +1153,7 @@ test('first ACP draft uses the registered menu before sending, including after r
   expect(await page.evaluate(() => (window as any).acpDraftCalls || 0)).toBe(0)
 })
 
-test('the current allowance survives missed refreshes, shows its actual age and expires per window', async ({
+test('the current allowance survives missed refreshes, keeps cached colors and shows the last observation time', async ({
   page,
 }) => {
   await page.clock.install()
@@ -1174,7 +1174,7 @@ test('the current allowance survives missed refreshes, shows its actual age and 
   })
   await page.clock.fastForward(305000)
   await expect.poll(() => page.evaluate(() => (window as any).quotaLookups)).toBeGreaterThan(1)
-  await expect(detail).not.toContainText(/暂未更新|分钟前更新/)
+  await expect(detail).toContainText('5 分钟前更新')
   await expect(detail.locator('.quota-limit')).toHaveCount(2)
   expect(await label()).toBe(normal)
   await page.evaluate(() => {
@@ -1185,12 +1185,14 @@ test('the current allowance survives missed refreshes, shows its actual age and 
   await expect(detail).not.toContainText(/暂未更新/)
   await shot(page, 'older-allowance')
   await page.clock.fastForward(50 * 60000)
-  await expect(row.locator('.quota-track')).toHaveCount(1)
-  await expect(detail.locator('.quota-limit')).toHaveCount(1)
-  await expect(detail).not.toContainText('5 小时额度')
+  await expect(row.locator('.quota-track')).toHaveCount(2)
+  await expect(detail.locator('.quota-limit')).toHaveCount(2)
+  await expect(detail.locator('footer')).toHaveText('1 小时前更新')
+  await expect(detail).not.toContainText('等待更新')
   await page.clock.fastForward(280000000)
-  await expect(row).toHaveCount(0)
-  await expect(detail).toHaveCount(0)
+  await expect(detail.locator('footer')).toHaveText('3 天前更新')
+  await expect(detail).toContainText('43%')
+  expect(await label()).toBe(normal)
 })
 
 test('SSH host and Mac relay share one program and one quota query per installation', async ({
@@ -1279,7 +1281,7 @@ test('reading controls persist, the smaller screen stays contained and resets ar
           getComputedStyle(n).getPropertyValue(v).trim(),
         ),
       )
-  await expect.poll(css).toEqual(['16px', '30px', '912px', '27px'])
+  await expect.poll(css).toEqual(['15px', '28px', '912px', '27px'])
   const settings = page.locator('.settings')
   const fonts = page.getByText('代码与终端字体', { exact: true })
   await fonts.scrollIntoViewIfNeeded()
@@ -1292,15 +1294,15 @@ test('reading controls persist, the smaller screen stays contained and resets ar
   await expect.poll(() => settings.evaluate((n) => n.scrollTop)).toBeCloseTo(offset, 0)
   expect(await settings.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThan(2)
   await page.reload()
-  await expect.poll(css).toEqual(['16px', '30px', '912px', '27px'])
+  await expect.poll(css).toEqual(['15px', '28px', '912px', '27px'])
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dawn')
   if (!(await settings.isVisible())) await page.getByText('外观设置', { exact: true }).first().click()
   await expect(page.locator('.theme-preview')).toHaveAttribute('data-scene', '1')
   await page.getByLabel('重置文字与排版').click()
-  await expect.poll(css).toEqual(['15px', '24px', '736px', '27px'])
+  await expect.poll(css).toEqual(['14px', '22.75px', '768px', '27px'])
   await expect(page.getByLabel('重置文字与排版')).toHaveCount(0)
   await page.getByLabel('重置界面').click()
-  await expect.poll(css).toEqual(['15px', '24px', '736px', '31px'])
+  await expect.poll(css).toEqual(['14px', '22.75px', '768px', '31px'])
   await page.getByLabel('重置背景').click()
   await expect(page.locator('.theme-preview')).toHaveAttribute('data-scene', '2')
   await page.getByRole('button', { name: '恢复默认', exact: true }).click()
@@ -1466,12 +1468,12 @@ test('remote command group has one visible guide and distinct inline previews', 
   await expect(steps).toHaveCSS('border-left-width', '1px')
   const labels = steps.locator('.pt-fold > button:first-child')
   await expect(labels).toHaveCount(2)
-  await expect(labels.first()).toContainText('已运行 Get-ChildItem')
+  await expect(labels.first()).toContainText('已运行 [Console]::OutputEncoding')
   await expect(labels.last()).toContainText('已运行 Get-ItemProperty')
   expect((await labels.first().boundingBox())!.x - (await header.boundingBox())!.x).toBeGreaterThan(16)
   await labels.first().click()
   await expect(steps.locator('.pt-command')).toContainText('pt @LAPTOP')
-  await expect(steps.locator('header,footer')).toHaveCount(0)
+  await expect(steps.locator('footer')).toHaveText('成功')
   await page.mouse.move(1, 1)
   if (process.env.PT_REVIEW)
     await page
@@ -1484,4 +1486,70 @@ test('remote command group has one visible guide and distinct inline previews', 
   await expect(page.locator('.ui-hint')).toHaveText('搜索聊天')
   await page.mouse.move(1, 1)
   await expect(page.locator('.ui-hint')).toHaveCount(0)
+})
+
+test('full window PowerShell summaries preserve the command', async ({ page }) => {
+  await page.setViewportSize({ width: 1513, height: 1037 })
+  await connect(page)
+  await page.locator('.nav-actions button').first().click()
+  await startChat(page)
+  await page.evaluate(() => {
+    const emit = (window as any).emitChat
+    const add = (id: string, kind: string, text: string) =>
+      emit({ id, kind, text, type: 'item', turnId: 'script', status: 'completed' })
+    add(
+      'q',
+      'userMessage',
+      'MYPC\\StudyMathematica 19.48 GB — 全盘最大单体。MYPC 下同时还有 Mathematica，怀疑是旧版本或安装资料堆积。\n\n看看这两个有什么区别',
+    )
+    add(
+      'a',
+      'commandExecution',
+      'pt @LAPTOP \'[Console]::OutputEncoding=[Text.Encoding]::UTF8; foreach ($t in @("MYPC\\StudyMathematica","MYPC\\Mathematica")) { Write-Output ("##### " + $t); Get-ChildItem $t }\'',
+    )
+    add('note', 'agentMessage', '区别很清楚，而且是个好消息。')
+    add(
+      'b',
+      'commandExecution',
+      'pt @LAPTOP \'Write-Output "##### 已安装的 Wolfram/Mathematica 程序"; Get-ItemProperty HKLM:\\SOFTWARE\\Wolfram\'',
+    )
+    add(
+      'c',
+      'commandExecution',
+      'pt @LAPTOP \'Write-Output "##### StudyMathematica\\en-us1 顶层"; Get-ChildItem D:\\MYPC\\StudyMathematica\\en-us1\'',
+    )
+    add(
+      'answer',
+      'agentMessage',
+      '查清了，我之前的猜测要修正一半：\x60StudyMathematica\x60 不是纯安装包堆积，它里面装着**正在使用的程序本体**。\n\n### 关键发现\n\n注册表里 Wolfram Mathematica 13 的 \x60InstallLocation\x60 指向 \x60D:\\MYPC\\StudyMathematica\\13.0\x60。\n\n### 两个目录的真实区别\n\n|内容|大小|性质|\n|---|---|---|\n|\x6013.0\x60|5.32 GB|程序|\n|\x60Mathematica 13.0.rar\x60|6.53 GB|安装包压缩档|',
+    )
+    add('end', 'turnEnd', '')
+  })
+  await page.getByRole('button', { name: '已运行 2 条命令' }).click()
+  const steps = page.locator('.pt-run')
+  await expect(steps.locator('xpath=ancestor::*[contains(@class,"fold-region")][1]')).toHaveCSS(
+    'opacity',
+    '1',
+  )
+  await page.evaluate(async () => {
+    await document.fonts.ready
+  })
+  await expect(steps).toHaveCSS('gap', '12px')
+  const label = steps.locator('.pt-fold > button').first()
+  await expect(label).toHaveCSS('font-size', '14px')
+  await expect(label.locator('svg').first()).toHaveCSS('width', '16px')
+  await expect(label.locator('svg').last()).toHaveCSS('opacity', '0')
+  await label.hover()
+  await expect(label.locator('svg').last()).toHaveCSS('opacity', '1')
+  await label.click()
+  await page.mouse.move(2, 2)
+  await expect(label.locator('svg').last()).toHaveCSS('opacity', '1')
+  await label.click()
+  await expect(steps).toContainText('Get-ItemProperty HKLM:')
+  await expect(steps).toContainText('Write-Output')
+  await expect(page.locator('.pt-turn')).toContainText('foreach')
+  await page.mouse.move(2, 2)
+  await page.waitForTimeout(280)
+  if (process.env.PT_REVIEW)
+    await page.screenshot({ path: process.env.PT_REVIEW + '/full-' + test.info().project.name + '.png' })
 })

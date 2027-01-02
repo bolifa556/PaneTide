@@ -3,7 +3,7 @@ import { defaults, selectTheme, restoreLook, lookProperties } from '../src/appea
 
 test('old theme IDs and explicit backgrounds survive migration, other backgrounds follow themes', () => {
   const old = restoreLook({ theme: 2, scene: 2, compact: true, font: 'Menlo' })
-  expect(old).toMatchObject({ theme: 2, scene: 2, density: 'compact', chatSize: 15, font: 'Menlo' })
+  expect(old).toMatchObject({ theme: 2, scene: 2, density: 'compact', chatSize: 14, font: 'Menlo' })
   expect(selectTheme(old, 4)).toMatchObject({ scene: 3, theme: 4 })
   const wall = restoreLook({ theme: 1, scene: 4 })
   expect(selectTheme(wall, 0)).toMatchObject({ scene: 4, lastWall: 4 })
@@ -34,7 +34,7 @@ test('local palette layer survives added tokens and cannot inject CSS or resourc
     '--chat-font': '"苹方",var(--ui)',
     '--bg': '#12345678',
     '--row-h': '31px',
-    '--chat-width': '736px',
+    '--chat-width': '768px',
     '--wallpaper': 'none',
     '--inline-code-radius': '6px',
   })

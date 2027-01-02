@@ -69,9 +69,6 @@
 }
 :root[data-theme^='gpt-'] .thread-editor:focus-within {
   border-color: var(--line);
-  box-shadow:
-    0 5px 24px #0000000a,
-    0 1px 5px #00000006;
 }
 .thread-foot {
   padding: 8px 0 14px;
@@ -192,9 +189,11 @@
 .pt-tool-summary,
 .pt-fold > button:first-child {
   font-size: var(--pt-detail-size);
+  line-height: calc(var(--chat-size) + 8px);
   color: var(--pt-detail-color);
   justify-content: flex-start;
-  width: 100%;
+  gap: 8px;
+  width: fit-content;
 }
 .pt-tool-summary span {
   min-width: 0;
@@ -202,7 +201,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.pt-fold > button:first-child:hover {
+.pt-fold > button:first-child:is(:hover, :focus-visible) {
   color: var(--fg);
 }
 .pt-fold > button:first-child > span {
@@ -210,17 +209,23 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.pt-fold > button:first-child > svg:first-child,
+.pt-tool-summary > svg:first-child {
+  width: 16px;
+  height: 16px;
+}
 .pt-fold svg {
   flex: none;
 }
-.pt-fold > button:first-child > svg:last-child {
-  margin-left: -3px;
+.pt-fold:not([data-file]) > button:first-child > svg:last-child {
+  margin-left: -4px;
+  transition: opacity 0.3s;
+}
+.pt-fold:not([data-file]) > button[aria-expanded='false']:not(:hover, :focus-visible) > svg:last-child {
+  opacity: 0;
 }
 .pt-run > :is(.pt-fold, .pt-tool-summary) {
-  margin: 2px 0;
-}
-.pt-run > .pt-fold > button:not(:hover, :focus-visible) > svg:last-child {
-  visibility: hidden;
+  margin: 0;
 }
 .pt-fold[data-file] {
   display: flex;
@@ -248,21 +253,22 @@
   flex-basis: 100%;
 }
 .pt-run {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 0 0 15px;
   border-left: 1px solid var(--line);
-  padding-left: 16px;
-  margin: 7px 0 9px 8px;
+  margin: 12px 0 0 8px;
+  min-width: 0;
 }
 .pt-code {
   border-radius: var(--code-radius);
   border: 1px solid var(--line);
   background: var(--code-bg, color-mix(in srgb, var(--fg) 4%, transparent));
   margin: 6px 0 10px;
-}
-.pt-code {
   padding: 7px 12px;
 }
-.pt-code > div,
-.pt-shell footer {
+.pt-code > div {
   font-size: var(--pt-caption-size);
   color: var(--sub);
 }
@@ -271,11 +277,7 @@
   padding: 2px 0;
   color: var(--accent);
 }
-.pt-shell footer {
-  justify-content: flex-end;
-  color: var(--muted);
-  gap: 4px;
-}
+
 .pt-turn article .pt-code {
   margin: 18px 0;
   padding: 6px 20px 14px;
@@ -361,6 +363,10 @@
 }
 .pt-shell footer {
   padding: 2px 10px 0;
+  justify-content: flex-end;
+  color: var(--muted);
+  gap: 4px;
+  font-size: var(--chat-size);
   line-height: 20px;
 }
 .pt-command,
@@ -371,16 +377,20 @@
 .pt-command {
   margin: 0 10px;
   padding-right: 24px;
-  font: var(--pt-code-size)/20px var(--mono);
+  font: calc(var(--chat-size) - 1px)/1.5 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .pt-command > div > span {
   color: var(--muted);
 }
+.pt-command > div:not([data-expanded]) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .pt-command > div {
-  max-height: min(260px, 40cqh);
-  overflow: auto;
+  overflow: hidden;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -390,7 +400,9 @@
 .thread-view .pt-command-result pre {
   display: flex;
   flex-direction: column-reverse;
-  max-height: min(144px, 46cqh);
+  max-height: 144px;
+  font-size: calc(var(--chat-size) - 1px);
+  line-height: 1.5;
   white-space: pre;
   overflow-wrap: normal;
   overscroll-behavior: contain;
@@ -481,7 +493,10 @@
   transform: rotate(45deg);
 }
 .pt-turn article p {
-  margin: 14px 0;
+  margin: 1em 0;
+}
+.pt-turn article > p[data-han]:has(+ p[data-han]) {
+  margin-bottom: 4px;
 }
 .pt-turn article li > p {
   margin: 0.45em 0;
@@ -491,32 +506,45 @@
   border-top: 1px solid var(--line);
   margin: 24px 0;
 }
-.pt-turn article :is(h1, h2, h3, h4) {
-  line-height: 1.38;
-  letter-spacing: -0.01em;
+.pt-turn article :is(h1, h2, h3, h4, h5, h6) {
   font-weight: 600;
-  margin: 15px 0 5px;
+  margin: var(--chat-size) 0 calc(var(--chat-size) / 4);
+  line-height: calc(var(--chat-size) * 1.75);
 }
-.pt-turn article :is(h1, h2, h3, h4) + p {
-  margin-top: 5px;
+.pt-turn article :is(h1, h2, h3, h4) + p,
+.pt-turn article p + :is(ul, ol) {
+  margin-top: 0;
 }
 .pt-turn article h1 {
-  font-size: 1.53em;
+  font-size: 1.5em;
+  line-height: calc(var(--chat-size) * 2);
+  margin-bottom: calc(var(--chat-size) / 2);
 }
 .pt-turn article h2 {
-  font-size: 1.2em;
+  font-size: 1.25em;
 }
 .pt-turn article h3 {
-  font-size: 1.067em;
+  font-size: 1.125em;
 }
 .pt-turn article h4 {
   font-size: 1em;
+  line-height: 1.5;
+  margin-bottom: 0;
+}
+.pt-turn article :is(h5, h6) {
+  font-size: 1em;
+  line-height: inherit;
+  margin: 0;
+}
+.pt-turn article :is(ul, ol) {
+  padding-inline-start: var(--chat-line);
 }
 .pt-turn article :is(strong, b) {
   font-weight: 600;
 }
 .pt-turn article li {
-  margin: 4px 0;
+  margin: 0;
+  padding-inline-start: 0.375em;
 }
 .pt-turn article blockquote {
   margin: 14px 0;
@@ -529,14 +557,14 @@
 }
 .pt-turn article :not(pre) > code {
   padding: 1px 4px;
-  border-radius: var(--inline-code-radius);
-  background: color-mix(in srgb, var(--inline-code-bg) 78%, transparent);
+  border-radius: min(5px, var(--inline-code-radius));
+  background: color-mix(in srgb, var(--inline-code-bg) 67%, transparent);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
   overflow-wrap: anywhere;
   word-break: break-word;
   unicode-bidi: isolate;
-  font-size: 0.92em;
+  font-size: 0.875em;
   font-weight: 400;
   letter-spacing: normal;
 }
@@ -552,7 +580,7 @@
 }
 .pt-table table {
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: max(var(--pt-code-size), 0.875em);
   width: 100%;
   table-layout: auto;
 }
@@ -560,12 +588,13 @@
   vertical-align: top;
   min-width: 5.8em;
   overflow-wrap: anywhere;
-  padding: 9px 8px 9px 0;
+  padding: 8px 14px 8px 0;
 }
 .pt-table th {
-  font-weight: 600;
-  color: var(--fg);
+  font-weight: 550;
   padding-block: 5px;
+  color: var(--sub);
+  font-size: 0.94em;
 }
 .pt-table th:first-child:nth-last-child(2) {
   width: 33.333%;
@@ -647,7 +676,7 @@
   overflow-wrap: anywhere;
   /* The editor's text and the reading column share a baseline and an
      optical edge. Each split (including side chats) is its own container. */
-  --margin: clamp(8px, 1.85cqw, 16px);
+  --margin: 16px;
   --column: min(var(--chat-width), 100% - 2 * var(--margin));
   width: var(--column);
 }
@@ -674,15 +703,25 @@
   flex-direction: column;
   align-items: stretch;
   background: var(--panel);
-  padding: 11px 9px 8px;
-  gap: 7px;
+  padding: 11px 8px 8px;
+  gap: 8px;
   border-radius: var(--editor-radius);
   box-shadow:
-    0 5px 26px #00000008,
-    0 1px 5px #00000005;
+    0 0 0 1px #0000000a,
+    0 2px 8px #0000000a,
+    0 4px 80px 8px #00000006;
   container-type: inline-size;
 }
+@media (max-width: 639px) {
+  .thread-editor {
+    box-shadow:
+      0 0 0 1px #0000000a,
+      0 2px 8px #0000000a,
+      0 4px 40px 8px #00000006;
+  }
+}
 .thread-editor textarea {
+  line-height: max(20px, 1.25em);
   flex: none;
   background: none;
   border: 0;
@@ -1943,47 +1982,34 @@
   width: fit-content;
   max-width: 90%;
 }
-.pt-work,
-.pt-tool-summary:has(.pt-shine),
-.pt-fold > button:has(.pt-shine) {
-  font-size: var(--chat-size);
-  line-height: var(--chat-line);
-}
 .pt-work {
   min-width: 0;
-  min-height: calc(var(--chat-line) + 10px);
-  gap: 7px;
+  font-size: var(--chat-size);
+  line-height: calc(var(--chat-size) + 8px);
+  gap: 8px;
 }
 .pt-work > svg {
   flex: none;
-}
-.pt-work .pt-shine {
-  min-width: 0;
-}
-.pt-tool-summary:has(.pt-shine),
-.pt-fold:has(> button .pt-shine) {
-  margin: 5px 0;
-}
-.pt-shine {
-  color: var(--muted);
-  max-width: 100%;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
 }
 .thread-log[data-jumping] .pt-latest {
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
 }
-.pt-cadence {
+.pt-shine {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  vertical-align: top;
   position: relative;
   display: inline-block;
   color: var(--sub);
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion='false']) .thread-view:not([data-paused]) .pt-cadence[data-visible]::after {
-    content: attr(data-label);
+  :root:not([data-motion='false']) .thread-view:not([data-paused]) .pt-shine[data-visible]::after {
+    content: attr(data-label) / '';
     position: absolute;
     inset: 0;
     overflow: hidden;
@@ -1995,37 +2021,17 @@
     mask-repeat: no-repeat;
     animation: pt-shimmer 3s steps(48, end) 600ms infinite both;
   }
-  .pt-cadence[data-outgoing] {
+  .pt-shine[data-outgoing] {
     animation: pt-title-in 170ms ease-out;
   }
-  .pt-cadence[data-outgoing]::before {
-    content: attr(data-outgoing);
+  .pt-shine[data-outgoing]::before {
+    content: attr(data-outgoing) / '';
     position: absolute;
     inset: 0;
     color: var(--sub);
     overflow: hidden;
     text-overflow: ellipsis;
     animation: pt-title-out 150ms ease-in both;
-  }
-  .thread-view:not([data-paused]) .pt-shine:not(.pt-cadence) {
-    /* The shared sweep ends at -50%. A non-repeating text background
-       would leave the first half of the label transparent until it loops. */
-    background: linear-gradient(
-        90deg,
-        var(--sub) 25%,
-        color-mix(in srgb, var(--bg) 67%, var(--sub)) 37%,
-        var(--sub) 50%
-      )
-      100% 0 / 200% 100% repeat-x;
-    background-clip: text;
-    -webkit-background-clip: text;
-    color: transparent;
-    animation: pt-shimmer 3s steps(48, end) infinite;
-  }
-  :root[data-motion='false'] .pt-shine:not(.pt-cadence) {
-    background: none;
-    animation: none;
-    color: var(--muted);
   }
 }
 @keyframes pt-title-in {
@@ -2041,12 +2047,10 @@
 @keyframes pt-shimmer {
   0% {
     mask-position: 100% 0;
-    background-position: 100% 0;
   }
   33.333%,
   100% {
     mask-position: -50% 0;
-    background-position: -50% 0;
   }
 }
 .pt-pastes {
@@ -2373,12 +2377,6 @@
     transition: none;
   }
 }
-.thread-log:not([data-streaming]) :is(.pt-fold, .pt-tool-summary) .pt-shine {
-  background: none;
-  color: var(--muted);
-  animation: none;
-}
-
 .screen .pt-terminal-start {
   inset: 0;
 }
